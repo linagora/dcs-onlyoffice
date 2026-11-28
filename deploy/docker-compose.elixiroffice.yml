@@ -6,13 +6,13 @@
 
 services:
   onlyoffice:
-    # ElixirOffice's image, with the changes that deploy/euro-office/Dockerfile
-    # makes to the editors of Euro-Office, which ElixirOffice keeps, and to its
-    # own. They load no analytics module: it needs none of the change that
+    # ElixirOffice's image, with its editors rebuilt from source with the
+    # change in deploy/euro-office/web-apps.patch, and its right panel open.
+    # They load no analytics module: it needs none of the change that
     # deploy/onlyoffice/Dockerfile makes to ONLYOFFICE's.
     build: !override
       context: ./euro-office
-      target: elixiroffice
+      target: elixiroffice-source
       args:
         IMAGE: ghcr.io/leag1234/elixiroffice-server:v0.9.5@sha256:e05455fd135e3a5e83011efffa6ded0c64c800149feb9d3720d93852b02092df
     image: dcs/elixiroffice:dev
