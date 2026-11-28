@@ -1,0 +1,21 @@
+# The Document Server of Euro-Office, or of a product built on it, which the
+# Compose file that runs the stack on that product names instead.
+ARG IMAGE=ghcr.io/euro-office/documentserver:v9.3.8@sha256:0f19cb676d48f85b826e199ac9e773ea12130f7d32bfc9a45e86aea320441b8a
+FROM ${IMAGE}
+
+# When the editors receive their list of plugins, Euro-Office runs at once the
+# first plugin their configuration starts automatically, where ONLYOFFICE waits
+# for the editors' scripts to load if they have not yet. A plugin run that
+# early never starts, and it has already left the list: the stack's plugin,
+# which the portal starts that way, then never opens. The editors here run it
+# as ONLYOFFICE's do. nginx serves these files uncompressed.
+ARG EARLY='me.appOptions.canPlugins&&(me.refreshPluginsList(),me.runAutoStartPlugins())'
+ARG DEFERRED='me.appOptions.canPlugins&&(me.refreshPluginsList(),Common.Controllers.LaunchController.isScriptLoaded()?me.runAutoStartPlugins():me.startOnPostLoad=!0)'
+RUN apps="$(find /var/www -mindepth 2 -maxdepth 2 -type d -name documentserver)/web-apps/apps" \
+  && bundles="$(grep -rlF --include=app.js "$EARLY" "$apps")" \
+  && [ -n "$bundles" ] \
+  && for bundle in $bundles; do \
+    perl -pi -e 's/\Q$ENV{EARLY}\E/$ENV{DEFERRED}/g' "$bundle" || exit 1; \
+  done \
+  && ! grep -rqF --include=app.js "$EARLY" "$apps" \
+  && [ "$(grep -rlF --include=app.js "$DEFERRED" "$apps")" = "$bundles" ]
