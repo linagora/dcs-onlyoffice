@@ -10,9 +10,10 @@ import { envelopeBytes, type StoredPortion } from './portions.ts';
 export type LabelReading = { status: 'read'; label: LabelView } | { status: 'invalid' } | { status: 'unchecked' };
 
 // What the panel can show of a portion. An opened portion comes with the label
-// bound to its envelope and the label in clear in its part.
+// bound to its envelope, whether the label authority signed that binding, and
+// the label in clear in its part.
 export type PortionReading =
-  | { status: 'opened'; text: string; boundLabel: LabelReading; partLabel: LabelReading }
+  | { status: 'opened'; text: string; boundLabel: LabelReading; labelSigned: boolean; partLabel: LabelReading }
   | Exclude<OpenedEnvelope, { status: 'opened' }>
   | { status: 'unencrypted'; text: string | null }
   | { status: 'unavailable' };
@@ -59,7 +60,7 @@ export class PortionReader {
       this.#kept.set(key, { status: 'denied' });
       return { status: 'denied' };
     }
-    return { status: 'opened', text: opened.text, boundLabel, partLabel };
+    return { status: 'opened', text: opened.text, boundLabel, labelSigned: opened.labelSigned, partLabel };
   }
 
   // Forgets the texts of portions whose bound labels are among `unreadable`,

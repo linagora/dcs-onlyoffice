@@ -80,8 +80,12 @@ How many times a protected portion's text or label has changed since it was inse
 _Avoid_: revision, history
 
 **Bound label**:
-The portion label as the envelope carries it, bound to the envelope. For a reader who can open the envelope, it prevails over the label in clear, which anyone able to edit the file could change.
+The portion label as the envelope carries it, bound to the envelope by the label authority's signature. For a reader who can open the envelope, it prevails over the label in clear, which anyone able to edit the file could change.
 _Avoid_: assertion label, inner label
+
+**Label authority**:
+The policy service, as the signer of labels' bindings: a document label's binding to the package parts, and each bound label's binding to its envelope, which it signs for an originator who names themselves in the label and whose clearance allows it.
+_Avoid_: label signer, trusted labeller
 
 **Base label**:
 The label an author gives to the document's unprotected content. It decides who may open the document; anyone may raise it, but only an administrator whose clearance allows it may lower it. A document without one counts as the least restrictive label.

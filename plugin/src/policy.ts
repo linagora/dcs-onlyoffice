@@ -104,6 +104,50 @@ export async function fetchLabelAttributes(policy: string, code: string): Promis
   return attributes;
 }
 
+// The assertion that carries a portion's label in its envelope, but its
+// binding.
+export interface LabelAssertionFields {
+  id: string;
+  type: string;
+  scope: string;
+  appliesToState: string;
+  statement: { format: string; schema: string; value: string };
+}
+
+// The label authority's ES256 signature, R || S, of the binding of a label
+// assertion, for the JWS signing input the SDK wrote: the policy service signs
+// labels that name the calling user as originator and that their clearance
+// allows.
+export async function signLabelAssertion(assertion: LabelAssertionFields, signingInput: string): Promise<Uint8Array> {
+  const body = await postJson(`${RELAY}/labels/assertion-signature`, { assertion, signingInput }, 'The policy service refused to sign the label');
+  const signature: unknown = typeof body === 'object' && body !== null && 'signature' in body ? body.signature : null;
+  const bytes = typeof signature === 'string' ? base64urlBytes(signature) : null;
+  if (bytes === null) {
+    throw new Error('Unexpected label signature answer');
+  }
+  return bytes;
+}
+
+// The public key, as PEM, with which the panel checks the label assertions
+// the policy service signs.
+export async function fetchLabelAssertionKey(): Promise<string> {
+  const body = await getJson(`${RELAY}/labels/assertion-key`);
+  const publicKey: unknown = typeof body === 'object' && body !== null && 'alg' in body && body.alg === 'ES256' && 'publicKey' in body ? body.publicKey : null;
+  if (typeof publicKey !== 'string') {
+    throw new Error('Unexpected label assertion key answer');
+  }
+  return publicKey;
+}
+
+// The bytes of base64url text without padding, null for any other text.
+export function base64urlBytes(text: string): Uint8Array | null {
+  if (!/^[A-Za-z0-9_-]*$/.test(text) || text.length % 4 === 1) {
+    return null;
+  }
+  const binary = atob(text.replaceAll('-', '+').replaceAll('_', '/').padEnd(Math.ceil(text.length / 4) * 4, '='));
+  return Uint8Array.from(binary, (character) => character.charCodeAt(0));
+}
+
 export interface DocumentLabel {
   label: LabelView;
   moreRestrictivePortions: boolean;

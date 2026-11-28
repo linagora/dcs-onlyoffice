@@ -1,7 +1,7 @@
-import { withUnreadableDirectory } from './support/deployment.ts';
+import { deploymentSetting, withUnreadableDirectory } from './support/deployment.ts';
 import { openDocument, openNewDocument } from './support/documents.ts';
 import { labelOfXml } from './support/docx.ts';
-import { envelopeManifest } from './support/envelopes.ts';
+import { envelopeManifest, envelopeWithRelabelledAssertion, labelBindingOf } from './support/envelopes.ts';
 import { expect, test } from './support/fixtures.ts';
 import { canaryText, markedText, PORTION_MARKER } from './support/marker.ts';
 import { PLATFORM, platformBaseKey } from './support/opentdf.ts';
@@ -53,8 +53,9 @@ test('an inserted portion is stored as an envelope and read back in the panel', 
 
   // The envelope names the stack's KAS and wraps its key for the KAS's base
   // key, which combines ECDH P-384 with ML-KEM-1024. It carries the same label,
-  // bound to it, and the label's attribute values, which the KAS decides
-  // access with.
+  // and the label's attribute values, which the KAS decides access with. The
+  // policy service, as label authority, signed the label's binding to the
+  // envelope with the key that signs document label bindings.
   const baseKey = await platformBaseKey(page);
   expect(baseKey).toEqual({ kasUri: `${PLATFORM}/kas`, kid: expect.any(String), algorithm: 'hpqt:secp384r1-mlkem1024' });
   const manifest = await envelopeManifest(part);
@@ -65,6 +66,11 @@ test('an inserted portion is stored as an envelope and read back in the panel', 
   ]);
   expect(manifest.assertions.map((assertion) => assertion.type)).toEqual(['handling']);
   expect(labelOfXml(manifest.assertions[0]?.statement ?? '')).toEqual(portionLabel);
+  expect(await labelBindingOf(part.content, deploymentSetting('BINDING_SIGNING_CERTIFICATE'))).toEqual({
+    header: { alg: 'ES256' },
+    signedWith: true,
+    coversAssertion: true,
+  });
 
   expect(docx.allText).not.toContain(secret);
   expect(docx.allText).not.toContain(Buffer.from(secret).toString('base64'));
@@ -166,6 +172,34 @@ test('an envelope moved under a lower label shows the label bound to it, with a 
         notice: "The label in clear does not match the label bound to this portion's envelope, shown above.",
       },
     ]);
+});
+
+// Whoever can read a portion holds its envelope's key, not the label
+// authority's: an envelope whose label they bound again, with a key of their
+// own that the binding names, does not open.
+test('an envelope whose label was bound again with a key it names does not open', async ({ page }) => {
+  const source = await openNewDocument(page, 'exercise-northwind.docx');
+  await insertPortion(page, { marking: SPECIAL_FRANCE, text: markedText('Fictional relabelled paragraph') });
+  const [part] = (await forceSavedDocx(page, source, (saved) => saved.portionParts.length === 1)).portionParts;
+  if (part === undefined) {
+    throw new Error('The saved DOCX holds no portion part');
+  }
+  await openNewDocument(page, 'exercise-northwind.docx');
+  const frame = await pluginFrame(page);
+  const labelXml = await labelXmlOf(frame, 'DEMO-FR', 'DEMO-FR:2');
+  const envelope = await envelopeWithRelabelledAssertion(part.content, labelXml);
+  // Only the key is wrong: the binding covers the relabelled assertion.
+  expect(await labelBindingOf(envelope, deploymentSetting('BINDING_SIGNING_CERTIFICATE'))).toEqual({
+    header: { alg: 'ES256', jwk: expect.any(Object) },
+    signedWith: false,
+    coversAssertion: true,
+  });
+
+  await insertEnvelope(frame, { labelCode: 'DEMO-FR:2', labelXml, placeholder: `${DIFFUSION_RESTREINTE} – protected portion`, envelope });
+
+  const panel = pluginPanel(page);
+  await expect(panel.getByTestId('portion-notice')).toHaveText(['Could not decrypt (the stored envelope is damaged).']);
+  await expect(panel.getByTestId('portion-text')).toHaveCount(0);
 });
 
 // OpenTDF answers a decision it could not make apart from a refusal: the
