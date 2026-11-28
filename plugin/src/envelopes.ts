@@ -6,21 +6,28 @@ import {
   OpenTDF,
   type OpenTDFOptions,
   PermissionDeniedError,
+  type ReadOptions,
 } from '@opentdf/sdk';
 import { field } from './json.ts';
 import { describeError } from './log.ts';
 import { messages } from './messages.ts';
 import type { PluginInfo } from './onlyoffice.ts';
+import { base64urlBytes, fetchLabelAssertionKey, signLabelAssertion } from './policy.ts';
 import { withTimeout } from './time.ts';
 
 type Interceptor = NonNullable<OpenTDFOptions['interceptors']>[number];
 type AssertionConfig = NonNullable<CreateTDFOptions['assertionConfigs']>[number];
+type CryptoService = OpenTDF['cryptoService'];
+type SigningKey = Parameters<CryptoService['sign']>[1];
+type Manifest = Awaited<ReturnType<ReturnType<OpenTDF['open']>['manifest']>>;
+type EnvelopeAssertion = NonNullable<Manifest['assertions']>[number];
 
 // An opened envelope gives the text and the ADatP-4774 XML of the label bound
-// to it, which the SDK has verified. A failure is worth retrying (an
-// unreachable service) or not (a damaged envelope).
+// to it, which the SDK has verified, and whether the label authority signed
+// that binding. A failure is worth retrying (an unreachable service) or not
+// (a damaged envelope).
 export type OpenedEnvelope =
-  | { status: 'opened'; text: string; boundLabelXml: string | null }
+  | { status: 'opened'; text: string; boundLabelXml: string | null; labelSigned: boolean }
   | { status: 'denied' }
   | { status: 'failed'; reason: string; retry: boolean };
 
@@ -40,6 +47,16 @@ export interface EnvelopeOpener {
 
 const LABEL_NAMESPACE = 'urn:nato:stanag:4774:confidentialitymetadatalabel:1:0';
 const LABEL_ASSERTION_ID = 'portion-label';
+
+// The JWS headers of a label assertion's binding the panel accepts: the label
+// authority's ES256 signature, which names no key, so that the reader checks
+// it with the authority's key alone; and the HMAC under the envelope's own
+// key, of the envelopes sealed before, which anyone able to read the portion
+// could compute again for another label.
+const AUTHORITY_SIGNED = '{"alg":"ES256"}';
+const CONTENT_KEY_SIGNED = '{"alg":"HS256"}';
+
+type LabelBinding = 'authority' | 'content-key' | 'unaccepted';
 
 // A key request that never answers must not hold a portion forever.
 const OPEN_TIMEOUT_MS = 30_000;
@@ -95,18 +112,20 @@ function listField(value: unknown, name: string): unknown[] {
 // Seals portion texts into envelopes and opens them, with the OpenTDF platform
 // the host named in the editor configuration.
 export class EnvelopeClient implements EnvelopeOpener {
-  #client: OpenTDF;
+  #webCrypto: CryptoService;
   #platformUrl: string;
   #kasUrl: string;
+  #authorityKey: Promise<string> | null = null;
 
   constructor(platformUrl: string) {
     this.#platformUrl = platformUrl;
     this.#kasUrl = `${platformUrl}/kas`;
-    this.#client = this.#newClient([relayThroughPortal]);
+    this.#webCrypto = this.#newClient([relayThroughPortal], null).cryptoService;
   }
 
   // The envelope names the stack's KAS, carries the label's attribute values
-  // and the label itself as a handling assertion, bound to the envelope.
+  // and the label itself as a handling assertion, whose binding to the
+  // envelope the label authority signs.
   async seal(text: string, label: EnvelopeLabel): Promise<SealedEnvelope> {
     // Without attribute values, the KAS would hand the key to anyone signed in.
     if (label.attributes.length === 0) {
@@ -119,12 +138,21 @@ export class EnvelopeClient implements EnvelopeOpener {
       appliesToState: 'unencrypted',
       statement: { format: 'xml', schema: LABEL_NAMESPACE, value: label.xml },
     };
+    // The SDK signs the binding with this key, which stands for the label
+    // authority's: the policy service signs in its place.
+    const authorityKey: SigningKey = { _brand: 'PrivateKey', algorithm: 'ec:secp256r1' };
+    const webCrypto = this.#webCrypto;
+    const client = this.#newClient([relayThroughPortal], {
+      ...webCrypto,
+      sign: async (data, key, algorithm) =>
+        key === authorityKey && algorithm === 'ES256' ? signLabelAssertion(assertion, new TextDecoder().decode(data)) : webCrypto.sign(data, key, algorithm),
+    });
     try {
-      const stream = await this.#client.createTDF({
+      const stream = await client.createTDF({
         source: { type: 'buffer', location: new TextEncoder().encode(text) },
         defaultKASEndpoint: this.#kasUrl,
         attributes: label.attributes,
-        assertionConfigs: [assertion],
+        assertionConfigs: [{ ...assertion, signingKey: { alg: 'ES256', key: authorityKey } }],
       });
       return { status: 'sealed', envelope: new Uint8Array(await new Response(stream).arrayBuffer()) };
     } catch (error: unknown) {
@@ -145,22 +173,92 @@ export class EnvelopeClient implements EnvelopeOpener {
     }
   }
 
-  // The SDK checks every assertion's binding while it decrypts, so the bound
-  // label cannot have been changed without the envelope's key. Each reading
-  // has a client of its own, whose interceptor records only its KAS answers;
-  // with DPoP off, the SDK then generates a request-signing key per reading.
+  // The SDK checks every assertion's binding while it decrypts: the label's
+  // with the label authority's key when the authority signed it, so that only
+  // the authority can have bound that label to the envelope, and with the
+  // envelope's key for the envelopes sealed before. Each reading has a client
+  // of its own, whose interceptor records only its KAS answers; with DPoP off,
+  // the SDK then generates a request-signing key per reading.
   async #read(envelope: Uint8Array, record: RewrapRecord): Promise<OpenedEnvelope> {
-    const client = this.#newClient([relayThroughPortal, recordRewrapAnswers(record)]);
-    const stream = await client.read({ source: { type: 'buffer', location: envelope }, allowedKASEndpoints: [this.#kasUrl] });
+    const client = this.#newClient([relayThroughPortal, recordRewrapAnswers(record)], authorityCheckingCrypto(this.#webCrypto));
+    const reading = { source: { type: 'buffer', location: envelope }, allowedKASEndpoints: [this.#kasUrl] } satisfies ReadOptions;
+    const label = labelAssertionOf(await client.open(reading).manifest());
+    const binding = label === null ? null : labelBindingOf(label);
+    if (binding === 'unaccepted') {
+      return { status: 'failed', reason: messages.envelopeDamaged, retry: false };
+    }
+    const stream = await client.read(
+      binding === 'authority'
+        ? { ...reading, assertionVerificationKeys: { Keys: { [LABEL_ASSERTION_ID]: { alg: 'ES256', key: await this.#labelAuthorityKey() } } } }
+        : reading,
+    );
     const text = await new Response(stream).text();
-    const assertions = (await stream.manifest)?.assertions ?? [];
-    const label = assertions.find((assertion) => assertion.id === LABEL_ASSERTION_ID && assertion.statement.schema === LABEL_NAMESPACE);
-    return { status: 'opened', text, boundLabelXml: label?.statement.value ?? null };
+    const verified = labelAssertionOf((await stream.manifest) ?? null);
+    return { status: 'opened', text, boundLabelXml: verified?.statement.value ?? null, labelSigned: binding === 'authority' };
   }
 
-  #newClient(interceptors: Interceptor[]): OpenTDF {
-    return new OpenTDF({ platformUrl: this.#platformUrl, interceptors, disableDPoP: true });
+  // The label authority's key, asked once, and again after a failure.
+  async #labelAuthorityKey(): Promise<string> {
+    const asked = this.#authorityKey ?? fetchLabelAssertionKey();
+    this.#authorityKey = asked;
+    try {
+      return await asked;
+    } catch (error: unknown) {
+      if (this.#authorityKey === asked) {
+        this.#authorityKey = null;
+      }
+      throw error;
+    }
   }
+
+  // A client of the platform, with the SDK's web crypto service unless told
+  // otherwise.
+  #newClient(interceptors: Interceptor[], cryptoService: CryptoService | null): OpenTDF {
+    return new OpenTDF({ platformUrl: this.#platformUrl, interceptors, disableDPoP: true, ...(cryptoService === null ? {} : { cryptoService }) });
+  }
+}
+
+// The envelope's portion label assertion, null when it has none.
+function labelAssertionOf(manifest: Manifest | null): EnvelopeAssertion | null {
+  return manifest?.assertions?.find((assertion) => assertion.id === LABEL_ASSERTION_ID && assertion.statement.schema === LABEL_NAMESPACE) ?? null;
+}
+
+// How the label assertion's binding is signed, as its JWS header says.
+function labelBindingOf(assertion: EnvelopeAssertion): LabelBinding {
+  const [encodedHeader] = assertion.binding.signature.split('.');
+  const header = base64urlBytes(encodedHeader ?? '');
+  const text = header === null ? null : new TextDecoder().decode(header);
+  if (text === AUTHORITY_SIGNED) {
+    return 'authority';
+  }
+  return text === CONTENT_KEY_SIGNED ? 'content-key' : 'unaccepted';
+}
+
+// The web crypto service, checking ES256 signatures given as JWS carries them,
+// R || S (RFC 7518, section 3.4), as the policy service writes them. The
+// vendored SDK expects DER there; OpenTDF's web SDK takes R || S from 0.22.0
+// (web-sdk#987), which makes this conversion unnecessary.
+function authorityCheckingCrypto(webCrypto: CryptoService): CryptoService {
+  return {
+    ...webCrypto,
+    verify: async (data, signature, publicKey, algorithm) =>
+      algorithm === 'ES256' ? signature.length === 64 && webCrypto.verify(data, derOfP256Signature(signature), publicKey, algorithm) : webCrypto.verify(data, signature, publicKey, algorithm),
+  };
+}
+
+// The DER form of a P-256 ECDSA signature given as R || S.
+function derOfP256Signature(signature: Uint8Array): Uint8Array {
+  const integer = (half: Uint8Array): number[] => {
+    const bytes = [...half];
+    while (bytes.length > 1 && bytes[0] === 0 && ((bytes[1] ?? 0) & 0x80) === 0) {
+      bytes.shift();
+    }
+    return ((bytes[0] ?? 0) & 0x80) === 0 ? bytes : [0, ...bytes];
+  };
+  const r = integer(signature.subarray(0, 32));
+  const s = integer(signature.subarray(32, 64));
+  const sequence = [0x02, r.length, ...r, 0x02, s.length, ...s];
+  return Uint8Array.from([0x30, sequence.length, ...sequence]);
 }
 
 // The host names the OpenTDF platform in the plugin's options.

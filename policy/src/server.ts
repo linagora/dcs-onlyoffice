@@ -21,6 +21,7 @@ import {
 import { loadLabelMapping, mappedSensitivityLabel } from './label-mapping.ts';
 import { type Marking, renderMarking } from './marking.ts';
 import { isStringList, readTextField, unknownArray } from './guards.ts';
+import { registerLabelAssertions } from './label-assertion.ts';
 import type { PackageKind } from './opc.ts';
 import { deriveOpentdfState, labelAttributes } from './opentdf.ts';
 import { acceptPackages, type DocumentLabelOf, registerPackageSignatures } from './package-signing.ts';
@@ -520,6 +521,25 @@ export async function buildPolicyServer(options: PolicyServerOptions): Promise<F
       },
       labelMapping,
       now,
+    });
+    // A portion's label is bound to its envelope for an originator who names
+    // themselves in it and whose clearance lets them read it.
+    registerLabelAssertions(app, {
+      signer: bindingSignature.signer,
+      refusalOf: async (request, labelXml) => {
+        const designated = readOriginatorLabel(labelXml);
+        const found = designated === null ? null : designatedLabel(designated);
+        if (designated === null || found === null || !found.ok) {
+          return { status: 422, error: 'The statement must be an ADatP-4774 originator label of a valid label' };
+        }
+        const email = callerEmail(request);
+        if (email === null || designated.originatorEmail !== email) {
+          return { status: 403, error: 'The label must name the caller as its originator' };
+        }
+        return accessDecision(found.policy, await callerClearance(request, found.policy), found.label)
+          ? null
+          : { status: 403, error: "The caller's clearance does not allow the label" };
+      },
     });
   }
 

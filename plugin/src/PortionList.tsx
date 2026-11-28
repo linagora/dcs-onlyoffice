@@ -121,7 +121,9 @@ export function shownLabelOf(portion: StoredPortion, reading: PortionReading | n
 
 // For a reader who opened the envelope, the label bound to it prevails over
 // the label in clear, in the tag and in the part, which a co-author could have
-// changed. Labels not read yet are checked at a later reading.
+// changed. A binding the label authority did not sign is pointed out: anyone
+// able to read the portion could have bound another label. Labels not read yet
+// are checked at a later reading.
 function labelCheck(portion: StoredPortion, clearLabel: LabelView | null, reading: PortionReading | null): LabelCheck {
   if (reading?.status !== 'opened' || reading.boundLabel.status === 'unchecked' || reading.partLabel.status === 'unchecked') {
     return { shown: clearLabel, warning: null };
@@ -131,7 +133,9 @@ function labelCheck(portion: StoredPortion, clearLabel: LabelView | null, readin
   }
   const bound = reading.boundLabel.label;
   const clearCodes = [portion.labelCode, portion.partLabelCode, reading.partLabel.status === 'read' ? reading.partLabel.label.code : null];
-  return clearCodes.every((code) => code === bound.code) ? { shown: clearLabel, warning: null } : { shown: bound, warning: messages.labelMismatch };
+  const matching = clearCodes.every((code) => code === bound.code);
+  const warnings = [matching ? null : messages.labelMismatch, reading.labelSigned ? null : messages.boundLabelUnsigned].filter((warning) => warning !== null);
+  return { shown: matching ? clearLabel : bound, warning: warnings.length === 0 ? null : warnings.join(' ') };
 }
 
 // A portion's marking, with its label's colour, or its label code when the

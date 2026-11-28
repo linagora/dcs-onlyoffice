@@ -1,6 +1,10 @@
+import { createHash, generateKeyPairSync, sign, verify } from 'node:crypto';
 import JSZip from 'jszip';
 import type { PortionPart } from './docx.ts';
 import { arrayField, field, stringField, stringsOf } from './json.ts';
+
+const MANIFEST = '0.manifest.json';
+const LABEL_ASSERTION_ID = 'portion-label';
 
 export interface EnvelopeAssertion {
   type: string | null;
@@ -23,13 +27,19 @@ export interface EnvelopeManifest {
   assertions: EnvelopeAssertion[];
 }
 
+// What the binding of an envelope's label assertion holds, checked apart from
+// the SDK: its JWS header, whether a certificate's key signed it, and whether
+// its payload holds the hash of the assertion as it stands, after the
+// envelope's aggregate hash (OpenTDF 4.3.0).
+export interface LabelBinding {
+  header: unknown;
+  signedWith: boolean;
+  coversAssertion: boolean;
+}
+
 // Reads the manifest of the ZTDF archive that a portion part holds.
 export async function envelopeManifest(part: PortionPart): Promise<EnvelopeManifest> {
-  const zip = await JSZip.loadAsync(Buffer.from(part.content, 'base64'));
-  const manifest: unknown = JSON.parse((await zip.file('0.manifest.json')?.async('string')) ?? 'null');
-  if (typeof manifest !== 'object' || manifest === null) {
-    throw new Error('The envelope holds no manifest');
-  }
+  const manifest = await manifestOf(await JSZip.loadAsync(Buffer.from(part.content, 'base64')));
   const information = field(manifest, 'encryptionInformation');
   // The envelope's own access policy, base64-encoded JSON.
   const encodedZtdfPolicy = stringField(information, 'policy');
@@ -46,4 +56,97 @@ export async function envelopeManifest(part: PortionPart): Promise<EnvelopeManif
       statement: stringField(field(assertion, 'statement'), 'value'),
     })),
   };
+}
+
+// The binding of the label assertion in an envelope, as base64 ZTDF, checked
+// with a certificate's key.
+export async function labelBindingOf(envelope: string, certificate: string): Promise<LabelBinding> {
+  const manifest = await manifestOf(await JSZip.loadAsync(Buffer.from(envelope, 'base64')));
+  const assertion = labelAssertionOf(manifest);
+  const [header = '', payload = '', signature = ''] = (stringField(field(assertion, 'binding'), 'signature') ?? '').split('.');
+  const expected = bindingPayload(assertion, aggregateHashOf(manifest));
+  return {
+    header: parsedJson(Buffer.from(header, 'base64url').toString('utf8')),
+    signedWith: signedBy(`${header}.${payload}`, signature, certificate),
+    coversAssertion: Buffer.from(payload, 'base64url').toString('utf8') === JSON.stringify(expected),
+  };
+}
+
+// The envelope, as base64 ZTDF, whose label assertion holds another label,
+// bound again as someone able to read the portion could: with a key of their
+// own, which the JWS header names.
+export async function envelopeWithRelabelledAssertion(envelope: string, labelXml: string): Promise<string> {
+  const zip = await JSZip.loadAsync(Buffer.from(envelope, 'base64'));
+  const manifest = await manifestOf(zip);
+  const assertion = labelAssertionOf(manifest);
+  const statement = field(assertion, 'statement');
+  if (typeof assertion !== 'object' || assertion === null || typeof statement !== 'object' || statement === null) {
+    throw new Error('The envelope holds no label assertion');
+  }
+  Object.assign(statement, { value: labelXml });
+  const { privateKey, publicKey } = generateKeyPairSync('ec', { namedCurve: 'P-256' });
+  const header = Buffer.from(JSON.stringify({ alg: 'ES256', jwk: publicKey.export({ format: 'jwk' }) })).toString('base64url');
+  const payload = Buffer.from(JSON.stringify(bindingPayload(assertion, aggregateHashOf(manifest)))).toString('base64url');
+  const signature = sign('sha256', Buffer.from(`${header}.${payload}`), { key: privateKey, dsaEncoding: 'ieee-p1363' }).toString('base64url');
+  Object.assign(assertion, { binding: { method: 'jws', signature: `${header}.${payload}.${signature}` } });
+  zip.file(MANIFEST, JSON.stringify(manifest));
+  return zip.generateAsync({ type: 'base64' });
+}
+
+async function manifestOf(zip: JSZip): Promise<object> {
+  const manifest: unknown = JSON.parse((await zip.file(MANIFEST)?.async('string')) ?? 'null');
+  if (typeof manifest !== 'object' || manifest === null) {
+    throw new Error('The envelope holds no manifest');
+  }
+  return manifest;
+}
+
+function labelAssertionOf(manifest: object): unknown {
+  return arrayField(manifest, 'assertions').find((assertion) => stringField(assertion, 'id') === LABEL_ASSERTION_ID) ?? null;
+}
+
+// The segments' hashes one after the other.
+function aggregateHashOf(manifest: object): Buffer {
+  const segments = arrayField(field(field(manifest, 'encryptionInformation'), 'integrityInformation'), 'segments');
+  return Buffer.concat(segments.map((segment) => Buffer.from(stringField(segment, 'hash') ?? '', 'base64')));
+}
+
+// The JWS payload that binds an assertion to an envelope: the SHA-256 of the
+// assertion in its RFC 8785 form, its binding left out, and the aggregate
+// hash followed by that hash.
+function bindingPayload(assertion: unknown, aggregateHash: Buffer): { assertionHash: string; assertionSig: string } {
+  const assertionHash = createHash('sha256').update(canonicalJson(assertion, ['binding'])).digest('hex');
+  return { assertionHash, assertionSig: Buffer.concat([aggregateHash, Buffer.from(assertionHash, 'hex')]).toString('base64') };
+}
+
+// RFC 8785 for objects and strings: members in the order of their names'
+// UTF-16 code units, those `excluded` names left out.
+function canonicalJson(value: unknown, excluded: readonly string[] = []): string {
+  if (typeof value === 'string') {
+    return JSON.stringify(value);
+  }
+  if (typeof value !== 'object' || value === null || Array.isArray(value)) {
+    throw new Error('An assertion holds objects and strings only');
+  }
+  const members = Object.entries(value)
+    .filter(([name]) => !excluded.includes(name))
+    .sort(([first], [second]) => (first < second ? -1 : first > second ? 1 : 0));
+  return `{${members.map(([name, item]) => `${JSON.stringify(name)}:${canonicalJson(item)}`).join(',')}}`;
+}
+
+// Whether a certificate's key made an ES256 signature, R || S, of the input.
+function signedBy(input: string, signature: string, certificate: string): boolean {
+  try {
+    return verify('sha256', Buffer.from(input), { key: certificate, dsaEncoding: 'ieee-p1363' }, Buffer.from(signature, 'base64url'));
+  } catch {
+    return false;
+  }
+}
+
+function parsedJson(text: string): unknown {
+  try {
+    return JSON.parse(text);
+  } catch {
+    return null;
+  }
 }
