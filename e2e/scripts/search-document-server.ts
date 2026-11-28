@@ -15,20 +15,26 @@ import { tracesIn } from '../tests/support/traces.ts';
 // The working folders of each Document Server, by the name it installs under.
 // ONLYOFFICE Docs runs no database: it keeps co-editing changes in memory and
 // writes them, with the saved file, in zip archives, which the search opens.
-// Euro-Office, a fork of it, runs PostgreSQL, whose doc_changes table receives
-// them, Redis and RabbitMQ inside its container, and so does ElixirOffice,
-// built on Euro-Office.
+// Euro-Office, a fork of it, runs PostgreSQL, Redis and RabbitMQ inside its
+// container, and so does ElixirOffice, built on Euro-Office. They write the
+// changes to the database, and delete them once the portal has the saved file;
+// PostgreSQL compresses the longer ones in its files, where the search cannot
+// read them. So CI has the database log every statement that changes data,
+// values included, and the search reads the log.
 const FOLDERS = new Map<string, string[]>([
   ['onlyoffice', ['/var/lib/onlyoffice', '/var/www/onlyoffice/Data', '/var/log/onlyoffice', '/tmp']],
   [
     'euro-office',
-    ['/var/lib/euro-office', '/var/www/euro-office/Data', '/var/log/euro-office', '/var/lib/postgresql', '/var/lib/redis', '/var/lib/rabbitmq', '/tmp'],
+    ['/var/lib/euro-office', '/var/www/euro-office/Data', '/var/log/euro-office', '/var/lib/postgresql', '/var/log/postgresql', '/var/lib/redis', '/var/lib/rabbitmq', '/tmp'],
   ],
   [
     'elixiroffice',
-    ['/var/lib/elixiroffice', '/var/www/elixiroffice/Data', '/var/log/elixiroffice', '/var/lib/postgresql', '/var/lib/redis', '/var/lib/rabbitmq', '/tmp'],
+    ['/var/lib/elixiroffice', '/var/www/elixiroffice/Data', '/var/log/elixiroffice', '/var/lib/postgresql', '/var/log/postgresql', '/var/lib/redis', '/var/lib/rabbitmq', '/tmp'],
   ],
 ]);
+// Read, it must hold a canary: otherwise the search cannot see what reaches the
+// database.
+const DATABASE_LOG = '/var/log/postgresql';
 const COMPOSE_DIRECTORY = new URL('../../deploy/', import.meta.url);
 // The Document Server saves a document 5 s after its last editor leaves.
 const SAVE_DELAY_MS = 15_000;
@@ -74,6 +80,11 @@ try {
     process.exitCode = 1;
   } else if (canaries.length === 0) {
     process.stderr.write('No canary among the working files: run the end-to-end suite first, or the search cannot see what it looks for.\n');
+    process.exitCode = 1;
+  } else if (folders.includes(DATABASE_LOG) && !canaries.some((name) => name.startsWith(`${DATABASE_LOG}/`))) {
+    process.stderr.write(
+      `No canary in ${DATABASE_LOG}: have the database log the statements that change data before the end-to-end suite, as CI does, or the search cannot see what reaches it.\n`,
+    );
     process.exitCode = 1;
   } else {
     // By folder, so that a run shows where the search sees the texts.

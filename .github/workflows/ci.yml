@@ -58,6 +58,17 @@ jobs:
         run: echo "COMPOSE_FILE=docker-compose.yml:docker-compose.$DOCUMENT_SERVER.yml" >> "$GITHUB_ENV"
       - name: Start the stack in one command, from the fresh checkout
         run: deploy/scripts/start.sh
+      # The fork's database compresses the longer co-editing changes in its
+      # files, out of the search's sight: it logs every statement that changes
+      # data, values included, for the search. CI only, since the log holds
+      # the documents' text.
+      - name: Log what reaches the Document Server's database
+        if: ${{ inputs.document-server && inputs.document-server != 'onlyoffice' }}
+        working-directory: deploy
+        run: |
+          set -o pipefail
+          docker compose exec -T onlyoffice su postgres -c "psql -X -qAt -v ON_ERROR_STOP=1 -c \"ALTER SYSTEM SET log_statement = 'mod'\" -c 'SELECT pg_reload_conf()'" \
+            | tee /dev/stderr | grep -qx t
       - name: Check that provisioning OpenTDF again changes nothing
         working-directory: deploy
         run: |
