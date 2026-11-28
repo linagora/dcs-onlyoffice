@@ -8,13 +8,22 @@ import { tracesIn } from '../tests/support/traces.ts';
 
 // Run after the end-to-end suite: every portion text it wrote carries the
 // portion marker, so finding it, in any form, among the Document Server's
-// working files means that a portion text reached ONLYOFFICE. The server
-// runs no database: it keeps co-editing changes in memory and writes them,
-// with the saved file, in zip archives, which the search opens. The texts of
+// working files means that a portion text reached ONLYOFFICE. The texts of
 // unencrypted portions carry the canary instead, which the search must find:
 // otherwise it cannot see what it looks for.
 
-const FOLDERS = ['/var/lib/onlyoffice', '/var/www/onlyoffice/Data', '/var/log/onlyoffice', '/tmp'];
+// The working folders of each Document Server, by the name it installs under.
+// ONLYOFFICE Docs runs no database: it keeps co-editing changes in memory and
+// writes them, with the saved file, in zip archives, which the search opens.
+// Euro-Office, a fork of it, runs PostgreSQL, whose doc_changes table receives
+// them, Redis and RabbitMQ inside its container.
+const FOLDERS = new Map<string, string[]>([
+  ['onlyoffice', ['/var/lib/onlyoffice', '/var/www/onlyoffice/Data', '/var/log/onlyoffice', '/tmp']],
+  [
+    'euro-office',
+    ['/var/lib/euro-office', '/var/www/euro-office/Data', '/var/log/euro-office', '/var/lib/postgresql', '/var/lib/redis', '/var/lib/rabbitmq', '/tmp'],
+  ],
+]);
 const COMPOSE_DIRECTORY = new URL('../../deploy/', import.meta.url);
 // The Document Server saves a document 5 s after its last editor leaves.
 const SAVE_DELAY_MS = 15_000;
@@ -24,12 +33,26 @@ async function filesUnder(folder: string): Promise<string[]> {
   return entries.filter((entry) => entry.isFile()).map((entry) => path.join(entry.parentPath, entry.name));
 }
 
+// Each Document Server installs in /var/www/<name>/documentserver.
+function workingFolders(): string[] {
+  const installation = execFileSync('docker', ['compose', 'exec', '-T', 'onlyoffice', 'sh', '-c', 'echo /var/www/*/documentserver'], {
+    cwd: COMPOSE_DIRECTORY,
+    encoding: 'utf8',
+  }).trim();
+  const folders = FOLDERS.get(path.basename(path.dirname(installation)));
+  if (folders === undefined) {
+    throw new Error(`No working folders are known for the Document Server in ${installation}.`);
+  }
+  return folders;
+}
+
 await delay(SAVE_DELAY_MS);
+const folders = workingFolders();
 const workspace = await mkdtemp(path.join(tmpdir(), 'dcs-document-server-'));
 try {
   const leaks: string[] = [];
   const canaries: string[] = [];
-  for (const folder of FOLDERS) {
+  for (const folder of folders) {
     const copy = path.join(workspace, folder.slice(1).replaceAll('/', '_'));
     execFileSync('docker', ['compose', 'cp', `onlyoffice:${folder}`, copy], { cwd: COMPOSE_DIRECTORY, stdio: 'ignore' });
     for (const file of await filesUnder(copy)) {
@@ -46,7 +69,9 @@ try {
     process.stderr.write('No canary among the working files: run the end-to-end suite first, or the search cannot see what it looks for.\n');
     process.exitCode = 1;
   } else {
-    process.stdout.write(`No trace of a portion text among ${FOLDERS.join(', ')}, where ${canaries.length} canaries were found.\n`);
+    // By folder, so that a run shows where the search sees the texts.
+    const found = folders.map((folder) => `${folder} ${canaries.filter((name) => name.startsWith(`${folder}/`)).length}`);
+    process.stdout.write(`No trace of a portion text among the working files, where ${canaries.length} canaries were found: ${found.join(', ')}.\n`);
   }
 } finally {
   await rm(workspace, { recursive: true, force: true });
