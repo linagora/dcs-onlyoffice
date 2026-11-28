@@ -16,12 +16,17 @@ import { tracesIn } from '../tests/support/traces.ts';
 // ONLYOFFICE Docs runs no database: it keeps co-editing changes in memory and
 // writes them, with the saved file, in zip archives, which the search opens.
 // Euro-Office, a fork of it, runs PostgreSQL, whose doc_changes table receives
-// them, Redis and RabbitMQ inside its container.
+// them, Redis and RabbitMQ inside its container, and so does ElixirOffice,
+// built on Euro-Office.
 const FOLDERS = new Map<string, string[]>([
   ['onlyoffice', ['/var/lib/onlyoffice', '/var/www/onlyoffice/Data', '/var/log/onlyoffice', '/tmp']],
   [
     'euro-office',
     ['/var/lib/euro-office', '/var/www/euro-office/Data', '/var/log/euro-office', '/var/lib/postgresql', '/var/lib/redis', '/var/lib/rabbitmq', '/tmp'],
+  ],
+  [
+    'elixiroffice',
+    ['/var/lib/elixiroffice', '/var/www/elixiroffice/Data', '/var/log/elixiroffice', '/var/lib/postgresql', '/var/lib/redis', '/var/lib/rabbitmq', '/tmp'],
   ],
 ]);
 const COMPOSE_DIRECTORY = new URL('../../deploy/', import.meta.url);
@@ -33,9 +38,11 @@ async function filesUnder(folder: string): Promise<string[]> {
   return entries.filter((entry) => entry.isFile()).map((entry) => path.join(entry.parentPath, entry.name));
 }
 
-// Each Document Server installs in /var/www/<name>/documentserver.
+// Each Document Server installs in /var/www/<name>/documentserver. ElixirOffice
+// also links /var/www/onlyoffice to its folder, for deployments written for
+// ONLYOFFICE: find does not follow the link.
 function workingFolders(): string[] {
-  const installation = execFileSync('docker', ['compose', 'exec', '-T', 'onlyoffice', 'sh', '-c', 'echo /var/www/*/documentserver'], {
+  const installation = execFileSync('docker', ['compose', 'exec', '-T', 'onlyoffice', 'find', '/var/www', '-mindepth', '2', '-maxdepth', '2', '-type', 'd', '-name', 'documentserver'], {
     cwd: COMPOSE_DIRECTORY,
     encoding: 'utf8',
   }).trim();
