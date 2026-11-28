@@ -19,6 +19,31 @@ const SPECIAL_FRANCE = 'DIFFUSION RESTREINTE – SPÉCIAL FRANCE';
 const DIFFUSION_RESTREINTE_CODE = 'DEMO-FR:2';
 // A DOCX that the panel never labelled: the portal's template.
 const TEMPLATE = new URL('../../deploy/demo/documents/exercise-northwind.docx', import.meta.url);
+const DAY_MS = 24 * 60 * 60 * 1000;
+
+// A first valid day that no clearance change in the journal holds yet: the
+// change made with it is then the only one the journal shows for it, even on
+// a stack that earlier runs used. The day comes before Chloé's own first
+// valid day, so she stays cleared meanwhile.
+function unusedFirstDay(): string {
+  const held = asJournalRole(
+    "SELECT DISTINCT unnest(ARRAY[fields #>> '{before,validFrom}', fields #>> '{after,validFrom}']) FROM journal.entries WHERE category = 'clearance'",
+  );
+  expect(held).toMatchObject({ ok: true });
+  const heldDays = new Set(held.output.split('\n').map((instant) => instant.slice(0, 10)));
+  const days: string[] = [];
+  for (let time = Date.UTC(2001, 0, 1); time < Date.parse(CHLOE_TERMS.validFrom); time += DAY_MS) {
+    const day = new Date(time).toISOString().slice(0, 10);
+    if (!heldDays.has(day)) {
+      days.push(day);
+    }
+  }
+  const drawn = days.length > 0 ? (days[randomInt(days.length)] ?? null) : null;
+  if (drawn === null) {
+    throw new Error(`Every first valid day from 2001 to ${CHLOE_TERMS.validFrom} is in the journal already`);
+  }
+  return drawn;
+}
 
 test('an administrator reads in the journal a base label changed in the panel, with the name and email address of who changed it', async ({ page, browser }) => {
   const documentId = await openNewDocument(page, 'exercise-northwind.docx');
@@ -113,8 +138,7 @@ test('a save that removes a portion outside the panel goes into the journal, wit
 });
 
 test('a clearance change made on the administration page goes into the journal, with the administrator, the person and the clearance before and after it', async ({ page }) => {
-  // A first valid day of its own, which tells this change apart in the journal.
-  const firstDay = `2026-0${randomInt(1, 9)}-${randomInt(10, 29)}`;
+  const firstDay = unusedFirstDay();
 
   try {
     await saveTerms(page, CHLOE, { ...CHLOE_TERMS, validFrom: firstDay });
