@@ -9,7 +9,7 @@ on:
       document-server:
         description: The Document Server of the end-to-end tests
         type: choice
-        options: [onlyoffice, euro-office]
+        options: [onlyoffice, euro-office, elixiroffice]
         default: onlyoffice
 
 concurrency:
@@ -49,11 +49,13 @@ jobs:
       - run: pnpm install --frozen-lockfile
       - name: Install xmlsec1
         run: sudo apt-get update && sudo apt-get install -y --no-install-recommends xmlsec1
-      # On demand: Euro-Office, a fork of ONLYOFFICE Docs, for every later
-      # Compose command of the job, all run from deploy.
-      - name: Run the stack on Euro-Office's Document Server
-        if: ${{ inputs.document-server == 'euro-office' }}
-        run: echo "COMPOSE_FILE=docker-compose.yml:docker-compose.euro-office.yml" >> "$GITHUB_ENV"
+      # On demand: a fork of ONLYOFFICE Docs, for every later Compose command
+      # of the job, all run from deploy.
+      - name: Run the stack on another Document Server
+        if: ${{ inputs.document-server && inputs.document-server != 'onlyoffice' }}
+        env:
+          DOCUMENT_SERVER: ${{ inputs.document-server }}
+        run: echo "COMPOSE_FILE=docker-compose.yml:docker-compose.$DOCUMENT_SERVER.yml" >> "$GITHUB_ENV"
       - name: Start the stack in one command, from the fresh checkout
         run: deploy/scripts/start.sh
       - name: Check that provisioning OpenTDF again changes nothing
