@@ -1,7 +1,8 @@
 # The Document Server of Euro-Office, or of a product built on it, which the
-# Compose file that runs the stack on that product names instead.
+# Compose file that runs the stack on that product names instead. Each product
+# builds the stage named after it.
 ARG IMAGE=ghcr.io/euro-office/documentserver:v9.3.8@sha256:0f19cb676d48f85b826e199ac9e773ea12130f7d32bfc9a45e86aea320441b8a
-FROM ${IMAGE}
+FROM ${IMAGE} AS euro-office
 
 # When the editors receive their list of plugins, Euro-Office runs at once the
 # first plugin their configuration starts automatically, where ONLYOFFICE waits
@@ -19,3 +20,16 @@ RUN apps="$(find /var/www -mindepth 2 -maxdepth 2 -type d -name documentserver)/
   done \
   && ! grep -rqF --include=app.js "$EARLY" "$apps" \
   && [ "$(grep -rlF --include=app.js "$DEFERRED" "$apps")" = "$bundles" ]
+
+# ElixirOffice's text editor closes its right panel for anyone who has never
+# opened or closed it, and a plugin docked on the right, as the stack's is,
+# opens inside that panel: the plugin runs, but nobody sees it. The editor here
+# opens the panel for them, as ONLYOFFICE's and Euro-Office's do.
+FROM euro-office AS elixiroffice
+ARG CLOSED='null===Common.localStorage.getItem("de-hidden-rightmenu")&&Common.localStorage.setBool("de-hidden-rightmenu",!0)'
+ARG OPEN='null===Common.localStorage.getItem("de-hidden-rightmenu")&&Common.localStorage.setBool("de-hidden-rightmenu",!1)'
+RUN bundle="$(find /var/www -mindepth 2 -maxdepth 2 -type d -name documentserver)/web-apps/apps/documenteditor/main/app.js" \
+  && grep -qF "$CLOSED" "$bundle" \
+  && perl -pi -e 's/\Q$ENV{CLOSED}\E/$ENV{OPEN}/g' "$bundle" \
+  && ! grep -qF "$CLOSED" "$bundle" \
+  && grep -qF "$OPEN" "$bundle"

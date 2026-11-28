@@ -8,7 +8,9 @@ services:
     # Euro-Office's image, with the change that deploy/euro-office/Dockerfile
     # explains. Its editors load no analytics module: it needs none of the
     # change that deploy/onlyoffice/Dockerfile makes to ONLYOFFICE's.
-    build: !override ./euro-office
+    build: !override
+      context: ./euro-office
+      target: euro-office
     image: dcs/euro-office:dev
     # ONLYOFFICE's folders under the fork's name, in volumes of their own.
     volumes: !override
