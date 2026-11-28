@@ -6,10 +6,15 @@
 
 services:
   onlyoffice:
-    # Its editors load no analytics module: the image needs none of the change
-    # that deploy/onlyoffice/Dockerfile makes to ONLYOFFICE's.
-    build: !reset null
-    image: ghcr.io/leag1234/elixiroffice-server:v0.9.5@sha256:e05455fd135e3a5e83011efffa6ded0c64c800149feb9d3720d93852b02092df
+    # ElixirOffice's image, with the change that deploy/euro-office/Dockerfile
+    # makes to Euro-Office's, whose editors ElixirOffice keeps. They load no
+    # analytics module: it needs none of the change that
+    # deploy/onlyoffice/Dockerfile makes to ONLYOFFICE's.
+    build: !override
+      context: ./euro-office
+      args:
+        IMAGE: ghcr.io/leag1234/elixiroffice-server:v0.9.5@sha256:e05455fd135e3a5e83011efffa6ded0c64c800149feb9d3720d93852b02092df
+    image: dcs/elixiroffice:dev
     # The only platform it is published for.
     platform: linux/amd64
     environment:
