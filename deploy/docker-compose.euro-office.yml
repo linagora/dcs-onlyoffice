@@ -1,0 +1,25 @@
+# Runs the stack on the Document Server of Euro-Office, a fork of ONLYOFFICE
+# Docs 9.3, instead of ONLYOFFICE Docs. To use it, add to deploy/.env:
+#
+#   COMPOSE_FILE=docker-compose.yml:docker-compose.euro-office.yml
+
+services:
+  onlyoffice:
+    # Its editors load no analytics module: the image needs none of the change
+    # that deploy/onlyoffice/Dockerfile makes to ONLYOFFICE's.
+    build: !reset null
+    image: ghcr.io/euro-office/documentserver:v9.3.8@sha256:0f19cb676d48f85b826e199ac9e773ea12130f7d32bfc9a45e86aea320441b8a
+    # ONLYOFFICE's folders under the fork's name, in volumes of their own.
+    volumes: !override
+      - euro-office-data:/var/www/euro-office/Data
+      - euro-office-logs:/var/log/euro-office
+      - ./onlyoffice/local-production-linux.json:/etc/euro-office/documentserver/local-production-linux.json:ro
+    healthcheck:
+      # The entrypoint generates the fonts before it hands over to supervisord,
+      # which only then starts the editing services: once they answer, nothing
+      # restarts them.
+      test: ["CMD-SHELL", "curl -fsS http://localhost/healthcheck | grep -q true"]
+
+volumes:
+  euro-office-data:
+  euro-office-logs:
