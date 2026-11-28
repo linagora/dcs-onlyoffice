@@ -89,6 +89,23 @@ export function pluginPanel(page: Page): FrameLocator {
   return page.frameLocator('iframe[name="frameEditor"]').frameLocator(`iframe[src*="${PLUGIN_PAGE}"]`);
 }
 
+// Clicks the panel's button on the editor's Insert tab, whose caption the
+// toolbar breaks over two lines. ElixirOffice's ribbon folds the groups that
+// do not fit the window into drop-down buttons, from the right, as soon as the
+// tab shows or gains a button: the button, which the editor adds at the end of
+// the tab, then sits in the pop-up of the last of them, which the test opens,
+// as a user would.
+export async function clickInsertTabButton(page: Page): Promise<void> {
+  const editor = page.frameLocator('iframe[name="frameEditor"]');
+  await editor.getByText('Insert', { exact: true }).first().click();
+  const button = editor.getByRole('button', { name: /^Protected\s*portion$/, includeHidden: true });
+  await expect(button).toBeAttached();
+  if (!(await button.isVisible())) {
+    await editor.locator('.panel[data-tab="ins"] .elx-collapsed-group button').last().click();
+  }
+  await button.click();
+}
+
 // The portion the panel highlights, whose placeholder holds the cursor or
 // the selection.
 export function highlightedPortion(page: Page): Locator {

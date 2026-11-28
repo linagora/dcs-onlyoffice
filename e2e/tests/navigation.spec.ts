@@ -2,7 +2,7 @@ import { openNewDocument } from './support/documents.ts';
 import { portionIdOfTag } from './support/docx.ts';
 import { expect, test } from './support/fixtures.ts';
 import { markedText } from './support/marker.ts';
-import { executeEditorMethod, highlightedPortion, pluginFrame, pluginPanel } from './support/plugin.ts';
+import { clickInsertTabButton, executeEditorMethod, highlightedPortion, pluginFrame, pluginPanel } from './support/plugin.ts';
 import { insertPortion } from './support/portions.ts';
 
 const SPECIAL_FRANCE = 'DIFFUSION RESTREINTE – SPÉCIAL FRANCE';
@@ -84,11 +84,8 @@ test('the context menu offers to insert a protected portion', async ({ page }) =
 
 test('the toolbar offers to insert a protected portion', async ({ page }) => {
   await openNewDocument(page, 'exercise-northwind.docx');
-  const editor = page.frameLocator('iframe[name="frameEditor"]');
 
-  await editor.getByText('Insert', { exact: true }).first().click();
-  // The toolbar breaks the caption over two lines.
-  await editor.getByRole('button', { name: /^Protected\s*portion$/ }).click();
+  await clickInsertTabButton(page);
 
   await expect(pluginPanel(page).getByTestId('insertion-requested')).toBeVisible();
 });
