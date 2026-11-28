@@ -59,7 +59,8 @@ export async function envelopeManifest(part: PortionPart): Promise<EnvelopeManif
 }
 
 // The binding of the label assertion in an envelope, as base64 ZTDF, checked
-// with a certificate's key.
+// with the key of a certificate given as base64-encoded PEM, as the
+// deployment's settings hold it.
 export async function labelBindingOf(envelope: string, certificate: string): Promise<LabelBinding> {
   const manifest = await manifestOf(await JSZip.loadAsync(Buffer.from(envelope, 'base64')));
   const assertion = labelAssertionOf(manifest);
@@ -134,13 +135,12 @@ function canonicalJson(value: unknown, excluded: readonly string[] = []): string
   return `{${members.map(([name, item]) => `${JSON.stringify(name)}:${canonicalJson(item)}`).join(',')}}`;
 }
 
-// Whether a certificate's key made an ES256 signature, R || S, of the input.
+// Whether the key of a certificate, given as base64-encoded PEM, made an
+// ES256 signature, R || S, of the input. A certificate that cannot be read
+// throws rather than answer false.
 function signedBy(input: string, signature: string, certificate: string): boolean {
-  try {
-    return verify('sha256', Buffer.from(input), { key: certificate, dsaEncoding: 'ieee-p1363' }, Buffer.from(signature, 'base64url'));
-  } catch {
-    return false;
-  }
+  const key = Buffer.from(certificate, 'base64').toString('utf8');
+  return verify('sha256', Buffer.from(input), { key, dsaEncoding: 'ieee-p1363' }, Buffer.from(signature, 'base64url'));
 }
 
 function parsedJson(text: string): unknown {
