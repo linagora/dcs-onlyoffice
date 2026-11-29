@@ -18,13 +18,19 @@ export const DOMAIN: string = settingOf('DOMAIN') ?? 'dcs.localhost';
 // The portal's public address.
 export const PORTAL: string = `https://portail.${DOMAIN}`;
 
-// Whether browsers resolve the stack's host names to this machine by
-// themselves, as they resolve every name under localhost.
-const RESOLVED_BY_BROWSERS: boolean = DOMAIN === 'localhost' || DOMAIN.endsWith('.localhost');
+// Whether the stack runs on another machine, under host names that the DNS
+// resolves, as a hosted stack that the demo replays on may: REMOTE_STACK=true
+// in the environment.
+const REMOTE_STACK: boolean = process.env.REMOTE_STACK === 'true';
+
+// Whether browsers resolve the stack's host names by themselves: through the
+// DNS for a remote stack, or to this machine, as they resolve every name
+// under localhost.
+const RESOLVED_BY_BROWSERS: boolean = REMOTE_STACK || DOMAIN === 'localhost' || DOMAIN.endsWith('.localhost');
 
 // The settings that lead Chromium and Firefox to the local reverse proxy
 // under a domain other than localhost, where no hosts-file change is then
-// needed; none under localhost, which the browsers resolve by themselves.
+// needed; none where the browsers resolve the host names by themselves.
 export const CHROMIUM_RESOLVER_ARGS: string[] = RESOLVED_BY_BROWSERS ? [] : [`--host-resolver-rules=MAP *.${DOMAIN} 127.0.0.1`];
 export const FIREFOX_RESOLVER_PREFS: Record<string, string> = RESOLVED_BY_BROWSERS
   ? {}

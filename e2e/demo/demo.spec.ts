@@ -1,5 +1,6 @@
 import { test } from '@playwright/test';
 import { DEMO_ACCOUNTS, signedInPage } from '../tests/support/accounts.ts';
+import { openEditorsIn } from '../tests/support/documents.ts';
 import { unmarkedText } from '../tests/support/marker.ts';
 import { playDemo } from './scenario.ts';
 
@@ -10,13 +11,18 @@ const SIZE = { width: 1280, height: 800 };
 // French officer's browser and one of the allied officer's: alice.webm and
 // bob.webm, in this test's folder of test-results/demo. A step that fails
 // fails the replay, and the videos stop there. The portion texts carry no
-// marker, which would show in the videos.
+// marker, which would show in the videos. The scenario reads the editor's
+// English texts: the editors open in English, whatever the stack's
+// EDITOR_LANGUAGE.
 test('the demo, replayed with a video of each person', async ({ browser }, testInfo) => {
   const recording = { viewport: SIZE, recordVideo: { dir: testInfo.outputPath('recording'), size: SIZE } };
   const people = {
     alice: await signedInPage(browser, DEMO_ACCOUNTS.alice, recording),
     bob: await signedInPage(browser, DEMO_ACCOUNTS.bob, recording),
   };
+  for (const page of Object.values(people)) {
+    await openEditorsIn(page.context(), 'en');
+  }
   try {
     await playDemo(people, { capture: async () => {}, captureTopOfPage: async () => {}, text: unmarkedText });
   } finally {

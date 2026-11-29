@@ -131,3 +131,16 @@ The journal records every change of a base label or a portion and every deletion
 Each save the portal stores has a signed binding. To check one, download the document, unzip it, and run `xmlsec1 --verify` on its binding part with the certificate of the authority that issued the signing certificate, the first of `BINDING_TRUST_ANCHORS`, as `--trusted-pem`, mapping each `pack:///` part that the signature's `Manifest` references to its file: `--id-attr:Id urn:nato:stanag:4778:bindinginformation:1:0:MetadataBinding --enabled-reference-uris same-doc,remote --url-map:pack:///word/document.xml word/document.xml`, and so on. The line `Manifests References (ok/all)` must show every part as matching; xmlsec1 1.3 and later print it with `--verbose` only. A signature that holds proves that the platform computed the document label from the labels in clear and bound it to those parts when it stored the file, not who wrote the content. The portal logs a document label it had to replace, with `Document label replaced at save`, and a binding it could not sign, which it stores unsigned. Whenever it serves a stored file, it also has the policy service check its signature, and logs a file that no longer matches it, with `Stored file no longer matches its signature`, or a labelled file that holds none, with `Stored file unsigned`, and a file that holds a Sensitivity Label Information part, which the platform never writes, with `Stored file holds a Sensitivity Label Information part`.
 
 Then sign in with an account of the provider, open a demo document and check that the labelling panel shows your name.
+
+## Demo replay
+
+`pnpm --filter @dcs/e2e demo` replays the demo scenario ([walkthrough](walkthrough.md)) on a hosted stack too, from a checkout of the deployed version. It signs in two personas of the provider: Alice Martin, a member of `ADMINISTRATORS_GROUP`, with the login `alice`, and Bob Walker, with the login `bob`, under these names, whose clearances the stack's seed holds as `deploy/directory/seeds/demo.json` does. It creates documents, ends Bob's clearance then gives it back, and adds to the journal: replay it on a stack whose data may go, before resetting it for a demo. It reads its settings from the environment:
+
+- `DOMAIN`: the stack's domain;
+- `REMOTE_STACK=true`, for a stack on another machine, whose host names the DNS resolves; otherwise the browsers lead them to this machine;
+- `BINDING_TRUST_ANCHORS`: the stack's, as `deploy/.env` holds them, to check the signed bindings;
+- `DEMO_MAIL_DOMAIN`: the domain of the personas' addresses at the provider, when it is not `dcs.test`;
+- `DEMO_PASSWORD_ALICE` and `DEMO_PASSWORD_BOB`: their passwords at the provider, when these are not their logins;
+- `SIGN_IN_MODULE`: for a provider whose sign-in page differs from the local IdP's, the absolute path of a module that exports `signInAtProvider(page, account)`. The replay calls it once the portal has led the browser's `page` to the provider, to sign `account.login` in with `account.password`; the portal then greets the persona by name.
+
+The replay opens its editors in English, as `?lang=en` does, whatever `EDITOR_LANGUAGE`: its checks read the editor's English texts.
