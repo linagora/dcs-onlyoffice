@@ -77,6 +77,45 @@ export async function labelBindingOf(envelope: string, certificate: string): Pro
 // bound again as someone able to read the portion could: with a key of their
 // own, which the JWS header names.
 export async function envelopeWithRelabelledAssertion(envelope: string, labelXml: string): Promise<string> {
+  return relabelledEnvelope(envelope, labelXml, async (_assertion, payload) => {
+    const { privateKey, publicKey } = generateKeyPairSync('ec', { namedCurve: 'P-256' });
+    const header = base64urlJson({ alg: 'ES256', jwk: publicKey.export({ format: 'jwk' }) });
+    const signature = sign('sha256', Buffer.from(`${header}.${payload}`), { key: privateKey, dsaEncoding: 'ieee-p1363' }).toString('base64url');
+    return `${header}.${payload}.${signature}`;
+  });
+}
+
+// Has the label authority sign the binding of a label assertion, given all
+// but its binding, for a JWS signing input: gives the signature, base64url.
+export type LabelAuthoritySigner = (assertion: object, signingInput: string) => Promise<string>;
+
+// The envelope, as base64 ZTDF, whose label assertion holds another label,
+// whose binding the label authority signed, as it does for anyone the label
+// names as originator and whose clearance allows it: the authority never sees
+// the envelope, so that this person need not be able to open it.
+export async function envelopeWithLabelBoundByAuthority(envelope: string, labelXml: string, authoritySigned: LabelAuthoritySigner): Promise<string> {
+  return relabelledEnvelope(envelope, labelXml, async (assertion, payload) => {
+    const signingInput = `${base64urlJson({ alg: 'ES256' })}.${payload}`;
+    const fields = Object.fromEntries(Object.entries(assertion).filter(([name]) => name !== 'binding'));
+    return `${signingInput}.${await authoritySigned(fields, signingInput)}`;
+  });
+}
+
+// The envelope, as base64 ZTDF, without its label assertion, as anyone able
+// to edit the file could remove it: no label is bound to it any more.
+export async function envelopeWithoutLabelAssertion(envelope: string): Promise<string> {
+  const zip = await JSZip.loadAsync(Buffer.from(envelope, 'base64'));
+  const manifest = await manifestOf(zip);
+  const kept = arrayField(manifest, 'assertions').filter((assertion) => stringField(assertion, 'id') !== LABEL_ASSERTION_ID);
+  Object.assign(manifest, { assertions: kept });
+  zip.file(MANIFEST, JSON.stringify(manifest));
+  return zip.generateAsync({ type: 'base64' });
+}
+
+// The envelope, as base64 ZTDF, whose label assertion holds another label,
+// bound again with the JWS that `bind` gives for the assertion and the
+// binding's payload, base64url.
+async function relabelledEnvelope(envelope: string, labelXml: string, bind: (assertion: object, payload: string) => Promise<string>): Promise<string> {
   const zip = await JSZip.loadAsync(Buffer.from(envelope, 'base64'));
   const manifest = await manifestOf(zip);
   const assertion = labelAssertionOf(manifest);
@@ -85,13 +124,14 @@ export async function envelopeWithRelabelledAssertion(envelope: string, labelXml
     throw new Error('The envelope holds no label assertion');
   }
   Object.assign(statement, { value: labelXml });
-  const { privateKey, publicKey } = generateKeyPairSync('ec', { namedCurve: 'P-256' });
-  const header = Buffer.from(JSON.stringify({ alg: 'ES256', jwk: publicKey.export({ format: 'jwk' }) })).toString('base64url');
-  const payload = Buffer.from(JSON.stringify(bindingPayload(assertion, aggregateHashOf(manifest)))).toString('base64url');
-  const signature = sign('sha256', Buffer.from(`${header}.${payload}`), { key: privateKey, dsaEncoding: 'ieee-p1363' }).toString('base64url');
-  Object.assign(assertion, { binding: { method: 'jws', signature: `${header}.${payload}.${signature}` } });
+  const payload = base64urlJson(bindingPayload(assertion, aggregateHashOf(manifest)));
+  Object.assign(assertion, { binding: { method: 'jws', signature: await bind(assertion, payload) } });
   zip.file(MANIFEST, JSON.stringify(manifest));
   return zip.generateAsync({ type: 'base64' });
+}
+
+function base64urlJson(value: unknown): string {
+  return Buffer.from(JSON.stringify(value)).toString('base64url');
 }
 
 async function manifestOf(zip: JSZip): Promise<object> {

@@ -1,16 +1,42 @@
+import { DEMO_ACCOUNTS, signedInPage } from './support/accounts.ts';
 import { deploymentSetting, withUnreadableDirectory } from './support/deployment.ts';
 import { openDocument, openNewDocument } from './support/documents.ts';
 import { labelOfXml } from './support/docx.ts';
-import { envelopeManifest, envelopeWithRelabelledAssertion, labelBindingOf } from './support/envelopes.ts';
+import {
+  envelopeManifest,
+  envelopeWithLabelBoundByAuthority,
+  envelopeWithoutLabelAssertion,
+  envelopeWithRelabelledAssertion,
+  labelBindingOf,
+} from './support/envelopes.ts';
 import { expect, test } from './support/fixtures.ts';
 import { canaryText, markedText, PORTION_MARKER } from './support/marker.ts';
 import { PLATFORM, platformBaseKey } from './support/opentdf.ts';
-import { insertEnvelope, insertUnencryptedPortion, labelXmlOf, pluginFrame, pluginPanel } from './support/plugin.ts';
-import { fillPortionForm, forceSavedDocx, insertPortion, leaveAndWaitForSave, placeholderLinks, shownPortions } from './support/portions.ts';
+import {
+  insertEnvelope,
+  insertUnencryptedPortion,
+  labelAuthoritySignature,
+  labelXmlOf,
+  pluginFrame,
+  pluginPanel,
+  relabelPortionTag,
+} from './support/plugin.ts';
+import {
+  documentWithPortion,
+  fillPortionForm,
+  forceSavedDocx,
+  insertPortion,
+  leaveAndWaitForSave,
+  placeholderLinks,
+  portionPagePath,
+  savedPortion,
+  shownPortions,
+} from './support/portions.ts';
 
 const DIFFUSION_RESTREINTE = 'DIFFUSION RESTREINTE';
 const SPECIAL_FRANCE = 'DIFFUSION RESTREINTE – SPÉCIAL FRANCE';
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
+const MISLABELLED = "Not shown: this portion's label does not match the access rules of its envelope.";
 
 test('an inserted portion is stored as an envelope and read back in the panel', async ({ page }) => {
   const documentId = await openNewDocument(page, 'exercise-northwind.docx');
@@ -200,6 +226,60 @@ test('an envelope whose label was bound again with a key it names does not open'
   const panel = pluginPanel(page);
   await expect(panel.getByTestId('portion-notice')).toHaveText(['Could not decrypt (the stored envelope is damaged).']);
   await expect(panel.getByTestId('portion-text')).toHaveCount(0);
+});
+
+// The label authority signs a bound label without seeing the envelope: a
+// person whose clearance allows a lower label, which names them as
+// originator, can have it bound to an envelope they cannot open, and lower
+// the label in clear to match. The envelope attributes give it away: no
+// reader is shown that label, nor the text.
+test('a lower label that the label authority bound to an envelope refuses the portion, in the panel and on its page', async ({ page, browser }) => {
+  const sealed = await documentWithPortion(page, { marking: SPECIAL_FRANCE, text: markedText('Fictional paragraph under a forged label') });
+  // bob's clearance allows DIFFUSION RESTREINTE, not SPÉCIAL FRANCE.
+  const bob = await signedInPage(browser, DEMO_ACCOUNTS.bob);
+  const documentId = await openNewDocument(bob, 'exercise-northwind.docx');
+  const frame = await pluginFrame(bob);
+  const labelXml = await labelXmlOf(frame, 'DEMO-FR', 'DEMO-FR:2');
+  const envelope = await envelopeWithLabelBoundByAuthority(sealed.envelope, labelXml, async (assertion, signingInput) =>
+    labelAuthoritySignature(frame, assertion, signingInput),
+  );
+  expect(await labelBindingOf(envelope, deploymentSetting('BINDING_SIGNING_CERTIFICATE'))).toEqual({
+    header: { alg: 'ES256' },
+    signedWith: true,
+    coversAssertion: true,
+  });
+  await insertEnvelope(frame, { labelCode: 'DEMO-FR:2', labelXml, placeholder: `${DIFFUSION_RESTREINTE} – protected portion`, envelope });
+  const forged = await savedPortion(bob, documentId);
+  await bob.context().close();
+
+  await openDocument(page, documentId);
+
+  await expect.poll(() => shownPortions(page)).toEqual([{ marking: DIFFUSION_RESTREINTE, text: null, notice: MISLABELLED }]);
+  await page.goto(portionPagePath(forged));
+  await expect(page.getByTestId('portion-notice')).toHaveText(MISLABELLED);
+  await expect(page.getByTestId('portion-marking')).toHaveText(DIFFUSION_RESTREINTE);
+  await expect(page.getByTestId('portion-text')).toHaveCount(0);
+});
+
+// Without a bound label, the label in clear is checked against the envelope
+// attributes instead.
+test('an envelope without a bound label opens under a label in clear that gives its attributes, and is refused once that label is lowered', async ({
+  page,
+}) => {
+  const secret = markedText('Fictional paragraph without a bound label');
+  const sealed = await documentWithPortion(page, { marking: SPECIAL_FRANCE, text: secret });
+  const envelope = await envelopeWithoutLabelAssertion(sealed.envelope);
+  await openNewDocument(page, 'exercise-northwind.docx');
+  const frame = await pluginFrame(page);
+  const labelXml = await labelXmlOf(frame, 'DEMO-FR', 'DEMO-FR:2/1.1');
+  const portionId = await insertEnvelope(frame, { labelCode: 'DEMO-FR:2/1.1', labelXml, placeholder: `${SPECIAL_FRANCE} – protected portion`, envelope });
+  await expect
+    .poll(() => shownPortions(page))
+    .toEqual([{ marking: SPECIAL_FRANCE, text: secret, notice: "The label bound to this portion's envelope cannot be read." }]);
+
+  await relabelPortionTag(frame, portionId, 'DEMO-FR:2');
+
+  await expect.poll(() => shownPortions(page)).toEqual([{ marking: DIFFUSION_RESTREINTE, text: null, notice: MISLABELLED }]);
 });
 
 // OpenTDF answers a decision it could not make apart from a refusal: the
