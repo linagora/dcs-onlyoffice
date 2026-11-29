@@ -84,7 +84,7 @@ How many times a protected portion's text or label has changed since it was inse
 _Avoid_: revision, history
 
 **Bound label**:
-The portion label as the envelope carries it, bound to the envelope by the label authority's signature; envelopes sealed before the label authority signed bindings carry an HMAC under the envelope's own key instead. Readers are warned of a binding that the label authority did not sign, such an HMAC or a signature with a key of someone's own. For a reader who can open the envelope, it prevails over the label in clear, which anyone able to edit the file could change, provided it gives the envelope attributes: otherwise the portion is refused.
+The portion label as the envelope carries it, bound to the envelope by the label authority's signature; envelopes sealed before the label authority signed bindings carry an HMAC under the envelope's own key instead. Readers are warned of a binding that the label authority did not sign, such as an HMAC or a signature with a key of someone's own. For a reader who can open the envelope, it prevails over the label in clear, which anyone able to edit the file could change, provided it gives the envelope attributes: otherwise the portion is refused.
 _Avoid_: assertion label, inner label
 
 **Label authority**:
