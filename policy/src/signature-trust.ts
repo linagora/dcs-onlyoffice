@@ -1,4 +1,4 @@
-import { verify, X509Certificate } from 'node:crypto';
+import { type KeyObject, verify, X509Certificate } from 'node:crypto';
 import { AsnConvert } from '@peculiar/asn1-schema';
 import { CertificateList } from '@peculiar/asn1-x509';
 
@@ -41,11 +41,11 @@ export type SignatureTrust = { kind: 'authorities'; authorities: readonly Truste
 // signed, which would revoke nothing.
 export function signatureTrust(signingCertificate: string, trustAnchors: string, revocationLists: string, now: Date): SignatureTrust {
   const signer = new X509Certificate(signingCertificate);
-  const authorities = pemBlocks(trustAnchors, 'CERTIFICATE', 'The binding trust anchors hold no certificate').map((der) => ({
+  const authorities = expectedPemBlocks(trustAnchors, 'CERTIFICATE', 'The binding trust anchors hold no certificate').map((der) => ({
     certificate: new X509Certificate(der),
     revoked: new Set<string>(),
   }));
-  for (const der of pemBlocks(revocationLists, 'X509 CRL', 'The binding revocation lists hold no CRL')) {
+  for (const der of expectedPemBlocks(revocationLists, 'X509 CRL', 'The binding revocation lists hold no CRL')) {
     const list = readRevocationList(der);
     const issuer = authorities.find((authority) => list.signedBy(authority.certificate));
     if (issuer === undefined) {
@@ -80,17 +80,107 @@ export function distrustOf(certificate: X509Certificate, signingTime: Date | nul
   if (trust.kind === 'signing-certificate') {
     return certificate.fingerprint256 === trust.certificate.fingerprint256 ? null : 'The signing certificate is not trusted';
   }
-  const issuer = issuerOf(certificate, trust.authorities);
-  if (issuer === null) {
+  const standing = standingOf(certificate, trust.authorities);
+  if (standing === 'not issued') {
     return 'The signing certificate is not trusted';
   }
-  if (issuer.revoked.has(serialNumberOf(certificate))) {
+  if (standing === 'revoked') {
     return 'The signing certificate was revoked';
   }
   if (signingTime === null || signingTime < certificate.validFromDate || signingTime > certificate.validToDate) {
     return "The signature was made outside its certificate's validity";
   }
   return null;
+}
+
+// Why the policy service sets a previous signing certificate aside: readers
+// then check no label binding with its key.
+export type SetAsideReason =
+  | 'It cannot be read'
+  | 'No certificate authority is trusted to have issued it'
+  | 'No trusted authority issued it'
+  | 'A binding revocation list revokes it'
+  | 'Its key is not an EC P-256 key, which ES256 needs';
+
+// A previous signing certificate set aside: its place among the previous
+// signing certificates, from 1, the certificate, null when it cannot be
+// read, and why.
+export interface SetAsideCertificate {
+  position: number;
+  certificate: X509Certificate | null;
+  reason: SetAsideReason;
+}
+
+// The previous signing certificates a deployment's trust keeps, in their
+// order, and those it sets aside.
+export interface PreviousCertificates {
+  kept: X509Certificate[];
+  setAside: SetAsideCertificate[];
+}
+
+// The previous signing certificates of a deployment, from PEM, several one
+// after the other, empty for none. One is kept when a trusted authority
+// issued it and did not revoke it, whatever its validity, since a label
+// binding carries no signing time, and when its key is an EC P-256 key, the
+// only one the label authority signs label bindings with (ES256). Without
+// trusted authorities, none is: the signing certificate alone is trusted.
+// One that cannot be read is set aside rather than thrown on: a previous
+// signing certificate never stops the policy service from starting.
+export function previousCertificates(pem: string, trust: SignatureTrust): PreviousCertificates {
+  const blocks = pemBlocks(pem, 'CERTIFICATE');
+  // A text without any PEM certificate counts as one that cannot be read.
+  const certificates: (X509Certificate | null)[] = blocks.length === 0 && pem.trim() !== '' ? [null] : blocks.map(readableCertificate);
+  const previous: PreviousCertificates = { kept: [], setAside: [] };
+  for (const [index, certificate] of certificates.entries()) {
+    const reason = setAsideReasonOf(certificate, trust);
+    if (reason !== null) {
+      previous.setAside.push({ position: index + 1, certificate, reason });
+    } else if (certificate !== null) {
+      previous.kept.push(certificate);
+    }
+  }
+  return previous;
+}
+
+// Whether a key is an EC P-256 key, the only one ES256 signs with.
+export function isP256Key(key: KeyObject): boolean {
+  return key.asymmetricKeyType === 'ec' && key.asymmetricKeyDetails?.namedCurve === 'prime256v1';
+}
+
+// Why the trust sets a previous signing certificate aside, null when it
+// keeps it.
+function setAsideReasonOf(certificate: X509Certificate | null, trust: SignatureTrust): SetAsideReason | null {
+  if (certificate === null) {
+    return 'It cannot be read';
+  }
+  if (trust.kind === 'signing-certificate') {
+    return 'No certificate authority is trusted to have issued it';
+  }
+  const standing = standingOf(certificate, trust.authorities);
+  if (standing !== 'issued') {
+    return standing === 'revoked' ? 'A binding revocation list revokes it' : 'No trusted authority issued it';
+  }
+  return isP256Key(certificate.publicKey) ? null : 'Its key is not an EC P-256 key, which ES256 needs';
+}
+
+// A certificate read from DER, null when it cannot be read.
+function readableCertificate(der: Buffer): X509Certificate | null {
+  try {
+    return new X509Certificate(der);
+  } catch {
+    return null;
+  }
+}
+
+// Whether a trusted authority issued a certificate, and revoked it.
+type Standing = 'issued' | 'revoked' | 'not issued';
+
+function standingOf(certificate: X509Certificate, authorities: readonly TrustedAuthority[]): Standing {
+  const issuer = issuerOf(certificate, authorities);
+  if (issuer === null) {
+    return 'not issued';
+  }
+  return issuer.revoked.has(serialNumberOf(certificate)) ? 'revoked' : 'issued';
 }
 
 // The trusted authority that issued a certificate, as its name and its
@@ -114,14 +204,19 @@ function serialNumberFrom(hex: string): string {
 
 // The DER content of each PEM block of that label in a text, which must hold
 // one at least unless it is empty.
-function pemBlocks(text: string, label: string, noneError: string): Buffer[] {
-  const blocks = Array.from(text.matchAll(new RegExp(`-----BEGIN ${label}-----([^-]*)-----END ${label}-----`, 'g')), (match) =>
-    Buffer.from(match[1] ?? '', 'base64'),
-  );
+function expectedPemBlocks(text: string, label: string, noneError: string): Buffer[] {
+  const blocks = pemBlocks(text, label);
   if (blocks.length === 0 && text.trim() !== '') {
     throw new Error(noneError);
   }
   return blocks;
+}
+
+// The DER content of each PEM block of that label in a text.
+function pemBlocks(text: string, label: string): Buffer[] {
+  return Array.from(text.matchAll(new RegExp(`-----BEGIN ${label}-----([^-]*)-----END ${label}-----`, 'g')), (match) =>
+    Buffer.from(match[1] ?? '', 'base64'),
+  );
 }
 
 // What a certificate revocation list says, and a check of who signed it.

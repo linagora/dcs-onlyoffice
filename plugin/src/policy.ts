@@ -164,15 +164,25 @@ export async function signLabelAssertion(assertion: LabelAssertionFields, signin
   return bytes;
 }
 
-// The public key, as PEM, with which the panel checks the label assertions
-// the policy service signs.
-export async function fetchLabelAssertionKey(): Promise<string> {
-  const body = await getJson(`${RELAY}/labels/assertion-key`);
-  const publicKey: unknown = typeof body === 'object' && body !== null && 'alg' in body && body.alg === 'ES256' && 'publicKey' in body ? body.publicKey : null;
-  if (typeof publicKey !== 'string') {
-    throw new Error('Unexpected label assertion key answer');
+// The public keys, as PEM, with which the panel checks the label assertions
+// the policy service signs: its current signing key's first, then those of
+// the previous signing certificates it keeps. Keys of another algorithm,
+// which the panel could not check a binding with, are left out.
+export async function fetchLabelAssertionKeys(): Promise<string[]> {
+  const body = await getJson(`${RELAY}/labels/assertion-keys`);
+  const keys: unknown = typeof body === 'object' && body !== null && 'keys' in body ? body.keys : null;
+  const publicKeys = Array.isArray(keys) ? keys.map(es256PublicKeyOf).filter((publicKey) => publicKey !== null) : [];
+  if (publicKeys.length === 0) {
+    throw new Error('Unexpected label assertion keys answer');
   }
-  return publicKey;
+  return publicKeys;
+}
+
+// The public key of an ES256 key the policy service publishes, null for
+// anything else.
+function es256PublicKeyOf(key: unknown): string | null {
+  const publicKey: unknown = typeof key === 'object' && key !== null && 'alg' in key && key.alg === 'ES256' && 'publicKey' in key ? key.publicKey : null;
+  return typeof publicKey === 'string' ? publicKey : null;
 }
 
 // The bytes of base64url text without padding, null for any other text.

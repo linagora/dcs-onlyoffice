@@ -6,13 +6,14 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { after, before, describe, it } from 'node:test';
 import type { FastifyInstance } from 'fastify';
+import type { BindingSigner } from '../src/binding-signature.ts';
 import { buildPolicyServer } from '../src/server.ts';
+import { type Authority, authority, DAY_MS, issued, NOW, revocationList, type Signer } from './certificates.ts';
 import { MemoryClearanceStore } from './clearance-store.ts';
 
 const DEMO_SPIFS = path.join(import.meta.dirname, '..', '..', 'deploy', 'spif');
 const DEMO_SEEDS = path.join(import.meta.dirname, '..', '..', 'deploy', 'directory', 'seeds');
 const SECRET = 'fictional-label-assertion-secret';
-const NOW = new Date('2026-09-28T09:00:00.000Z');
 const LABEL_SCHEMA = 'urn:nato:stanag:4774:confidentialitymetadatalabel:1:0';
 
 // Codes of the demo SPIF's labels.
@@ -66,6 +67,23 @@ interface Payload {
   assertionSig: string;
 }
 
+// The binding settings of a policy service besides its key, its certificate
+// and its secret.
+interface BindingSettings {
+  trustAnchors?: string;
+  revocationLists?: string;
+  previousCertificates?: string;
+}
+
+// What a policy service publishes as the keys that check the bindings it
+// signs, and what it logs of the previous signing certificates it sets aside.
+interface Started {
+  keys: unknown;
+  setAside: unknown[];
+}
+
+const SET_ASIDE_FIELDS = ['position', 'subject', 'serialNumber', 'reason'];
+
 interface SigningInputChanges {
   header?: string;
   aggregateHash?: Buffer;
@@ -104,16 +122,21 @@ describe('the signature of portion label assertions', () => {
     await rm(keys, { recursive: true, force: true });
   });
 
-  async function signingServer(name: string): Promise<FastifyInstance> {
+  // A policy service that signs bindings with that key and certificate, given
+  // these other binding settings, and that writes its log lines to `logLines`
+  // when given them.
+  async function policyService(signer: BindingSigner, settings: BindingSettings = {}, logLines: string[] | null = null): Promise<FastifyInstance> {
     return buildPolicyServer({
       spifDirectory: DEMO_SPIFS,
       clearanceDirectory: { store: new MemoryClearanceStore(), seedFolder: DEMO_SEEDS },
-      bindingSignature: {
-        secret: SECRET,
-        signer: { privateKey: await readFile(path.join(keys, `${name}.key`), 'utf8'), certificate: await readFile(path.join(keys, `${name}.pem`), 'utf8') },
-      },
+      bindingSignature: { secret: SECRET, signer, ...settings },
       now: () => NOW,
+      logger: logLines === null ? false : { stream: { write: (line) => logLines.push(line) } },
     });
+  }
+
+  async function signingServer(name: string): Promise<FastifyInstance> {
+    return policyService({ privateKey: await readFile(path.join(keys, `${name}.key`), 'utf8'), certificate: await readFile(path.join(keys, `${name}.pem`), 'utf8') });
   }
 
   // The ADatP-4774 XML of a label, which names the caller as its originator.
@@ -125,8 +148,8 @@ describe('the signature of portion label assertions', () => {
     return body.xml;
   }
 
-  async function askSignature(person: Person | null, body: object) {
-    return server.inject({ method: 'POST', url: '/labels/assertion-signature', headers: person === null ? {} : identity(person), payload: body });
+  async function askSignature(person: Person | null, body: object, service: FastifyInstance = server) {
+    return service.inject({ method: 'POST', url: '/labels/assertion-signature', headers: person === null ? {} : identity(person), payload: body });
   }
 
   it('signs the binding of a label its originator may read, with the binding key, as an ES256 JWS', async () => {
@@ -142,12 +165,11 @@ describe('the signature of portion label assertions', () => {
     assert.ok(verify('sha256', Buffer.from(signingInput), { key: certificate, dsaEncoding: 'ieee-p1363' }, signature));
   });
 
-  it("gives the public key of the binding key's certificate", async () => {
-    const response = await server.inject({ method: 'GET', url: '/labels/assertion-key' });
+  it("gives the public key of the binding key's certificate, alone without previous signing certificates", async () => {
+    const response = await server.inject({ method: 'GET', url: '/labels/assertion-keys' });
 
     assert.equal(response.statusCode, 200);
-    const publicKey = execFileSync('openssl', ['x509', '-in', path.join(keys, 'signer.pem'), '-noout', '-pubkey'], { encoding: 'utf8' });
-    assert.deepEqual(response.json(), { alg: 'ES256', publicKey });
+    assert.deepEqual(response.json(), { keys: [{ alg: 'ES256', publicKey: publicKeyOf(certificate) }] });
   });
 
   it('refuses a header that names a key, or another algorithm', async () => {
@@ -223,4 +245,133 @@ describe('the signature of portion label assertions', () => {
   it('does not start with a binding key that ES256 cannot use', async () => {
     await assert.rejects(signingServer('p384-signer'), /EC P-256/);
   });
+
+  describe('after a change of signing key', () => {
+    let demo: Authority;
+    let other: Authority;
+    let current: Signer;
+
+    before(async () => {
+      demo = await authority('Fictional demo signing authority');
+      other = await authority('Fictional other authority');
+      current = await issued(demo, '10');
+    });
+
+    // What a policy service that signs with the current certificate, which
+    // the demo authority issued, and that trusts the demo authority unless
+    // told otherwise, publishes and logs when it starts with these settings.
+    async function startedWith(settings: BindingSettings): Promise<Started> {
+      const logLines: string[] = [];
+      const service = await policyService(current, { trustAnchors: demo.pem, ...settings }, logLines);
+      try {
+        const response = await service.inject({ method: 'GET', url: '/labels/assertion-keys' });
+        assert.equal(response.statusCode, 200);
+        return { keys: response.json(), setAside: setAsideIn(logLines) };
+      } finally {
+        await service.close();
+      }
+    }
+
+    // The answer that gives the keys of these certificates, in this order.
+    function keysOf(...signers: Signer[]): unknown {
+      return { keys: signers.map((signer) => ({ alg: 'ES256', publicKey: publicKeyOf(signer.certificate) })) };
+    }
+
+    it("gives the current certificate's key first, then those of the previous signing certificates, in their order", async () => {
+      const [first, second] = [await issued(demo, '11'), await issued(demo, '12')];
+
+      assert.deepEqual(await startedWith({ previousCertificates: `${first.certificate}${second.certificate}` }), {
+        keys: keysOf(current, first, second),
+        setAside: [],
+      });
+    });
+
+    it('sets aside, with a log line, a previous signing certificate that no configured authority issued', async () => {
+      const [foreign, kept] = [await issued(other, '21'), await issued(demo, '22')];
+
+      assert.deepEqual(await startedWith({ previousCertificates: `${foreign.certificate}${kept.certificate}` }), {
+        keys: keysOf(current, kept),
+        setAside: [{ position: 1, subject: 'CN=Fictional binding signer 21', serialNumber: '21', reason: 'No trusted authority issued it' }],
+      });
+    });
+
+    it('sets aside, with a log line, a previous signing certificate that a configured list revokes', async () => {
+      const [revoked, kept] = [await issued(demo, '31'), await issued(demo, '32')];
+      const revocationLists = await revocationList(demo, [revoked.serialNumber]);
+
+      assert.deepEqual(await startedWith({ previousCertificates: `${revoked.certificate}${kept.certificate}`, revocationLists }), {
+        keys: keysOf(current, kept),
+        setAside: [{ position: 1, subject: 'CN=Fictional binding signer 31', serialNumber: '31', reason: 'A binding revocation list revokes it' }],
+      });
+    });
+
+    it('sets every previous signing certificate aside without trust anchors, with a log line each', async () => {
+      const [first, second] = [await issued(demo, '41'), await issued(demo, '42')];
+
+      assert.deepEqual(await startedWith({ previousCertificates: `${first.certificate}${second.certificate}`, trustAnchors: '' }), {
+        keys: keysOf(current),
+        setAside: [
+          { position: 1, subject: 'CN=Fictional binding signer 41', serialNumber: '41', reason: 'No certificate authority is trusted to have issued it' },
+          { position: 2, subject: 'CN=Fictional binding signer 42', serialNumber: '42', reason: 'No certificate authority is trusted to have issued it' },
+        ],
+      });
+    });
+
+    it('keeps an expired previous signing certificate, since a binding carries no signing time', async () => {
+      const expired = await issued(demo, '51', { notBefore: new Date(NOW.getTime() - 400 * DAY_MS), notAfter: new Date(NOW.getTime() - 30 * DAY_MS) });
+
+      assert.deepEqual(await startedWith({ previousCertificates: expired.certificate }), { keys: keysOf(current, expired), setAside: [] });
+    });
+
+    it('starts, setting aside with a log line a previous signing certificate that cannot be read or whose key ES256 cannot use', async () => {
+      const [p384, kept] = [await issued(demo, '61', { namedCurve: 'P-384' }), await issued(demo, '62')];
+      const unreadable = '-----BEGIN CERTIFICATE-----\nbm90IGEgY2VydGlmaWNhdGU=\n-----END CERTIFICATE-----\n';
+
+      assert.deepEqual(await startedWith({ previousCertificates: `${unreadable}${p384.certificate}${kept.certificate}` }), {
+        keys: keysOf(current, kept),
+        setAside: [
+          { position: 1, subject: null, serialNumber: null, reason: 'It cannot be read' },
+          { position: 2, subject: 'CN=Fictional binding signer 61', serialNumber: '61', reason: 'Its key is not an EC P-256 key, which ES256 needs' },
+        ],
+      });
+      assert.deepEqual(await startedWith({ previousCertificates: 'not a certificate' }), {
+        keys: keysOf(current),
+        setAside: [{ position: 1, subject: null, serialNumber: null, reason: 'It cannot be read' }],
+      });
+    });
+
+    it('signs bindings with the current key alone', async () => {
+      const previous = await issued(demo, '71');
+      const service = await policyService(current, { trustAnchors: demo.pem, previousCertificates: previous.certificate });
+      const assertion = labelAssertion(await labelXmlFor(ALICE, SPECIAL_FRANCE));
+      const signingInput = signingInputOf(assertion);
+
+      try {
+        const response = await askSignature(ALICE, { assertion, signingInput }, service);
+
+        assert.equal(response.statusCode, 200);
+        const signature = Buffer.from(response.json<{ signature: string }>().signature, 'base64url');
+        const signedWith = (signer: Signer) => verify('sha256', Buffer.from(signingInput), { key: signer.certificate, dsaEncoding: 'ieee-p1363' }, signature);
+        assert.deepEqual([signedWith(current), signedWith(previous)], [true, false]);
+      } finally {
+        await service.close();
+      }
+    });
+  });
 });
+
+// The public key of a certificate, as PEM, as OpenSSL gives it.
+function publicKeyOf(certificate: string): string {
+  return execFileSync('openssl', ['x509', '-noout', '-pubkey'], { input: certificate, encoding: 'utf8' });
+}
+
+// What JSON log lines say of each previous signing certificate set aside.
+function setAsideIn(logLines: readonly string[]): unknown[] {
+  return logLines.flatMap((line) => {
+    const entry: unknown = JSON.parse(line);
+    if (typeof entry !== 'object' || entry === null || !('msg' in entry) || entry.msg !== 'A previous signing certificate is set aside') {
+      return [];
+    }
+    return [Object.fromEntries(Object.entries(entry).filter(([name]) => SET_ASIDE_FIELDS.includes(name)))];
+  });
+}

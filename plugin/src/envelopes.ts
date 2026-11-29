@@ -12,7 +12,7 @@ import { field } from './json.ts';
 import { describeError } from './log.ts';
 import { messages } from './messages.ts';
 import type { PluginInfo } from './onlyoffice.ts';
-import { base64urlBytes, fetchLabelAssertionKey, signLabelAssertion } from './policy.ts';
+import { base64urlBytes, fetchLabelAssertionKeys, signLabelAssertion } from './policy.ts';
 import { withTimeout } from './time.ts';
 
 type Interceptor = NonNullable<OpenTDFOptions['interceptors']>[number];
@@ -62,7 +62,7 @@ const LABEL_ASSERTION_ID = 'portion-label';
 
 // The JWS headers of a label assertion's binding the panel accepts: an ES256
 // signature that names no key, as the label authority writes it, so that the
-// reader checks it with the label authority's key alone; and the HMAC under
+// reader checks it with the label authority's keys alone; and the HMAC under
 // the envelope's own key, of the envelopes sealed before, which anyone able to
 // read the portion could compute again for another label. Any other header,
 // one that names a key above all, makes a damaged envelope: the SDK would
@@ -129,7 +129,7 @@ export class EnvelopeClient implements EnvelopeOpener {
   #webCrypto: CryptoService;
   #platformUrl: string;
   #kasUrl: string;
-  #authorityKey: Promise<string> | null = null;
+  #labelAuthorityKeys: Promise<string[]> | null = null;
 
   constructor(platformUrl: string) {
     this.#platformUrl = platformUrl;
@@ -189,13 +189,13 @@ export class EnvelopeClient implements EnvelopeOpener {
 
   // Before asking the KAS for the key, the panel tells the label's binding from
   // its JWS header, and checks an ES256 binding with the label authority's
-  // key, so that an opening asks the KAS once. The SDK then checks every
+  // keys, so that an opening asks the KAS once. The SDK then checks every
   // assertion's binding while it decrypts: the label's with the label
-  // authority's key when that key verified it, so that only the label
-  // authority can have bound that label to the envelope, and with the
-  // envelope's key for the envelopes sealed before. An ES256 binding that the
-  // label authority's key does not verify is not checked: its label stands
-  // unverified, and the reader decides on it against the envelope attributes.
+  // authority's key that verified it, so that only the label authority can
+  // have bound that label to the envelope, and with the envelope's key for
+  // the envelopes sealed before. An ES256 binding that none of the label
+  // authority's keys verifies is not checked: its label stands unverified,
+  // and the reader decides on it against the envelope attributes.
   // Each reading has a client of its own, whose interceptor records only its
   // KAS answers; with DPoP off, the SDK then generates a request-signing key
   // per reading.
@@ -224,25 +224,34 @@ export class EnvelopeClient implements EnvelopeOpener {
     return { status: 'opened', text, attributes, boundLabel: bound === null ? null : { xml: bound.statement.value, binding } };
   }
 
-  // The label authority's key, when it verifies the ES256 binding of a label
-  // assertion; null when it does not.
+  // The label authority's key that verifies the ES256 binding of a label
+  // assertion, null when none does. When none of the keys the panel already
+  // held verifies, it asks for them again, once, unless another opening has
+  // since: the label authority may have changed key, and the portions sealed
+  // after the change must open in a panel opened before it as in any other.
   async #labelAuthorityKeyVerifying(assertion: EnvelopeAssertion): Promise<string | null> {
-    const key = await this.#labelAuthorityKey();
-    return (await signedWith(assertion.binding.signature, key)) ? key : null;
+    const held = this.#labelAuthorityKeys;
+    const key = await keyVerifying(assertion.binding.signature, await (held ?? this.#askLabelAuthorityKeys()));
+    if (key !== null || held === null) {
+      return key;
+    }
+    const askedSince = this.#labelAuthorityKeys === held ? null : this.#labelAuthorityKeys;
+    return keyVerifying(assertion.binding.signature, await (askedSince ?? this.#askLabelAuthorityKeys()));
   }
 
-  // The label authority's key, asked once, and again after a failure.
-  async #labelAuthorityKey(): Promise<string> {
-    const asked = this.#authorityKey ?? fetchLabelAssertionKey();
-    this.#authorityKey = asked;
-    try {
-      return await asked;
-    } catch (error: unknown) {
-      if (this.#authorityKey === asked) {
-        this.#authorityKey = null;
+  // The label authority's keys, asked of the policy service and held for the
+  // next openings.
+  #askLabelAuthorityKeys(): Promise<string[]> {
+    const asked = fetchLabelAssertionKeys();
+    this.#labelAuthorityKeys = asked;
+    // The opening that asked receives the failure; the panel only forgets the
+    // keys, so that the next opening asks again.
+    asked.catch(() => {
+      if (this.#labelAuthorityKeys === asked) {
+        this.#labelAuthorityKeys = null;
       }
-      throw error;
-    }
+    });
+    return asked;
   }
 
   // A client of the platform, with the SDK's web crypto service unless told
@@ -279,6 +288,17 @@ function bindingHeaderOf(assertion: EnvelopeAssertion): BindingHeader {
     return 'ES256';
   }
   return text === HS256_HEADER ? 'HS256' : 'unaccepted';
+}
+
+// The first of these PEM public keys whose key made an ES256 binding, null
+// when none did.
+async function keyVerifying(jws: string, publicKeys: readonly string[]): Promise<string | null> {
+  for (const publicKey of publicKeys) {
+    if (await signedWith(jws, publicKey)) {
+      return publicKey;
+    }
+  }
+  return null;
 }
 
 // Whether the key of a PEM public key made an ES256 binding, a JWS whose

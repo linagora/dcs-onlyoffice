@@ -30,7 +30,7 @@ import type { SecurityPolicy } from './spif/model.ts';
 import { policyNamed } from './spif/lookup.ts';
 import { PortionLocks, registerPortionLocks } from './portion-locks.ts';
 import type { MappedSensitivityLabel } from './sensitivity-label.ts';
-import { signatureTrust } from './signature-trust.ts';
+import { previousCertificates, signatureTrust } from './signature-trust.ts';
 import { loadPolicies } from './spif/reader.ts';
 import { type ReadLabel, registerUploads } from './uploads.ts';
 
@@ -45,8 +45,9 @@ export interface PolicyServerOptions {
   // secret the portal holds to ask for signatures; the certificates of the
   // authorities that issue signing certificates, and their revocation lists,
   // as PEM, one after the other. Without authorities, the signing certificate
-  // alone is trusted.
-  bindingSignature?: { signer: BindingSigner; secret: string; trustAnchors?: string; revocationLists?: string };
+  // alone is trusted. The previous signing certificates, as PEM, one after
+  // the other, still check the portion label bindings they signed.
+  bindingSignature?: { signer: BindingSigner; secret: string; trustAnchors?: string; revocationLists?: string; previousCertificates?: string };
   markingLanguage?: string;
   reviewPeriodYears?: number;
   rollupRule?: RollupRule;
@@ -56,7 +57,8 @@ export interface PolicyServerOptions {
   // document its sensitivity label; without it, none is written.
   labelMappingFile?: string;
   now?: () => Date;
-  logger?: boolean;
+  // Whether the service logs, or where it writes its log lines, as JSON.
+  logger?: boolean | { stream: { write(line: string): void } };
 }
 
 export interface LabelView {
@@ -522,10 +524,18 @@ export async function buildPolicyServer(options: PolicyServerOptions): Promise<F
       labelMapping,
       now,
     });
+    // The previous signing certificates the trust keeps still check the
+    // bindings of the portions sealed before a change of key; each one set
+    // aside is logged, with what names it and why.
+    const previous = previousCertificates(bindingSignature.previousCertificates ?? '', trust);
+    for (const { position, certificate, reason } of previous.setAside) {
+      app.log.warn({ position, subject: certificate?.subject ?? null, serialNumber: certificate?.serialNumber ?? null, reason }, 'A previous signing certificate is set aside');
+    }
     // A portion's label is bound to its envelope for an originator who names
     // themselves in it and whose clearance lets them read it.
     registerLabelAssertions(app, {
       signer: bindingSignature.signer,
+      previousCertificates: previous.kept,
       refusalOf: async (request, labelXml) => {
         const designated = readOriginatorLabel(labelXml);
         const found = designated === null ? null : designatedLabel(designated);

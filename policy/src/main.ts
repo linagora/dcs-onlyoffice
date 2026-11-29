@@ -46,10 +46,10 @@ if (directoryHost !== '') {
 
 // Without its key, its certificate and the secret it shares with the portal,
 // the service signs no binding. The key, the certificate, the certificates of
-// the authorities trusted to issue signing certificates and their revocation
-// lists are base64-encoded PEM, which keeps each on one line of deploy/.env;
-// the last two may hold several. Without authorities, the signing
-// certificate alone is trusted.
+// the authorities trusted to issue signing certificates, their revocation
+// lists and the previous signing certificates are base64-encoded PEM, which
+// keeps each on one line of deploy/.env; the last three may hold several.
+// Without authorities, the signing certificate alone is trusted.
 const signingKey = process.env.BINDING_SIGNING_KEY ?? '';
 const signingCertificate = process.env.BINDING_SIGNING_CERTIFICATE ?? '';
 const signatureSecret = process.env.BINDING_SIGNATURE_SECRET ?? '';
@@ -59,6 +59,7 @@ if (signingKey !== '' && signingCertificate !== '' && signatureSecret !== '') {
     signer: { privateKey: decodedPem(signingKey), certificate: decodedPem(signingCertificate) },
     trustAnchors: decodedPem(process.env.BINDING_TRUST_ANCHORS ?? ''),
     revocationLists: decodedPem(process.env.BINDING_REVOCATION_LISTS ?? ''),
+    previousCertificates: decodedPem(process.env.BINDING_PREVIOUS_CERTIFICATES ?? ''),
   };
 }
 

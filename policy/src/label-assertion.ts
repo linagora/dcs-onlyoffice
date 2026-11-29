@@ -3,6 +3,7 @@ import type { FastifyInstance, FastifyRequest } from 'fastify';
 import { LABEL_NAMESPACE } from './adatp4774.ts';
 import type { BindingSigner } from './binding-signature.ts';
 import { readField, readTextField } from './guards.ts';
+import { isP256Key } from './signature-trust.ts';
 
 // Why the service will not bind a label to an envelope: the label is not one
 // it signs (422), or the caller may not bind it (403).
@@ -13,6 +14,9 @@ export interface AssertionRefusal {
 
 export interface LabelAssertionOptions {
   signer: BindingSigner;
+  // The label authority's previous signing certificates that the deployment's
+  // trust keeps, in their order.
+  previousCertificates: readonly X509Certificate[];
   // Why the caller may not have the label of that ADatP-4774 XML bound to an
   // envelope, null when they may.
   refusalOf: (request: FastifyRequest, labelXml: string) => Promise<AssertionRefusal | null>;
@@ -42,13 +46,17 @@ const HASH_BYTES = 32;
 // text, only the hash of the assertion and the aggregate hash after it.
 export function registerLabelAssertions(app: FastifyInstance, options: LabelAssertionOptions): void {
   const privateKey = createPrivateKey(options.signer.privateKey);
-  if (privateKey.asymmetricKeyType !== 'ec' || privateKey.asymmetricKeyDetails?.namedCurve !== 'prime256v1') {
+  if (!isP256Key(privateKey)) {
     throw new Error('Signing label assertions with ES256 needs an EC P-256 binding signing key');
   }
-  const publicKey = new X509Certificate(options.signer.certificate).publicKey.export({ type: 'spki', format: 'pem' }).toString();
+  const certificates = [new X509Certificate(options.signer.certificate), ...options.previousCertificates];
+  const keys = certificates.map((certificate) => ({ alg: 'ES256', publicKey: certificate.publicKey.export({ type: 'spki', format: 'pem' }).toString() }));
 
-  // The key with which a reader checks the label assertions the service signs.
-  app.get('/labels/assertion-key', async () => ({ alg: 'ES256', publicKey }));
+  // The keys with which a reader checks the label assertions the service
+  // signs: its signing certificate's first, then those of the previous
+  // signing certificates it keeps, with which it signed the bindings of
+  // portions sealed before a change of key.
+  app.get('/labels/assertion-keys', async () => ({ keys }));
 
   app.post('/labels/assertion-signature', async (request, reply) => {
     const body = readSignatureRequest(request.body);
