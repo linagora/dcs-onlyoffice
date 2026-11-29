@@ -46,7 +46,7 @@ All identifiers in the examples are fictional: tenant `00000000-0000-0000-0000-0
 | Track | Feasible | Main cost | Revocation after a clearance change | Biggest limit |
 |---|---|---|---|---|
 | A. DLP on labels | Yes, now (Tested) | DLP policies in the tenant; nothing new in the platform | Not applicable: nothing is encrypted | Acts only in Microsoft 365 locations and on onboarded devices |
-| B. Labels with encryption | Yes | Group sync, a MIP SDK sidecar or a metered Graph call, encrypting labels in the tenant | Up to about three hours with offline access Never, longer otherwise | Rights follow Entra groups, not the platform's decision; encrypted in Word, a platform file is no longer processed by SharePoint (Tested) |
+| B. Labels with encryption | Yes | Group sync, a MIP SDK sidecar or a metered Graph call, encrypting labels in the tenant | Up to about three hours with offline access Never, longer otherwise | Rights follow Entra groups, not the platform's decision; encrypted in Word for Mac, a platform file was no longer processed by SharePoint (Tested) |
 | C. DKE | Yes, desktop only | E5-class licences, a key service, a MIP SDK sidecar | At each decrypt request, if Office does not cache (**UNVERIFIED**) | No Office for the web, co-authoring, search, eDiscovery or content DLP |
 | D. Reading portions | Yes, with links (Tested on Mac and the web); an add-in is optional | A portal page per portion; optionally a small task pane | At each opening, by OpenTDF | The text shows in a browser tab or task pane, never in the document |
 
@@ -65,8 +65,8 @@ All identifiers in the examples are fictional: tenant `00000000-0000-0000-0000-0
    SharePoint or OneDrive copy (protected, metered, USD 0.00185 per call). SharePoint "can't process some files"
    encrypted in Office desktop apps that hold Custom XML parts, as every platform file does; whether this applies to the
    MIP SDK or Graph is **UNVERIFIED**. **Tested**: encrypted in Word for Mac, a platform file is no longer processed:
-   Office for the web refuses to open it, even for whoever encrypted it, search does not see its words and OneDrive shows
-   no label ([section 11](#11-tenant-trials)).
+   Word for the web refuses to open it, for a reader in the label's group as for another account with access to the file,
+   search does not see its words and OneDrive shows no label ([section 11](#11-tenant-trials)).
 3. **C, DKE, decides per request, at the highest cost.** DKE needs Microsoft 365 E5-class licences, not Business
    Premium; Word on Windows 2307+ and Mac 16.85+, not Office for the web; no co-authoring, AutoSave or SharePoint
    processing (Guidance). Microsoft's reference key service authorises each decrypt call with a replaceable authorizer,
@@ -78,7 +78,7 @@ All identifiers in the examples are fictional: tenant `00000000-0000-0000-0000-0
    decrypts the portion in the browser keeps OpenTDF's decision at each opening, with no Office code (*Inference*).
    **Tested**: ONLYOFFICE keeps the link in the `sdtContentLocked` placeholder, and Word and Excel for Mac and for the
    web follow it to the portion page: Word for Mac through Safe Links' check page, Excel for Mac after a warning, the
-   web apps directly. Protected View, on Windows only, was not tried.
+   web apps directly. Windows and Protected View were not tried.
 5. **No other add-in-free route keeps the text out of the file (D2)**: fields store their result and do not update on
    the web, embedded objects show as placeholders, video embeds accept a few sites, `WEBSERVICE` writes into a cell.
 6. **The smallest read-only add-in (D3) still declares read/write access.** `customXmlParts` (WordApi 1.4: web,
@@ -584,8 +584,8 @@ tried. What follows is Tested.
 
 | Trial | Seen | Documentation |
 |---|---|---|
-| Opening in Word for Mac | A bar showed the document's sensitivity label | The label is the metadata the platform writes ([microsoft-365.md](../microsoft-365.md)) |
-| Link in Word for Mac | Safe Links' check page ("Liens fiables" in the tenant's French interface), then the portion page, which showed the portion | Safe Links checks clicks in Office apps; Mac has no Protected View ([7.1](#71-links-instead-of-an-add-in-d1)) |
+| Opening in Word for Mac | A bar showed at opening; what it said was not noted | None found |
+| Link in Word for Mac | Safe Links' check page ("Liens fiables" in the tenant's French interface), then the portion page, which showed the portion | Safe Links checks clicks in Word, Excel and PowerPoint on Windows, Mac and the web ([7.1](#71-links-instead-of-an-add-in-d1)) |
 | Link in Excel for Mac | A warning, then the portion page with the portion | Office warns about some links ([7.1](#71-links-instead-of-an-add-in-d1)) |
 | Link in Word for the web | The portion page, with no warning | Readers "follow hyperlinks" ([7.1](#71-links-instead-of-an-add-in-d1)) |
 | Link in Excel for the web | The portion page in a new tab, with no warning | One clicks "when the pointer is a pointing hand" ([7.1](#71-links-instead-of-an-add-in-d1)) |
@@ -593,11 +593,11 @@ tried. What follows is Tested.
 | DLP rule (track A) | About a quarter of an hour after the rule was turned on, sharing the platform document with an address outside the organisation was refused, with a message saying that the item contains sensitive information and cannot be shared with people outside the organisation. Word for the web showed the policy tip. OneDrive's list had no sensitivity column; its details pane showed the label | Guests are blocked "right after detection"; policy tips in SharePoint and OneDrive ([8](#8-dlp-with-sensitivity-labels-question-7)) |
 | Save in Word for the web, without encryption | The copy keeps the platform's three Custom XML parts and their relationships byte for byte, the placeholder's link and the seven `MSIP_Label_*` values. Word for the web wrote 18 other parts again and dropped one; SharePoint added a content type schema, form templates and a properties part as Custom XML parts, a `ContentTypeId` custom property and `[trash]` entries. The policy service reports the copy as altered, with 28 parts changed since signing | None found |
 | Publishing the label with encryption | Published to the administrator and to a test group created the same day. About 13 hours later it showed, in Word for the web and, after signing in again, in Word for Mac, for the administrator, whom the policy names, but not for a test account that the policy reaches through the group | "allow 24 hours" for labels to propagate; Office for the web "within the hour"; "24-48 hours" for configurations that depend on a new group ([when labels take effect][pv-create-when]) |
-| Label with encryption applied in Word for Mac (track B) | The administrator encrypted the platform document and saved it to OneDrive, which then served an encrypted container. OneDrive's details pane showed no sensitivity label. Word for the web refused to open it, for a test account in the group and for the administrator alike, saying that the document is protected by Information Rights Management and holds special properties that Word does not support in a browser, and is to be opened in Word desktop. Search did not find its words | SharePoint and OneDrive "can't process some files that are labeled and encrypted from Office desktop apps when these files contain ... custom XML parts" ([4.3](#43-what-word-supports)) |
+| Label with encryption applied in Word for Mac (track B) | The administrator encrypted the platform document and saved it to OneDrive, which then served an encrypted container. OneDrive's details pane showed no sensitivity label. Word for the web refused to open it, for a test account in the group and for another account with access to the file alike, saying that the document is protected by Information Rights Management and holds special properties that Word does not support in a browser, and is to be opened in Word desktop. Search did not find its words | SharePoint and OneDrive "can't process some files that are labeled and encrypted from Office desktop apps when these files contain ... custom XML parts" ([4.3](#43-what-word-supports)) |
 | Encryption removed in Word for Mac | Labelled DIFFUSION RESTREINTE again and saved as a copy, the document is a plain package again. The platform's three Custom XML parts keep their content byte for byte under other part names; the placeholder's link stays; the `MSIP_Label_*` properties get a new `ActionId` and `SetDate`, and a `Tag`. The policy service reports the copy as altered, with 33 parts changed since signing | None found |
 | Removal from the group | Not measured: no reader could open the file encrypted in Word for Mac in Word for the web, where the trial measures the delay | Up to three hours ([4.2](#42-how-fast-a-removal-stops-someone)) |
 
-*Inference*: a platform file encrypted in a desktop app also escapes track A's DLP rule, since SharePoint does not see
+*Inference*: a platform file encrypted in Word for Mac also escapes track A's DLP rule, since SharePoint does not see
 its label; not tried.
 
 Still to try: the label applied in Word for the web, whose files Microsoft says SharePoint processes; whether a reader
