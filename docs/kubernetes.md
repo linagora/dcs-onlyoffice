@@ -5,7 +5,7 @@ The Helm chart [`deploy/helm/dcs`](../deploy/helm/dcs) runs the [hosted mode](ho
 ## Requirements
 
 - **The hosted mode's requirements** on DNS and on the provider: the three host names point to the ingress controller, and the provider registers the portal's client, the provisioning client and the groups ([hosting guide](hosting.md#requirements)).
-- **An ingress controller** that passes websockets, which co-editing needs. Each Ingress takes its certificate from the Secret `<host name>-tls`, which cert-manager can issue through the annotation of `ingress.annotations`; set `ingress.tls` to `false` when the controller holds the certificates.
+- **An ingress controller** that passes websockets, which co-editing needs, and request bodies of up to 100 MiB, as the Compose proxy does for the portal's uploads and the Document Server: ingress-nginx stops them at 1 MiB unless the annotation `nginx.ingress.kubernetes.io/proxy-body-size` raises its limit. Each Ingress takes its certificate from the Secret `<host name>-tls`, which cert-manager can issue through the annotation of `ingress.annotations`; set `ingress.tls` to `false` when the controller holds the certificates.
 - **Two ReadWriteOnce volumes**, from the default storage class or the one the values name: the database's (10 GiB) and the stored documents' (5 GiB).
 - **About 1.5 CPU and 3 GiB of memory** in requests, 2 GiB of them for the Document Server.
 - **The images** that the CI publishes at each merge to `main`, `ghcr.io/linagora/dcs-onlyoffice/<component>:sha-<commit>`, where `<commit>` is the first 7 characters of the merge commit. Install the chart from that same commit: the chart and the images change together.
@@ -39,6 +39,7 @@ ingress:
   className: nginx
   annotations:
     cert-manager.io/cluster-issuer: letsencrypt
+    nginx.ingress.kubernetes.io/proxy-body-size: 100m
 ```
 
 ```sh
