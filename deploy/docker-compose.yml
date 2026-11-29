@@ -228,10 +228,12 @@ services:
       OPENTDF_SERVER_AUTH_AUDIENCE: ${OIDC_AUDIENCE:-https://tdf.${DOMAIN}}
       OPENTDF_SERVER_CORS_ALLOWEDORIGINS: https://portail.${DOMAIN}
       # The groups and the client that the image's start script gives
-      # OpenTDF's roles (deploy/opentdf/start.sh).
+      # OpenTDF's roles (deploy/opentdf/start.sh), which also checks that the
+      # provisioning client is not the portal's.
       ADMINISTRATORS_GROUP: ${ADMINISTRATORS_GROUP:-dcs-maquette-admin}
       USERS_GROUP: ${USERS_GROUP:-dcs-maquette}
       PROVISIONER_CLIENT_ID: ${PROVISIONER_CLIENT_ID:-dcs-provisioner}
+      OIDC_CLIENT_ID: ${OIDC_CLIENT_ID:?set OIDC_CLIENT_ID in .env}
       # Extra trust anchors for a private CA; the image's public bundle stays.
       SSL_CERT_DIR: /etc/opentdf/ca
     volumes:

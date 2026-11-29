@@ -13,10 +13,11 @@
 #   OpenTDF's KAS key and attributes, gets the admin role: the IdP allows it
 #   the client credentials grant only, so that no person can hold its tokens;
 # - the built-in policy also gives roles to the groups opentdf-admin and
-#   opentdf-standard, which the deny lines take back: only this stack's groups
-#   get a role.
-# Unset or empty, each setting takes the name that the standalone profile's
-# IdP registers.
+#   opentdf-standard, which the deny lines take back. Groups named after
+#   OpenTDF's roles, admin and standard, still hold them: the IdP must release
+#   no such group (docs/hosting.md).
+# Unset or empty, each of these settings takes the name that the standalone
+# profile's IdP registers. OIDC_CLIENT_ID, the portal's client, has no default.
 set -eu
 
 administrators=${ADMINISTRATORS_GROUP:-dcs-maquette-admin}
@@ -32,6 +33,30 @@ for setting in "ADMINISTRATORS_GROUP=$administrators" "USERS_GROUP=$users" "PROV
       exit 1 ;;
   esac
 done
+
+# A group's members are the subject role:<group>, beside role:unknown, which
+# every caller is. A group named after one of OpenTDF's roles would give a
+# role to others than its members, and one of the built-in groups would get
+# no role, since the deny lines take them back.
+for setting in "ADMINISTRATORS_GROUP=$administrators" "USERS_GROUP=$users"; do
+  case "${setting#*=}" in
+    admin | standard | unknown | opentdf-admin | opentdf-standard)
+      echo "${setting%%=*} may not be ${setting#*=}, a name that OpenTDF's authorization reserves" >&2
+      exit 1 ;;
+  esac
+done
+
+# Every token a person gets through the portal names the portal's client:
+# were it the provisioning client, every person would be an administrator.
+portal=${OIDC_CLIENT_ID:-}
+if [ "$portal" = "" ]; then
+  echo "OIDC_CLIENT_ID must name the portal's client, which the provisioning client may not be" >&2
+  exit 1
+fi
+if [ "$provisioner" = "$portal" ]; then
+  echo "PROVISIONER_CLIENT_ID may not be the portal's client, OIDC_CLIENT_ID: $provisioner" >&2
+  exit 1
+fi
 
 OPENTDF_SERVER_AUTH_POLICY_EXTENSION="g, role:$administrators, role:admin
 g, role:$users, role:standard

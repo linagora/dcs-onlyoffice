@@ -16,14 +16,14 @@ In hosted mode, the stack runs on a Docker host behind an existing reverse proxy
   - the platform's URL, `https://tdf.<DOMAIN>`, as an additional audience of the access token (or set `OIDC_AUDIENCE` to the audience the provider issues, often the client id);
   - online refresh tokens.
 
-- **Groups** at the provider, which the `groups` claim names: one whose members use the platform, which OpenTDF gives its standard role, and one whose members administer it, `dcs-maquette` and `dcs-maquette-admin` unless `USERS_GROUP` and `ADMINISTRATORS_GROUP` name others. Their names hold letters, digits, dots, underscores, at signs and hyphens only.
+- **Groups** at the provider, which the `groups` claim names: one whose members use the platform, which OpenTDF gives its standard role, and one whose members administer it, `dcs-maquette` and `dcs-maquette-admin` unless `USERS_GROUP` and `ADMINISTRATORS_GROUP` name others. Their names hold letters, digits, dots, underscores, at signs and hyphens only, and none of the names that OpenTDF's authorization reserves: `admin`, `standard`, `unknown`, `opentdf-admin` and `opentdf-standard`. Whatever the settings, OpenTDF gives its `admin` role to the members of a group named `admin`, and its `standard` role to those of a group named `standard`: the `groups` claim must carry neither.
 
 - **Provisioning client**, `dcs-provisioner` unless `PROVISIONER_CLIENT_ID` names another, registered at the same provider, for the job that writes OpenTDF's KAS key and attributes when the stack starts:
   - confidential client allowed the client credentials grant only: no redirect URI, no password grant, since OpenTDF makes it an administrator;
   - the scope `openid` allowed;
   - access tokens as JWT signed RS256 with a key id, carrying the `client_id` claim and the audience `https://tdf.<DOMAIN>`.
 
-  OpenTDF recognises this client by the `client_id` claim of its tokens, and the authorization policy that the start script of its image, `deploy/opentdf/start.sh`, writes makes it an administrator (`g, client:dcs-provisioner, role:admin` by default): the client needs no group or role at the provider, but its id must be the one `PROVISIONER_CLIENT_ID` names.
+  OpenTDF recognises this client by the `client_id` claim of its tokens, and the authorization policy that the start script of its image, `deploy/opentdf/start.sh`, writes makes it an administrator (`g, client:dcs-provisioner, role:admin` by default): the client needs no group or role at the provider, but its id must be the one `PROVISIONER_CLIENT_ID` names. It cannot be the portal's client, `OIDC_CLIENT_ID`, which every person's tokens name: the start script refuses it.
 
 With LemonLDAP::NG, these are options of the relying party: JWT format for access tokens, claims released in access tokens, additional audiences, the `groups` attribute exported as an array and, for the provisioning client, the client credentials grant.
 
