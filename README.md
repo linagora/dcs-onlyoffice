@@ -194,6 +194,8 @@ ONLYOFFICE Docs' one change: its editors load ONLYOFFICE's analytics module, whi
 
 Third-party images are pinned to exact versions in [`deploy/docker-compose.yml`](deploy/docker-compose.yml) and the Dockerfiles. ONLYOFFICE Docs, the OpenTDF platform and the BusyBox that runs OpenTDF's health check are also pinned by digest, in [`deploy/onlyoffice/Dockerfile`](deploy/onlyoffice/Dockerfile) and [`deploy/opentdf/Dockerfile`](deploy/opentdf/Dockerfile).
 
+Docker Compose builds the stack's own images from the checkout. Each merge to `main` also publishes them, for linux/amd64, to the GitHub Container Registry as `ghcr.io/linagora/dcs-onlyoffice/<component>`, where the component is `onlyoffice`, `portal`, `policy`, `opentdf` or `init`, tagged `sha-<short hash>` with the commit that built them, and `main` for the last merge ([`.github/workflows/images.yml`](.github/workflows/images.yml)). The `policy` image also runs the provisioning job.
+
 ### What the document holds
 
 - **Each portion** is a locked content control whose tag names the portion and its label, and whose content is a placeholder with the portion's marking. Its envelope, a ZTDF archive holding the encrypted text and the label as a bound assertion, and its ADatP-4774 label in clear sit in **one Custom XML part per portion** (`urn:linagora:dcs:portion:1`). Portions written before encryption keep their text in clear there; the panel still shows them, with a warning.
