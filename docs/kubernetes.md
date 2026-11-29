@@ -83,7 +83,7 @@ Run `helm upgrade` with the chart of the new commit and its tag. Each revision r
 
 ## Reset
 
-[`deploy/helm/reset.sh`](../deploy/helm/reset.sh) `<namespace>` deletes the stored documents and the database, as `docker compose down -v` does, and starts the stack again as freshly installed: the policy service adds its seed clearances, the provisioning runs, and the portal copies the demo documents. It keeps the Secret, the volumes, the certificates and the provider's accounts, and asks to type the namespace first, unless given `--yes`. It needs `kubectl`, on the cluster of the current context, and `jq`.
+[`deploy/helm/reset.sh`](../deploy/helm/reset.sh) `<namespace>` deletes the stored documents and the database, as `docker compose down -v` does, and starts the stack again as freshly installed: the policy service adds its seed clearances, the provisioning runs, and the portal copies the demo documents. It stops the whole stack first, so that nothing writes a document any more, then empties the documents' volume through a job that runs the portal's image. It keeps the Secret, the volumes, the certificates and the provider's accounts, and asks to type the namespace first, unless given `--yes`. It needs `kubectl`, on the cluster of the current context, and `jq`.
 
 ## Checks
 

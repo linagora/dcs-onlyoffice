@@ -31,6 +31,26 @@ k() {
   kubectl --namespace "$namespace" "$@"
 }
 
+# Waits until a job completes, for at most $2 seconds; $3 names it.
+wait_job() {
+  local job=$1 limit=$2 what=$3 waited=0 conditions
+  while :; do
+    conditions=$(k get job "$job" -o jsonpath='{range .status.conditions[?(@.status=="True")]}{.type} {end}')
+    case " $conditions" in
+      *" Complete "*) return ;;
+      *" Failed "*)
+        echo "$what failed: kubectl --namespace $namespace logs job/$job" >&2
+        exit 1 ;;
+    esac
+    if [ "$waited" -ge "$limit" ]; then
+      echo "$what has not ended after $((limit / 60)) minutes: kubectl --namespace $namespace logs job/$job" >&2
+      exit 1
+    fi
+    sleep 5
+    waited=$((waited + 5))
+  done
+}
+
 deployments="portal policy opentdf onlyoffice"
 selector='app.kubernetes.io/part-of=dcs-onlyoffice,app.kubernetes.io/name in (portal,policy,opentdf,onlyoffice)'
 
@@ -56,15 +76,10 @@ if [ "${2:-}" != "--yes" ]; then
   fi
 fi
 
-# No more editing sessions, nor saves into the documents.
-echo "Stopping the Document Server"
-k scale deployment onlyoffice --replicas=0 > /dev/null
-
-echo "Deleting the stored documents"
-k exec deployment/portal -c portal -- find /data/documents -mindepth 1 -delete
-
-echo "Stopping the portal, the policy service and OpenTDF"
-k scale deployment portal policy opentdf --replicas=0 > /dev/null
+# No more editing sessions, saves into the documents nor uploads: every pod
+# that writes the documents has ended before they go.
+echo "Stopping the stack"
+k scale deployment onlyoffice portal policy opentdf --replicas=0 > /dev/null
 waited=0
 while [ -n "$(k get pods -l "$selector" -o name)" ]; do
   if [ "$waited" -ge 300 ]; then
@@ -74,6 +89,35 @@ while [ -n "$(k get pods -l "$selector" -o name)" ]; do
   sleep 5
   waited=$((waited + 5))
 done
+
+# A job of the portal's pod, with its image, user, volumes and scheduling,
+# empties the documents' volume, which no pod of the stack mounts any more.
+cleanup="documents-reset-$(date +%Y%m%d%H%M%S)"
+echo "Deleting the stored documents ($cleanup)"
+k get deployment portal -o json | jq --arg name "$cleanup" '
+  (.spec.template.metadata.labels
+    | with_entries(select(.key != "app.kubernetes.io/managed-by" and .key != "helm.sh/chart"))
+    | .["app.kubernetes.io/name"] = "documents-reset") as $labels
+  | {
+      apiVersion: "batch/v1",
+      kind: "Job",
+      metadata: {name: $name, labels: $labels},
+      spec: {
+        backoffLimit: 0,
+        template: {
+          metadata: {labels: $labels},
+          spec: (.spec.template.spec
+            | del(.initContainers)
+            | .restartPolicy = "Never"
+            | .containers = [.containers[] | select(.name == "portal")
+                | {name: "documents-reset", image, imagePullPolicy, securityContext, resources, volumeMounts}
+                | with_entries(select(.value != null))
+                | .command = ["find", "/data/documents", "-mindepth", "1", "-delete"]])
+        }
+      }
+    }' | k create -f - > /dev/null
+wait_job "$cleanup" 300 "the deletion of the stored documents"
+k delete job "$cleanup" > /dev/null
 
 # Roles belong to the server, and survive: the setup gives them their
 # passwords and rights again, in the new database.
@@ -107,22 +151,7 @@ for deployment in $deployments; do
 done
 
 echo "Provisioning OpenTDF ($job)"
-waited=0
-while :; do
-  conditions=$(k get job "$job" -o jsonpath='{range .status.conditions[?(@.status=="True")]}{.type} {end}')
-  case " $conditions" in
-    *" Complete "*) break ;;
-    *" Failed "*)
-      echo "the provisioning failed: kubectl --namespace $namespace logs job/$job" >&2
-      exit 1 ;;
-  esac
-  if [ "$waited" -ge 900 ]; then
-    echo "the provisioning has not ended after 15 minutes: kubectl --namespace $namespace logs job/$job" >&2
-    exit 1
-  fi
-  sleep 5
-  waited=$((waited + 5))
-done
+wait_job "$job" 900 "the provisioning"
 k delete job "$job" > /dev/null
 
 echo "The stack runs again as freshly installed."
