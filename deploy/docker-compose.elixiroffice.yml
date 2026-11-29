@@ -1,0 +1,39 @@
+# Runs the stack on the Document Server of ElixirOffice, built on Euro-Office,
+# a fork of ONLYOFFICE Docs, instead of ONLYOFFICE Docs. To use it, add to
+# deploy/.env:
+#
+#   COMPOSE_FILE=docker-compose.yml:docker-compose.elixiroffice.yml
+
+services:
+  onlyoffice:
+    # ElixirOffice's image, with the changes that deploy/euro-office/Dockerfile
+    # makes to the editors of Euro-Office, which ElixirOffice keeps, and to its
+    # own. They load no analytics module: it needs none of the change that
+    # deploy/onlyoffice/Dockerfile makes to ONLYOFFICE's.
+    build: !override
+      context: ./euro-office
+      target: elixiroffice
+      args:
+        IMAGE: ghcr.io/leag1234/elixiroffice-server:v0.9.5@sha256:e05455fd135e3a5e83011efffa6ded0c64c800149feb9d3720d93852b02092df
+    image: dcs/elixiroffice:dev
+    # The only platform it is published for: arm64 machines run it under
+    # emulation.
+    platform: linux/amd64
+    environment:
+      # The image ships its fonts generated, as ElixirOffice's own deployment
+      # expects.
+      GENERATE_FONTS: "false"
+    # ONLYOFFICE's folders under the product's name, in volumes of their own.
+    volumes: !override
+      - elixiroffice-data:/var/www/elixiroffice/Data
+      - elixiroffice-logs:/var/log/elixiroffice
+      - ./onlyoffice/local-production-linux.json:/etc/elixiroffice/documentserver/local-production-linux.json:ro
+    healthcheck:
+      # The entrypoint hands over to supervisord at the end of its setup, and
+      # supervisord only then starts the editing services: once they answer,
+      # nothing restarts them.
+      test: ["CMD-SHELL", "curl -fsS http://localhost/healthcheck | grep -q true"]
+
+volumes:
+  elixiroffice-data:
+  elixiroffice-logs:
