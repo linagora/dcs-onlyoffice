@@ -1,0 +1,84 @@
+{{/* Labels of a component: (dict "root" $ "name" "<component>"). */}}
+{{- define "dcs.labels" -}}
+{{ include "dcs.selector" . }}
+app.kubernetes.io/part-of: dcs-onlyoffice
+app.kubernetes.io/managed-by: {{ .root.Release.Service }}
+helm.sh/chart: {{ printf "%s-%s" .root.Chart.Name .root.Chart.Version }}
+{{- end }}
+
+{{- define "dcs.selector" -}}
+app.kubernetes.io/name: {{ .name }}
+app.kubernetes.io/instance: {{ .root.Release.Name }}
+{{- end }}
+
+{{/* Selects every pod of the release. */}}
+{{- define "dcs.releaseSelector" -}}
+app.kubernetes.io/part-of: dcs-onlyoffice
+app.kubernetes.io/instance: {{ .Release.Name }}
+{{- end }}
+
+{{- define "dcs.domain" -}}
+{{- required "domain is required: the public domain of portail.<domain>, docs.<domain> and tdf.<domain>" .Values.domain -}}
+{{- end }}
+
+{{- define "dcs.issuer" -}}
+{{- required "oidc.issuer is required: the issuer as the provider's discovery document spells it" .Values.oidc.issuer -}}
+{{- end }}
+
+{{- define "dcs.kasUri" -}}
+https://tdf.{{ include "dcs.domain" . }}/kas
+{{- end }}
+
+{{/* An image of the stack: (dict "root" $ "name" "<component>"). */}}
+{{- define "dcs.image" -}}
+{{- $images := .root.Values.images -}}
+{{- printf "%s/%s:%s" $images.registry .name (required "images.tag is required: sha-<the first 7 characters of a commit of main>" $images.tag) -}}
+{{- end }}
+
+{{/* An environment variable from the stack's Secret: (dict "root" $ "env" "<NAME>" "key" "<KEY>" "optional" <bool>), key defaulting to the name. */}}
+{{- define "dcs.secretEnv" -}}
+- name: {{ .env }}
+  valueFrom:
+    secretKeyRef:
+      name: {{ required "existingSecret is required: the Secret of the stack's secrets" .root.Values.existingSecret }}
+      key: {{ .key | default .env }}
+      {{- if .optional }}
+      optional: true
+      {{- end }}
+{{- end }}
+
+{{/* Node selection and pull secrets, the same for every pod. */}}
+{{- define "dcs.podScheduling" -}}
+{{- with .Values.scheduling.nodeSelector }}
+nodeSelector:
+  {{- toYaml . | nindent 2 }}
+{{- end }}
+{{- with .Values.scheduling.tolerations }}
+tolerations:
+  {{- toYaml . | nindent 2 }}
+{{- end }}
+{{- with .Values.scheduling.affinity }}
+affinity:
+  {{- toYaml . | nindent 2 }}
+{{- end }}
+{{- with .Values.images.pullSecrets }}
+imagePullSecrets:
+  {{- toYaml . | nindent 2 }}
+{{- end }}
+{{- end }}
+
+{{/*
+Waits until the database accepts connections through its Service, which only
+happens once the database setup has run (templates/postgres.yaml). It runs as
+the user of its pod: given no role, pg_isready would look that user up in the
+image, and make no attempt when the image has no account for it.
+*/}}
+{{- define "dcs.waitForDatabase" -}}
+- name: wait-for-database
+  image: {{ .Values.postgres.image }}
+  imagePullPolicy: IfNotPresent
+  command: ["sh", "-c", "until pg_isready -q -t 3 -h postgres -p 5432 -U opentdf -d opentdf; do sleep 2; done"]
+  resources:
+    requests: {cpu: 10m, memory: 16Mi}
+    limits: {memory: 64Mi}
+{{- end }}

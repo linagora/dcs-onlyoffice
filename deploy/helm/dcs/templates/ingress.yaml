@@ -1,0 +1,40 @@
+{{- if .Values.ingress.enabled }}
+{{- $root := . -}}
+{{- $domain := include "dcs.domain" . -}}
+{{- $sites := list (dict "host" "portail" "service" "portal" "port" 3000) (dict "host" "docs" "service" "onlyoffice" "port" 80) (dict "host" "tdf" "service" "opentdf" "port" 8080) -}}
+{{- range $sites }}
+{{- $fqdn := printf "%s.%s" .host $domain }}
+---
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: {{ .service }}
+  labels:
+    {{- include "dcs.labels" (dict "root" $root "name" .service) | nindent 4 }}
+  {{- with $root.Values.ingress.annotations }}
+  annotations:
+    {{- toYaml . | nindent 4 }}
+  {{- end }}
+spec:
+  {{- with $root.Values.ingress.className }}
+  ingressClassName: {{ . }}
+  {{- end }}
+  {{- if $root.Values.ingress.tls }}
+  tls:
+    - hosts:
+        - {{ $fqdn }}
+      secretName: {{ $fqdn }}-tls
+  {{- end }}
+  rules:
+    - host: {{ $fqdn }}
+      http:
+        paths:
+          - path: /
+            pathType: Prefix
+            backend:
+              service:
+                name: {{ .service }}
+                port:
+                  number: {{ .port }}
+{{- end }}
+{{- end }}

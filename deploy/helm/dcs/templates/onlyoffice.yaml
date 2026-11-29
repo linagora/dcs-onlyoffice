@@ -1,0 +1,108 @@
+{{- $root := . -}}
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: onlyoffice
+  labels:
+    {{- include "dcs.labels" (dict "root" $root "name" "onlyoffice") | nindent 4 }}
+data:
+  local-production-linux.json: {{ .Files.Get "files/local-production-linux.json" | quote }}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: onlyoffice
+  labels:
+    {{- include "dcs.labels" (dict "root" $root "name" "onlyoffice") | nindent 4 }}
+spec:
+  selector:
+    {{- include "dcs.selector" (dict "root" $root "name" "onlyoffice") | nindent 4 }}
+  ports:
+    - name: http
+      port: 80
+      targetPort: http
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: onlyoffice
+  labels:
+    {{- include "dcs.labels" (dict "root" $root "name" "onlyoffice") | nindent 4 }}
+spec:
+  replicas: 1
+  # Editing sessions live in this instance.
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      {{- include "dcs.selector" (dict "root" $root "name" "onlyoffice") | nindent 6 }}
+  template:
+    metadata:
+      labels:
+        {{- include "dcs.labels" (dict "root" $root "name" "onlyoffice") | nindent 8 }}
+      annotations:
+        checksum/config: {{ .Files.Get "files/local-production-linux.json" | sha256sum }}
+    spec:
+      {{- include "dcs.podScheduling" . | nindent 6 }}
+      containers:
+        - name: onlyoffice
+          image: {{ .Values.documentServer.image | default (include "dcs.image" (dict "root" $root "name" "onlyoffice")) }}
+          imagePullPolicy: {{ .Values.images.pullPolicy }}
+          env:
+            - name: JWT_ENABLED
+              value: "true"
+            {{- include "dcs.secretEnv" (dict "root" $root "env" "JWT_SECRET" "key" "ONLYOFFICE_JWT_SECRET") | nindent 12 }}
+            - name: JWT_HEADER
+              value: Authorization
+            - name: JWT_IN_BODY
+              value: "true"
+            # Documents and save callbacks travel over the cluster's network.
+            - name: ALLOW_PRIVATE_IP_ADDRESS
+              value: "true"
+            # Default plugins are downloaded from the internet.
+            - name: PLUGINS_ENABLED
+              value: "false"
+          ports:
+            - name: http
+              containerPort: 80
+          # The entrypoint generates the fonts and restarts the editing
+          # services after nginx already answers; its last step tails the
+          # logs. The bracket keeps pgrep from matching the probe itself.
+          startupProbe:
+            exec:
+              command: ["sh", "-c", "pgrep -f 'xargs tail -[F]' > /dev/null && curl -fsS http://localhost/healthcheck | grep -q true"]
+            periodSeconds: 10
+            timeoutSeconds: 5
+            failureThreshold: 60
+          readinessProbe:
+            exec:
+              command: ["sh", "-c", "curl -fsS http://localhost/healthcheck | grep -q true"]
+            periodSeconds: 10
+            timeoutSeconds: 5
+          livenessProbe:
+            httpGet:
+              path: /healthcheck
+              port: http
+            periodSeconds: 30
+            timeoutSeconds: 5
+            failureThreshold: 5
+          resources:
+            {{- toYaml .Values.documentServer.resources | nindent 12 }}
+          volumeMounts:
+            - name: data
+              mountPath: /var/www/onlyoffice/Data
+            - name: logs
+              mountPath: /var/log/onlyoffice
+            # Loaded after the configuration the entrypoint rewrites.
+            - name: config
+              mountPath: /etc/onlyoffice/documentserver/local-production-linux.json
+              subPath: local-production-linux.json
+              readOnly: true
+      volumes:
+        - name: data
+          emptyDir: {}
+        - name: logs
+          emptyDir: {}
+        - name: config
+          configMap:
+            name: onlyoffice

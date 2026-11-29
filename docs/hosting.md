@@ -1,6 +1,6 @@
 # Hosted mode
 
-In hosted mode, the stack runs on a Docker host behind an existing reverse proxy that terminates TLS, and users sign in with an external OpenID Connect provider. The `standalone` profile (local proxy, local certificate authority, local IdP) is not used.
+In hosted mode, the stack runs on a Docker host behind an existing reverse proxy that terminates TLS, and users sign in with an external OpenID Connect provider. The `standalone` profile (local proxy, local certificate authority, local IdP) is not used. On a Kubernetes cluster, a Helm chart runs the same stack ([Kubernetes](kubernetes.md)).
 
 ## Requirements
 

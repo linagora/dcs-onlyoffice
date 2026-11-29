@@ -42,6 +42,8 @@ pnpm --filter @dcs/e2e demo                     # the demo replayed, with a vide
 
 The CI runs the type checks, the API tests and the end-to-end tests on Chromium and Firefox, searches the Document Server's working files for portion texts, then replays the demo; it must pass.
 
+The CI also renders the Helm chart of `deploy/helm/dcs` with `helm lint --strict`, and checks `deploy/helm/reset.sh` with ShellCheck.
+
 - **Browsers.** The end-to-end suite runs on Chromium. Tests of browser-specific behaviour carry the `@cross-browser` tag, and also run on Firefox.
 - **Screenshots.** When a page shown in the README or the demo's walkthrough changes, refresh the screenshots with `pnpm --filter @dcs/e2e captures`, which takes both; the header of [`e2e/captures/captures.spec.ts`](e2e/captures/captures.spec.ts) says which stack it expects. The walkthrough and the replay of the demo play one scenario, [`e2e/demo/scenario.ts`](e2e/demo/scenario.ts): a change to the demo goes there.
 
