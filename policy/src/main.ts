@@ -24,6 +24,11 @@ const labelMappingFile = process.env.LABEL_MAPPING_FILE ?? '';
 if (labelMappingFile !== '') {
   options.labelMappingFile = labelMappingFile;
 }
+// Unset or empty, the administrators are those of the standalone IdP's group.
+const administratorsGroup = process.env.ADMINISTRATORS_GROUP ?? '';
+if (administratorsGroup !== '') {
+  options.administratorsGroup = administratorsGroup;
+}
 // Without a database, the service runs without a clearance directory.
 const directoryHost = process.env.DIRECTORY_DB_HOST ?? '';
 if (directoryHost !== '') {

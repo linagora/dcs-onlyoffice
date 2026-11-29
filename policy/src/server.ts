@@ -54,6 +54,10 @@ export interface PolicyServerOptions {
   // The label mapping of a Microsoft 365 tenant, which gives each stored
   // document its sensitivity label; without it, none is written.
   labelMappingFile?: string;
+  // The IdP group of administrators, which the portal and OpenTDF's
+  // authorization also name: dcs-maquette-admin, the standalone IdP's, unless
+  // the deployment registers another.
+  administratorsGroup?: string;
   now?: () => Date;
   logger?: boolean;
 }
@@ -84,6 +88,7 @@ export async function buildPolicyServer(options: PolicyServerOptions): Promise<F
   const reviewPeriodYears = options.reviewPeriodYears ?? 5;
   const now = options.now ?? ((): Date => new Date());
   const rollupRule = options.rollupRule ?? 'clear-parts';
+  const administratorsGroup = options.administratorsGroup ?? 'dcs-maquette-admin';
   const app = fastify({ logger: options.logger ?? false });
   const { clearanceDirectory } = options;
   if (clearanceDirectory !== undefined) {
@@ -268,7 +273,7 @@ export async function buildPolicyServer(options: PolicyServerOptions): Promise<F
     readableOnly: boolean,
   ): Promise<LabelViews> => {
     const clearance = await callerClearance(request, policy);
-    const mayLower = current === null || (callerIsAdministrator(request) && accessDecision(policy, clearance, current));
+    const mayLower = current === null || (callerIsAdministrator(request, administratorsGroup) && accessDecision(policy, clearance, current));
     const lowers = (label: Label): boolean => current !== null && isMoreRestrictive(policy, current, label);
     return labelViews(policy, language, (label) => (mayLower || !lowers(label)) && (!readableOnly || accessDecision(policy, clearance, label)));
   };
