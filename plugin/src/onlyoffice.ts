@@ -33,6 +33,7 @@ interface AscPlugin {
   detachEvent?: (name: string) => void;
   attachContextMenuClickEvent?: (id: string, handler: () => void) => void;
   attachToolbarMenuClickEvent?: (id: string, handler: () => void) => void;
+  onExternalMouseUp?: () => void;
 }
 
 // A window the editor shows for the plugin: one of the editor's dialogs, holding
@@ -123,8 +124,46 @@ export function onSelectionChange(handler: () => void): void {
   reinitHandler = handler;
 }
 
-export function offEditorEvent(name: string): void {
-  window.Asc?.plugin?.detachEvent?.(name);
+type EditorEventHandler = (payload: unknown) => void;
+
+// The runtime keeps a single handler per event, which the plugin's own
+// handlers of that event share.
+const editorEventHandlers = new Map<string, Set<EditorEventHandler>>();
+
+// Gives an event the runtime's handler, which calls the plugin's handlers of
+// that event in turn.
+function listenTo(plugin: AscPlugin, name: string): Set<EditorEventHandler> {
+  const handlers = new Set<EditorEventHandler>();
+  plugin.attachEvent?.(name, (payload) => {
+    // A handler may stop listening while the others run.
+    for (const handler of [...handlers]) {
+      handler(payload);
+    }
+  });
+  editorEventHandlers.set(name, handlers);
+  return handlers;
+}
+
+function stopHandling(name: string, handler: EditorEventHandler): void {
+  const handlers = editorEventHandlers.get(name);
+  if (handlers === undefined) {
+    return;
+  }
+  handlers.delete(handler);
+  if (handlers.size === 0) {
+    editorEventHandlers.delete(name);
+    window.Asc?.plugin?.detachEvent?.(name);
+  }
+}
+
+// Called when the author releases the mouse button in the editor, on its
+// document, toolbars or side menus, but not in the plugin's own pages. The
+// editor tells every plugin, whatever events it listens to.
+export function onEditorMouseUp(handler: () => void): void {
+  const plugin = window.Asc?.plugin;
+  if (plugin !== undefined) {
+    plugin.onExternalMouseUp = handler;
+  }
 }
 
 // A window not shown yet, so that its page can be prepared for its id.
@@ -134,13 +173,16 @@ export function newPluginWindow(): PluginWindow | null {
 }
 
 // Events must also be listed in config.json for the editor to send them.
-export function onEditorEvent(name: string, handler: (payload: unknown) => void): boolean {
+// Returns what stops the handler, or null when the runtime offers no events.
+export function onEditorEvent(name: string, handler: EditorEventHandler): (() => void) | null {
   const plugin = window.Asc?.plugin;
   if (plugin?.attachEvent === undefined) {
-    return false;
+    return null;
   }
-  plugin.attachEvent(name, handler);
-  return true;
+  (editorEventHandlers.get(name) ?? listenTo(plugin, name)).add(handler);
+  return () => {
+    stopHandling(name, handler);
+  };
 }
 
 // The plugin SDK keeps a single callback slot for commands: a second command

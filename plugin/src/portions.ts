@@ -62,8 +62,8 @@ export const EDITORS: Readonly<
       // of the selection, where the editor tells it through no event of its
       // own; null where it does.
       readActivePortion: (() => Promise<string | null>) | null;
-      // Whether the editor puts its own settings in the panel's place once the
-      // document is loaded.
+      // Whether the editor may put its own settings in the panel's place, of
+      // its own accord, as the document loads.
       hidesPanelOnLoad: boolean;
       insertionHint: string;
     }
@@ -102,9 +102,10 @@ export const EDITORS: Readonly<
       }
     },
     readActivePortion: async () => runCommand(placeholderAtActiveCellCommand, {}, false, (result) => (typeof result === 'string' ? result : null)),
-    // The spreadsheet editor shows the cell settings at the first selection
-    // after its side menu opened, once the panel had opened it: often as the
-    // workbook loads, always once the browser remembers the menu open.
+    // As it finishes loading a workbook, the spreadsheet editor shows its
+    // cell settings, without telling the panel, when the panel is open by
+    // then and the browser remembers the side menu open, as it does once the
+    // panel has opened the menu.
     hidesPanelOnLoad: true,
     insertionHint: messages.cellInsertionHint,
   },

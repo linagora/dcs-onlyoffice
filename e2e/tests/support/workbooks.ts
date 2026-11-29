@@ -215,3 +215,22 @@ export async function insertWorkbookPortion(page: Page, portion: NewPortion, cel
   await panel.getByRole('button', { name: 'Insert protected portion' }).click();
   await expect(panel.getByTestId('portion-item')).toHaveCount(before + 1);
 }
+
+// The button on the side of the editor that shows the cell settings, in the
+// place where the panel docks.
+export function cellSettingsButton(page: Page): Locator {
+  return page.frameLocator('iframe[name="frameEditor"]').getByRole('button', { name: 'Cell settings', exact: true });
+}
+
+// The cell settings, in the panel's place.
+export function cellSettings(page: Page): Locator {
+  return page.frameLocator('iframe[name="frameEditor"]').locator('#id-cell-settings');
+}
+
+// Waits until the editor has finished loading the workbook. It enables its
+// cell settings button as it ends, at the moment it may put its cell
+// settings in the panel's place; until then, a class alone greys the button
+// out.
+export async function waitForWorkbookLoaded(page: Page): Promise<void> {
+  await expect(cellSettingsButton(page)).not.toHaveClass(/\bdisabled\b/, { timeout: 60_000 });
+}

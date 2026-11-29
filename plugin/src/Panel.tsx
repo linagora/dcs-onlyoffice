@@ -9,6 +9,7 @@ import {
   useDocumentLabel,
   useDocumentState,
   useMenuEntryPoints,
+  usePanelInPlace,
   useScreenMarking,
   useLoadable,
   usePortionBubble,
@@ -68,6 +69,7 @@ export function Panel({ pluginReady }: PanelProps): JSX.Element {
     [envelopes],
   );
   const { state: documentState, activePortionId, selectionChanges, rereadProblem, refresh } = useDocumentState(pluginReady);
+  usePanelInPlace(pluginReady);
   const [insertionRequested, setInsertionRequested] = useState(false);
   // How many times the editor's context menu asked to protect the selection.
   const [protectionRequests, setProtectionRequests] = useState(0);
