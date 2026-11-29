@@ -7,6 +7,8 @@ export interface UserIdentity {
   email: string | null;
   username: string | null;
   groups: string[];
+  // Whether the groups held the IdP's group of administrators at sign-in.
+  administrator: boolean;
 }
 
 // Tokens never leave the portal: the browser only holds the session cookie.

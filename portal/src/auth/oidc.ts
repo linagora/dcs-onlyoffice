@@ -9,6 +9,8 @@ export interface OidcSettings {
   scopes: string;
   redirectUri: string;
   postLogoutRedirectUri: string;
+  // The group of the groups claim whose members are administrators.
+  administratorsGroup: string;
 }
 
 // What the callback of an authorization request is checked against.
@@ -67,7 +69,7 @@ export class OidcClient {
     const userInfo = await client.fetchUserInfo(configuration, tokens.access_token, idClaims.sub);
     const claims: Record<string, unknown> = { ...idClaims, ...userInfo };
     return {
-      user: toUserIdentity(idClaims.sub, claims),
+      user: toUserIdentity(idClaims.sub, claims, this.#settings.administratorsGroup),
       tokens: {
         accessToken: tokens.access_token,
         refreshToken: tokens.refresh_token ?? null,
@@ -135,15 +137,17 @@ function expiryOf(accessToken: string, expiresIn: number | undefined): number | 
   }
 }
 
-function toUserIdentity(subject: string, claims: Record<string, unknown>): UserIdentity {
+function toUserIdentity(subject: string, claims: Record<string, unknown>, administratorsGroup: string): UserIdentity {
   const username = stringClaim(claims, 'preferred_username');
   const email = stringClaim(claims, 'email');
+  const groups = groupsClaim(claims.groups);
   return {
     id: subject,
     name: stringClaim(claims, 'name') ?? username ?? email ?? subject,
     email,
     username,
-    groups: groupsClaim(claims.groups),
+    groups,
+    administrator: groups.includes(administratorsGroup),
   };
 }
 

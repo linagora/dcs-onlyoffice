@@ -63,6 +63,7 @@ export function loadConfig(env: NodeJS.ProcessEnv): PortalConfig {
       scopes: env.OIDC_SCOPES ?? 'openid profile email',
       redirectUri: `${portalPublicUrl}/auth/callback`,
       postLogoutRedirectUri: `${portalPublicUrl}/`,
+      administratorsGroup: readAdministratorsGroup(env),
     },
     journalDatabase: {
       host: env.JOURNAL_DB_HOST ?? 'postgres',
@@ -88,6 +89,13 @@ function readClearanceCheckSeconds(env: NodeJS.ProcessEnv): number {
     throw new Error('CLEARANCE_CHECK_SECONDS must be a positive number of seconds');
   }
   return seconds;
+}
+
+// Unset or empty, the group the standalone IdP registers, as the policy
+// service and OpenTDF's start script also default to.
+function readAdministratorsGroup(env: NodeJS.ProcessEnv): string {
+  const group = env.ADMINISTRATORS_GROUP ?? '';
+  return group === '' ? 'dcs-maquette-admin' : group;
 }
 
 function requireEnv(env: NodeJS.ProcessEnv, name: string): string {
