@@ -38,6 +38,10 @@ _Avoid_: protection label, protected label
 The correspondence between the labels of the security policy and the sensitivity labels of one Microsoft 365 tenant, which gives a document its sensitivity label and reads the one an uploaded file carries.
 _Avoid_: correspondence table, crosswalk
 
+**DLP rule**:
+A rule of a Microsoft Purview data loss prevention policy, in one Microsoft 365 tenant, that restricts what people may do with the files that carry given sensitivity labels, such as sharing them outside the organisation.
+_Avoid_: Purview policy
+
 ### Documents
 
 **Workbook**:

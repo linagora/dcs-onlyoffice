@@ -318,7 +318,7 @@ The CI runs the type checks and the API tests, then starts the `standalone` stac
 
 ## Roadmap
 
-Iterations 6 to 9 are done: workbooks, uploaded or created on the platform, with their protected portions, page and screen markings; the protection of existing content; a binding signature that covers every part through which a stored file can change, names its document and its latest save, and is trusted through certificate authorities and their revocation lists; and the administrators' journal, with revocations that apply at once. Iteration 10 is under way: portion pages, which every placeholder links to, are done, while trying Microsoft 365's protection on platform documents in a demo tenant (#159), and recording the track the next iteration builds on it (#160), remain. Two other checks by hand remain: the platform's workbooks in Microsoft Excel (#105), and the demo walkthrough on a hosted stack with corporate accounts (#142).
+Iterations 6 to 9 are done: workbooks, uploaded or created on the platform, with their protected portions, page and screen markings; the protection of existing content; a binding signature that covers every part through which a stored file can change, names its document and its latest save, and is trusted through certificate authorities and their revocation lists; and the administrators' journal, with revocations that apply at once. Iteration 10 is under way: portion pages, which every placeholder links to, are done, and Microsoft 365's protection was tried on platform documents in a demo tenant (#159), where a second trial of sensitivity labels with encryption, and the links in Protected View, on Windows, remain. Iteration 11 builds on portion pages and on DLP rules that act on the sensitivity labels the platform writes, while sensitivity labels with encryption wait for that second trial ([ADR 0009](docs/adr/0009-microsoft-365-protection-rests-on-dlp-rules-and-portion-pages.md)). Two other checks by hand remain: the platform's workbooks in Microsoft Excel (#105), and the demo walkthrough on a hosted stack with corporate accounts (#142).
 
 | Iteration | Scope | Status |
 | --- | --- | --- |
@@ -332,6 +332,7 @@ Iterations 6 to 9 are done: workbooks, uploaded or created on the platform, with
 | 8 | Binding signature: every part through which a file can change, its document and latest save, certificate authorities and revocation lists | Done |
 | 9 | Administrators' journal, revocations that apply at once | Done |
 | 10 | Portion pages linked from placeholders, Microsoft 365 protection tried | In progress |
+| 11 | Microsoft 365 protection with DLP rules and portion pages | Planned |
 
 ## Standards
 

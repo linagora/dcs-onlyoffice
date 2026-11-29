@@ -64,23 +64,25 @@ The standalone stack's label mapping names a fictional tenant, which Office does
 
 ## What was checked
 
-A Microsoft 365 Business Premium tenant held four sensitivity labels without encryption or content marking, one per label of the demo policy, with co-authoring of labelled files off. The [research notes](research/microsoft-purview-labels.md), sections 8.1 and 8.2, give the details.
+A Microsoft 365 Business Premium tenant held four sensitivity labels without encryption or content marking, one per label of the demo policy, with co-authoring of labelled files off. The research notes on [labels](research/microsoft-purview-labels.md), sections 8.1 and 8.2, and on [protection](research/microsoft-purview-protection.md#11-tenant-trials), section 11, give the details.
 
 | | Word for the web | Excel for the web | Word for Mac |
 | --- | --- | --- | --- |
 | Shows the label of a file the platform stored | Yes, for the four labels | Yes | Yes, for the one label tried |
 | A file it labelled gets the matching base label at upload | Yes, for the four labels | Not tried with the tenant | Yes |
-| Keeps the platform's parts and label when it saves a change | The label, yes; the parts, not tried | Not tried | Yes |
+| Keeps the platform's parts and label when it saves a change | Yes | Not tried | Yes |
 
-Word for Mac was not shown the other three labels. It would show them the same way: the platform writes the same seven properties for every label, which Word for the web showed for the four, and Word for Mac listed the four labels of the policy. Excel for Mac and the Windows applications were not tried. The end-to-end tests check the same export and import, for documents and workbooks, with files that a fictional tenant labelled.
+Word for Mac was not shown the other three labels. It would show them the same way: the platform writes the same seven properties for every label, which Word for the web showed for the four, and Word for Mac listed the four labels of the policy. Excel for Mac was not tried with labels, nor the Windows applications at all. The end-to-end tests check the same export and import, for documents and workbooks, with files that a fictional tenant labelled.
+
+The trials of iteration 10 went further. Word and Excel for Mac and for the web follow a placeholder's link to its portion page: Word for Mac through Safe Links' check page, Excel for Mac after a warning, the web apps directly. A DLP rule on the sensitivity labels DIFFUSION RESTREINTE and above refused to share a platform document outside the organisation. Encrypted in Word for Mac with a sensitivity label with encryption, a platform document was no longer processed by SharePoint, and Word for the web refused to open it. [ADR 0009](adr/0009-microsoft-365-protection-rests-on-dlp-rules-and-portion-pages.md) records what iteration 11 builds on these trials.
 
 ## Limits
 
 - The sensitivity label is metadata: it encrypts nothing. Outside the platform, the content in clear of a document is readable by whoever has the file. The tenant's rules apply to it in Microsoft 365; the platform's clearances and OpenTDF apply in the platform only.
 - Office sees one label per document. The platform's finer labels, those of the protected portions and the document label's informative category, stay in the platform.
 - The binding signature, which shows that the platform computed the document label, does not survive a change made in Office: the platform detects it, logs it, and signs the file afresh at upload.
-- Whether a document's protected portions survive a change made in Office was not tried.
-- Whether Word and Excel follow a link inside a locked placeholder, in Protected View too, and what Safe Links makes of it, was not tried.
+- Whether the platform still opens a document's protected portions after a change saved in Office was not tried. Word for Mac and Word for the web keep the parts that hold them, and the placeholders' links; Excel was not tried.
+- The placeholders' links were not tried in Word and Excel for Windows, nor in Protected View.
 - A label mapping covers one tenant.
 
 [SECURITY.md](../SECURITY.md) lists these properties with the platform's others.
