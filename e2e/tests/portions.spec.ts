@@ -251,19 +251,18 @@ test('an envelope whose label was bound again with a key the label authority doe
   await expect.poll(() => shownPortions(page)).toEqual([{ marking: SPECIAL_FRANCE, text: secret, notice: UNSIGNED }]);
 });
 
-// After a change of signing key, the label authority still publishes the key
-// of the previous certificate, which verifies the bindings it signed, as long
-// as the setting of the previous signing certificates holds it and no
-// configured list revokes it.
+// A change of signing key made as the hosting guide says keeps the replaced
+// certificate among the previous signing certificates: the label authority
+// still publishes its key, which verifies the bindings it signed, as long as
+// that setting holds it and no configured list revokes it.
 test('after a change of signing key, a portion sealed before opens without a warning while its certificate is kept, and with one once it is not', async ({
   page,
 }) => {
   const secret = markedText('Fictional paragraph sealed before a change of key');
   const sealed = await documentWithPortion(page, { marking: SPECIAL_FRANCE, text: secret });
   const previous = deploymentSetting('BINDING_SIGNING_CERTIFICATE');
-  const newKey = await newSigningKey();
-  const kept = { ...newKey, BINDING_PREVIOUS_CERTIFICATES: previous };
-  const left = { ...newKey, BINDING_PREVIOUS_CERTIFICATES: '' };
+  const kept = await newSigningKey();
+  const left = { ...kept, BINDING_PREVIOUS_CERTIFICATES: '' };
   const revoked = { ...kept, BINDING_REVOCATION_LISTS: await demoRevocationList(previous) };
 
   for (const [settings, notice] of [
@@ -289,9 +288,8 @@ test('a portion sealed after a change of signing key opens without a warning in 
   await openNewDocument(page, 'exercise-northwind.docx');
   await insertPortion(page, { marking: DIFFUSION_RESTREINTE, text: before });
   await expect.poll(() => shownPortions(page)).toEqual([{ marking: DIFFUSION_RESTREINTE, text: before, notice: null }]);
-  const previous = deploymentSetting('BINDING_SIGNING_CERTIFICATE');
 
-  await withPolicySettings({ ...(await newSigningKey()), BINDING_PREVIOUS_CERTIFICATES: previous }, async () => {
+  await withPolicySettings(await newSigningKey(), async () => {
     await insertPortion(page, { marking: SPECIAL_FRANCE, text: after });
 
     await expect.poll(() => shownPortions(page)).toEqual([
