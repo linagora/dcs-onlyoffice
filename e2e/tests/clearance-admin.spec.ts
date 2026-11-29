@@ -124,7 +124,7 @@ test('a revocation applies at once in the panel and the bubble, and its restorat
   const documentId = await openNewDocument(page, 'exercise-northwind.docx');
   const secret = markedText('Fictional French-eyes-only paragraph');
   await insertPortion(page, { marking: SPECIAL_FRANCE, text: secret });
-  await pluginPanel(page).getByTestId('portion-item').getByRole('button').click();
+  await pluginPanel(page).getByTestId('portion-select').click();
   await expect(bubble(page).getByTestId('bubble-text')).toHaveText(secret);
   const denied = [{ marking: SPECIAL_FRANCE, text: null, notice: 'Access denied' }];
 

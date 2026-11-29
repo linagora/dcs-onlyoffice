@@ -43,7 +43,7 @@ test('a click on a portion in the panel selects its block in the document', asyn
   for (const index of [0, 1]) {
     const entry = panel.getByTestId('portion-item').nth(index);
     const portionId = await entry.getAttribute('data-portion-id');
-    await entry.click();
+    await entry.getByTestId('portion-select').click();
     await expect
       .poll(async () => {
         const internalId = await executeEditorMethod(frame, 'GetCurrentContentControl', []);

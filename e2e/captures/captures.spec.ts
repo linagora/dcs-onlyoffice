@@ -59,7 +59,7 @@ test('screenshots of the README', async ({ page, browser }) => {
   await captureTopOfPage(page, screenshotPath(SCREENSHOTS, 'page-marking'));
 
   // The bubble, next to the cursor in the portion for French eyes only.
-  await panel.getByTestId('portion-item').filter({ hasText: frenchEyesOnly }).getByRole('button').first().click();
+  await panel.getByTestId('portion-item').filter({ hasText: frenchEyesOnly }).getByTestId('portion-select').click();
   await expect(bubble(page).getByTestId('bubble-text')).toHaveText(frenchEyesOnly);
   await capture(page, screenshotPath(SCREENSHOTS, 'bubble'));
   await moveCursorToStart(page);

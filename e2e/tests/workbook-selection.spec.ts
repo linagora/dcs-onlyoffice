@@ -81,7 +81,7 @@ test('a click on a portion in the panel selects its placeholder', async ({ page 
   await selectCells(page, AWAY);
   await expect.poll(() => activeCell(page)).toBe(AWAY);
 
-  await pluginPanel(page).getByTestId('portion-item').locator('button.portion-select').click();
+  await pluginPanel(page).getByTestId('portion-select').click();
 
   await expect.poll(() => activeCell(page)).toBe('F4');
 });
@@ -105,7 +105,7 @@ test('in the read-only viewer, the selection highlights the portion and opens th
   await expect(highlightedPortion(page)).toHaveCount(0);
   await expect(bubble(page).owner()).toHaveCount(0);
 
-  await pluginPanel(page).getByTestId('portion-item').locator('button.portion-select').click();
+  await pluginPanel(page).getByTestId('portion-select').click();
   await expect.poll(() => activeCell(page)).toBe('F4');
 });
 
