@@ -1,3 +1,5 @@
+import path from 'node:path';
+import { pathToFileURL } from 'node:url';
 import { type Browser, type BrowserContextOptions, expect, type Page } from '@playwright/test';
 import { PORTAL } from './deployment.ts';
 import { watchEditorLoads } from './documents.ts';
@@ -10,14 +12,21 @@ export interface DemoAccount {
 
 // Fictional accounts of the local IdP (deploy/idp/users.json).
 export const DEMO_ACCOUNTS = {
-  alice: { login: 'alice', password: 'alice', name: 'Alice Martin' },
-  bob: { login: 'bob', password: 'bob', name: 'Bob Walker' },
-  chloe: { login: 'chloe', password: 'chloe', name: 'Chloe Bernard' },
+  alice: demoAccount('alice', 'Alice Martin'),
+  bob: demoAccount('bob', 'Bob Walker'),
+  chloe: demoAccount('chloe', 'Chloe Bernard'),
   // No clearance in the directory.
-  dan: { login: 'dan', password: 'dan', name: 'Dan Moreau' },
+  dan: demoAccount('dan', 'Dan Moreau'),
   // A clearance whose validity period has ended.
-  erin: { login: 'erin', password: 'erin', name: 'Erin Petit' },
+  erin: demoAccount('erin', 'Erin Petit'),
 } as const satisfies Record<string, DemoAccount>;
+
+// The local IdP's password of a demo account is its login. A provider that
+// holds the accounts with other passwords, as a hosted stack's may, takes
+// them from the environment: DEMO_PASSWORD_ALICE for alice, and so on.
+function demoAccount(login: string, name: string): DemoAccount {
+  return { login, password: process.env[`DEMO_PASSWORD_${login.toUpperCase()}`] || login, name };
+}
 
 export async function fillIdpLoginForm(page: Page, account: DemoAccount): Promise<void> {
   await page.locator('input[name="user"]').fill(account.login);
@@ -27,9 +36,36 @@ export async function fillIdpLoginForm(page: Page, account: DemoAccount): Promis
 
 export async function signIn(page: Page, account: DemoAccount): Promise<void> {
   await page.goto('/');
+  const signInAtProvider = await providerSignIn();
+  await signInAtProvider(page, account);
+  await expect(page.getByText(`Signed in as ${account.name}`)).toBeVisible();
+}
+
+// Signs in on the provider's page, to which the portal has led the browser.
+type ProviderSignIn = (page: Page, account: DemoAccount) => Promise<void>;
+
+// The local IdP's form, unless the environment's SIGN_IN_MODULE gives the
+// absolute path of a module for a provider whose page differs, as a hosted
+// stack's may: a module that exports signInAtProvider(page, account).
+async function providerSignIn(): Promise<ProviderSignIn> {
+  const modulePath = process.env.SIGN_IN_MODULE;
+  if (!modulePath) {
+    return signInAtLocalIdp;
+  }
+  const module: unknown = await import(pathToFileURL(path.resolve(modulePath)).href);
+  if (!exportsProviderSignIn(module)) {
+    throw new Error(`SIGN_IN_MODULE ${modulePath} exports no signInAtProvider function`);
+  }
+  return module.signInAtProvider;
+}
+
+function exportsProviderSignIn(value: unknown): value is { signInAtProvider: ProviderSignIn } {
+  return typeof value === 'object' && value !== null && 'signInAtProvider' in value && typeof value.signInAtProvider === 'function';
+}
+
+async function signInAtLocalIdp(page: Page, account: DemoAccount): Promise<void> {
   await expect(page).toHaveURL(/\/\/idp\./);
   await fillIdpLoginForm(page, account);
-  await expect(page.getByText(`Signed in as ${account.name}`)).toBeVisible();
 }
 
 // A second, independent browser session, for co-editing scenarios, with more

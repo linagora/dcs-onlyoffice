@@ -2,7 +2,7 @@
 
 The demo scenario, step by step, on the standalone stack and its fictional accounts: in a text document, then, from step 12, in a workbook, and last, in step 21, on a portion page. Alice Martin, a French officer and an administrator, is cleared for every label of the demo security policy; Bob Walker, an allied officer, for every label but DIFFUSION RESTREINTE – SPÉCIAL FRANCE. The documents, their portions and every text below are fictional.
 
-`pnpm --filter @dcs/e2e demo` replays the same scenario and records a video of each person's browser, `alice.webm` and `bob.webm`, under `e2e/test-results/demo`; the CI replays it after the end-to-end suite and keeps the videos for 14 days, as the `demo-videos` artefact of each run. The pictures below come from the same scenario, taken with `pnpm --filter @dcs/e2e captures` on a fresh stack.
+`pnpm --filter @dcs/e2e demo` replays the same scenario and records a video of each person's browser, `alice.webm` and `bob.webm`, under `e2e/test-results/demo`; the CI replays it after the end-to-end suite and keeps the videos for 14 days, as the `demo-videos` artefact of each run. [Hosted mode](hosting.md#demo-replay) says how to replay it on a hosted stack. On a stack under another domain than `.localhost`, the machine must resolve its host names too, for instance in `/etc/hosts`: the replay sends the forms that open an editor again through Playwright's own client, which does not use the browsers' resolution rules. The pictures below come from the same scenario, taken with `pnpm --filter @dcs/e2e captures` on a fresh stack.
 
 ## Before you start
 

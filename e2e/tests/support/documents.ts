@@ -1,6 +1,6 @@
-import { errors, expect, type Locator, type Page, test } from '@playwright/test';
+import { type BrowserContext, errors, expect, type Locator, type Page, test } from '@playwright/test';
 import JSZip from 'jszip';
-import { DOMAIN } from './deployment.ts';
+import { DOMAIN, PORTAL } from './deployment.ts';
 import { bubble } from './plugin.ts';
 
 // Annotation naming a document a test created; the page fixture attaches its
@@ -15,11 +15,15 @@ export async function openNewDocument(page: Page, templateFileName: string): Pro
   return openedDocumentId(page);
 }
 
+// The path of a document's editor page.
+const EDITOR_PATH = /^\/documents\/([a-z0-9-]+)\/edit$/;
+
 // Waits until the portal has opened the editor on a document the test just
-// created, and gives the document's id.
+// created, and gives the document's id. The address may name the editor's
+// language (openEditorsIn).
 export async function openedDocumentId(page: Page): Promise<string> {
-  await page.waitForURL(/\/documents\/[a-z0-9-]+\/edit$/);
-  const match = /\/documents\/([a-z0-9-]+)\/edit$/.exec(new URL(page.url()).pathname);
+  await page.waitForURL((url) => EDITOR_PATH.test(url.pathname));
+  const match = EDITOR_PATH.exec(new URL(page.url()).pathname);
   if (match?.[1] === undefined) {
     throw new Error(`Unexpected editor URL ${page.url()}`);
   }
@@ -31,6 +35,47 @@ export async function openedDocumentId(page: Page): Promise<string> {
 export async function openDocument(page: Page, documentId: string): Promise<void> {
   await page.goto(`/documents/${documentId}/edit`);
   await waitForEditorReady(page);
+}
+
+// Opens a browser context's editors in a language whatever the stack's
+// EDITOR_LANGUAGE, as ?lang= in an editor page's address does: an editor
+// page that the context opens gets it, and so does the portal's redirect to
+// one after a form, for a new or an uploaded document. An address that names
+// a language keeps it. Routing turns the browser's HTTP cache off: each
+// opening loads the editor's scripts again.
+export async function openEditorsIn(context: BrowserContext, language: 'en' | 'fr'): Promise<void> {
+  const portal = new URL(PORTAL).origin;
+  await context.route(
+    (url) => url.origin === portal && (url.pathname === '/documents' || url.pathname === '/documents/upload' || EDITOR_PATH.test(url.pathname)),
+    async (route) => {
+      const request = route.request();
+      if (!request.isNavigationRequest()) {
+        await route.fallback();
+        return;
+      }
+      if (request.method() === 'GET') {
+        const address = editorAddressIn(request.url(), language);
+        await (address === null ? route.fallback() : route.continue({ url: address }));
+        return;
+      }
+      // The browser follows the redirect without routing its target.
+      const response = await route.fetch({ maxRedirects: 0 });
+      const location = response.headers()['location'];
+      const address = location === undefined ? null : editorAddressIn(new URL(location, request.url()).toString(), language);
+      await route.fulfill(address === null ? { response } : { response, headers: { ...response.headers(), location: address } });
+    },
+  );
+}
+
+// An editor page's address in a language; null for any other page, and for
+// an address that names a language already.
+function editorAddressIn(address: string, language: string): string | null {
+  const url = new URL(address);
+  if (!EDITOR_PATH.test(url.pathname) || url.searchParams.has('lang')) {
+    return null;
+  }
+  url.searchParams.set('lang', language);
+  return url.toString();
 }
 
 // Starts the editor with a configuration the portal signed earlier, as an

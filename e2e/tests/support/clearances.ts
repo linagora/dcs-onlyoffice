@@ -11,22 +11,26 @@ export interface Terms {
 }
 
 // The demo seed's entries (deploy/directory/seeds/demo.json), which every test
-// that changes one restores.
-export const ALICE = 'alice.martin@dcs.test';
+// that changes one restores. A provider that gives the demo accounts
+// addresses under another domain, as a hosted stack's may, names it in the
+// environment's DEMO_MAIL_DOMAIN, and the stack's seed holds the same
+// clearances under it.
+const MAIL_DOMAIN = process.env.DEMO_MAIL_DOMAIN || 'dcs.test';
+export const ALICE = `alice.martin@${MAIL_DOMAIN}`;
 export const ALICE_TERMS: Terms = {
   classification: 'DIFFUSION RESTREINTE',
   categories: ['Special Handling:SPECIAL FRANCE', 'Releasable To:NATO'],
   validFrom: '2026-01-01',
   validThrough: '2035-12-31',
 };
-export const BOB = 'bob.walker@dcs.test';
+export const BOB = `bob.walker@${MAIL_DOMAIN}`;
 export const BOB_TERMS: Terms = {
   classification: 'DIFFUSION RESTREINTE',
   categories: ['Releasable To:NATO'],
   validFrom: '2026-01-01',
   validThrough: '2035-12-31',
 };
-export const CHLOE = 'chloe.bernard@dcs.test';
+export const CHLOE = `chloe.bernard@${MAIL_DOMAIN}`;
 export const CHLOE_TERMS: Terms = { classification: 'NON PROTEGE', categories: [], validFrom: '2026-01-01', validThrough: '2035-12-31' };
 
 export function entryForm(page: Page, email: string): Locator {
