@@ -86,12 +86,22 @@ opentdf:
     limits: {memory: 1Gi}
 
 documentServer:
-  # Empty: <images.registry>/onlyoffice:<images.tag>, ONLYOFFICE Docs with the
-  # change of deploy/onlyoffice/Dockerfile.
+  # The Document Server: onlyoffice, ONLYOFFICE Docs, or euro-office,
+  # Euro-Office, a fork of it (README, Choose the Document Server). Change it
+  # once every editing session has ended (docs/kubernetes.md).
+  engine: onlyoffice
+  # Empty: <images.registry>/<engine>:<images.tag>, the Document Server with
+  # the changes of deploy/onlyoffice/Dockerfile or deploy/euro-office/Dockerfile.
   image: ""
+  # Each Document Server's, under its name. Euro-Office requests more memory:
+  # it also runs PostgreSQL, Redis and RabbitMQ inside its container.
   resources:
-    requests: {cpu: "1", memory: 2Gi}
-    limits: {memory: 6Gi}
+    onlyoffice:
+      requests: {cpu: "1", memory: 2Gi}
+      limits: {memory: 6Gi}
+    euro-office:
+      requests: {cpu: "1", memory: 3Gi}
+      limits: {memory: 6Gi}
 
 postgres:
   image: postgres:17.11-alpine
