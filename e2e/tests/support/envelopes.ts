@@ -91,13 +91,13 @@ export type LabelAuthoritySigner = (assertion: object, signingInput: string) => 
 
 // The envelope, as base64 ZTDF, whose label assertion holds another label,
 // whose binding the label authority signed, as it does for anyone the label
-// names as originator and whose clearance allows it: the authority never sees
-// the envelope, so that this person need not be able to open it.
-export async function envelopeWithLabelBoundByAuthority(envelope: string, labelXml: string, authoritySigned: LabelAuthoritySigner): Promise<string> {
+// names as originator and whose clearance allows it: the label authority never
+// sees the envelope, so that this person need not be able to open it.
+export async function envelopeWithLabelBoundByAuthority(envelope: string, labelXml: string, labelAuthoritySignature: LabelAuthoritySigner): Promise<string> {
   return relabelledEnvelope(envelope, labelXml, async (assertion, payload) => {
     const signingInput = `${base64urlJson({ alg: 'ES256' })}.${payload}`;
     const fields = Object.fromEntries(Object.entries(assertion).filter(([name]) => name !== 'binding'));
-    return `${signingInput}.${await authoritySigned(fields, signingInput)}`;
+    return `${signingInput}.${await labelAuthoritySignature(fields, signingInput)}`;
   });
 }
 
