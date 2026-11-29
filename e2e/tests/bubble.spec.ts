@@ -33,7 +33,7 @@ test('the portion that holds the cursor is shown next to it, to its readers only
   await insertPortion(page, { marking: SPECIAL_FRANCE, text: secret });
 
   // Selecting the portion from the panel puts the document's cursor in it.
-  await pluginPanel(page).getByTestId('portion-item').getByRole('button').click();
+  await pluginPanel(page).getByTestId('portion-select').click();
   await expect(bubble(page).getByTestId('bubble-marking')).toHaveText(SPECIAL_FRANCE);
   await expect(bubble(page).getByTestId('bubble-text')).toHaveText(secret);
 
@@ -55,7 +55,7 @@ test('the portion that holds the cursor is shown next to it, to its readers only
   await openDocument(bob, documentId);
   const bobPortion = pluginPanel(bob).getByTestId('portion-item');
   await expect(bobPortion.getByTestId('portion-notice')).toHaveText('Access denied');
-  await bobPortion.getByRole('button').click();
+  await bobPortion.getByTestId('portion-select').click();
   await expect(bobPortion).toHaveAttribute('aria-current', 'true');
   await bob.waitForTimeout(3_000);
   await expect(bubble(bob).owner()).toHaveCount(0);

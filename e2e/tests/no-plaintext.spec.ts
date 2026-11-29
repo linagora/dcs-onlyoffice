@@ -85,7 +85,7 @@ test('no portion text reaches the Document Server, in the co-editing exchanges o
   // Nor does the window that shows the portion holding the cursor send its
   // text through the editor's page.
   const alicePortion = pluginPanel(page).getByTestId('portion-item').filter({ hasText: aliceText });
-  await alicePortion.getByRole('button').first().click();
+  await alicePortion.getByTestId('portion-select').click();
   await expect(bubble(page).getByTestId('bubble-text')).toHaveText(aliceText);
 
   // Nor does a change: its new text travels as a new envelope.

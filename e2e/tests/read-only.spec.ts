@@ -27,6 +27,6 @@ test('a document opened read-only shows its portions in the panel and next to th
   await expect(panel.getByRole('button', { name: 'Delete', exact: true })).toHaveCount(0);
 
   // The portion that holds the cursor also shows next to it.
-  await panel.getByTestId('portion-item').getByRole('button').click();
+  await panel.getByTestId('portion-select').click();
   await expect(bubble(page).getByTestId('bubble-text')).toHaveText(secret);
 });

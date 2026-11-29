@@ -64,6 +64,7 @@ export function PortionList({
                 <button
                   type="button"
                   class="portion-select"
+                  data-testid="portion-select"
                   onClick={() => {
                     onSelect(portion);
                   }}
