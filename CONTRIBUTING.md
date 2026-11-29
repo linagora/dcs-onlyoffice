@@ -34,14 +34,14 @@ Run them before asking for a review. The end-to-end tests and the two scripts af
 
 ```sh
 pnpm typecheck    # every package
-pnpm test         # policy service API tests, no stack needed
+pnpm test         # policy service API tests and the panel's reading of portions, no stack needed
 pnpm e2e          # end-to-end tests against the running stack
 pnpm --filter @dcs/e2e search-document-server   # then: no portion text among the Document Server's working files
 pnpm --filter @dcs/e2e check-internal-route     # the Document Server's route: no public host, no forwarding, its own token only
 pnpm --filter @dcs/e2e demo                     # the demo replayed, with a video of each person
 ```
 
-The CI runs the type checks and the API tests, then, on each of the three Document Servers, the end-to-end tests on Chromium and Firefox, searches the Document Server's working files for portion texts, then replays the demo; it must pass on all three.
+The CI runs the type checks, the API tests and the plugin's tests, then, on each of the three Document Servers, the end-to-end tests on Chromium and Firefox, searches the Document Server's working files for portion texts, then replays the demo; it must pass on all three.
 
 The CI also runs [`deploy/helm/check.sh`](deploy/helm/check.sh), which renders the Helm chart of `deploy/helm/dcs` with `helm lint --strict` for each Document Server it runs and checks the Document Server's image, folders, startup probe and memory, as well as ElixirOffice's amd64 nodes and fonts, and checks the chart's scripts with ShellCheck. It then installs the chart on a throwaway kind cluster, for each of these Document Servers, with the Document Server's image that the change builds, and waits until the Document Server is ready.
 
@@ -73,7 +73,7 @@ TypeScript is strict. Node.js strips types without transforming code, so only er
 
 ### Tests
 
-- **Two public seams.** Tests check behaviour through the policy service's HTTP API, in process with `node:test`, and through the whole stack in the browser, with Playwright. Internals are not tested directly.
+- **Three public seams.** Tests check behaviour through the policy service's HTTP API, in process with `node:test`; through the panel's reading of portions, the portion reader and the label a reading shows, with `node:test` too and fakes of OpenTDF and of the policy service, the systems it reaches; and through the whole stack in the browser, with Playwright. Internals are not tested directly.
 - **The stack itself.** Besides these seams, end-to-end tests may act on the stack through `docker compose` in `deploy`: to make the clearance directory unreadable to OpenTDF, as an outage would, then restart the policy service, which restores its grants; to restart the policy service with other signing settings than `deploy/.env` gives, as a change of key or a revocation list would, then with those of `deploy/.env` again; to check that the role with which the portal keeps the journal can neither change nor delete an entry, and to read with that role which first valid days the journal's clearance changes already hold, so that a test draws one of its own; to change a clearance in the clearance directory itself, as a change made outside the administration page; to store a file in the portal's storage, as someone with access to it could; and to read the portal's log, where the portal writes the journal too.
 - **Portion texts.** One check looks further, because keeping portion texts out of the Document Server is what the project guarantees first: every portion text a test writes carries a marker (`e2e/tests/support/marker.ts`), and after the end-to-end suite a script searches the Document Server's working files for it.
 - **Independent expected values.** Expected values come from the standards, the SPIF or a reference implementation, never recomputed the way the code computes them.
