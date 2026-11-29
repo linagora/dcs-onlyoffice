@@ -1,0 +1,113 @@
+{{- if .Values.networkPolicy.enabled }}
+{{- $root := . -}}
+# Every pod of the release: no traffic but the one the policies below allow.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: {{ .Release.Name }}-default-deny
+  labels:
+    {{- include "dcs.labels" (dict "root" $root "name" "network") | nindent 4 }}
+spec:
+  podSelector:
+    matchLabels:
+      {{- include "dcs.releaseSelector" . | nindent 6 }}
+  policyTypes:
+    - Ingress
+    - Egress
+---
+# The pods of the release reach one another, and resolve names.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: {{ .Release.Name }}-internal
+  labels:
+    {{- include "dcs.labels" (dict "root" $root "name" "network") | nindent 4 }}
+spec:
+  podSelector:
+    matchLabels:
+      {{- include "dcs.releaseSelector" . | nindent 6 }}
+  policyTypes:
+    - Ingress
+    - Egress
+  ingress:
+    - from:
+        - podSelector:
+            matchLabels:
+              {{- include "dcs.releaseSelector" . | nindent 14 }}
+  egress:
+    - to:
+        - podSelector:
+            matchLabels:
+              {{- include "dcs.releaseSelector" . | nindent 14 }}
+    - ports:
+        - port: 53
+          protocol: UDP
+        - port: 53
+          protocol: TCP
+{{- with .Values.networkPolicy.ingressController }}
+---
+# The published services, from the ingress controller.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: {{ $root.Release.Name }}-from-ingress
+  labels:
+    {{- include "dcs.labels" (dict "root" $root "name" "network") | nindent 4 }}
+spec:
+  podSelector:
+    matchExpressions:
+      - key: app.kubernetes.io/instance
+        operator: In
+        values: [{{ $root.Release.Name | quote }}]
+      - key: app.kubernetes.io/name
+        operator: In
+        values: [portal, onlyoffice, opentdf]
+  policyTypes:
+    - Ingress
+  ingress:
+    - from:
+        {{- toYaml . | nindent 8 }}
+      ports:
+        - port: 3000
+          protocol: TCP
+        - port: 80
+          protocol: TCP
+        - port: 8080
+          protocol: TCP
+{{- end }}
+{{- if or .Values.networkPolicy.httpsEgress .Values.networkPolicy.ingressController }}
+---
+# The OpenID Connect provider, by its public name: on the internet, or behind
+# the ingress controller when the cluster serves that name itself.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: {{ .Release.Name }}-to-provider
+  labels:
+    {{- include "dcs.labels" (dict "root" $root "name" "network") | nindent 4 }}
+spec:
+  podSelector:
+    matchExpressions:
+      - key: app.kubernetes.io/instance
+        operator: In
+        values: [{{ .Release.Name | quote }}]
+      - key: app.kubernetes.io/name
+        operator: In
+        values: [portal, opentdf, opentdf-provisioning]
+  policyTypes:
+    - Egress
+  egress:
+    {{- if .Values.networkPolicy.httpsEgress }}
+    - to:
+        - ipBlock:
+            cidr: 0.0.0.0/0
+      ports:
+        - port: 443
+          protocol: TCP
+    {{- end }}
+    {{- with .Values.networkPolicy.ingressController }}
+    - to:
+        {{- toYaml . | nindent 8 }}
+    {{- end }}
+{{- end }}
+{{- end }}

@@ -248,7 +248,7 @@ Sign in with one of the fictional accounts below: the password is the login.
 
 ### Deploy
 
-[docs/hosting.md](docs/hosting.md) describes the hosted mode, behind an existing reverse proxy that terminates TLS and with your own OpenID Connect provider: DNS and TLS, the two clients to register at the provider, the settings of `deploy/.env`, the hosted accounts' clearances, the nginx site of [`deploy/nginx`](deploy/nginx/dcs.conf.template), and the checks once the stack runs.
+[docs/hosting.md](docs/hosting.md) describes the hosted mode, behind an existing reverse proxy that terminates TLS and with your own OpenID Connect provider: DNS and TLS, the two clients to register at the provider, the settings of `deploy/.env`, the hosted accounts' clearances, the nginx site of [`deploy/nginx`](deploy/nginx/dcs.conf.template), and the checks once the stack runs. [docs/kubernetes.md](docs/kubernetes.md) runs the hosted mode on a Kubernetes cluster with the Helm chart of [`deploy/helm/dcs`](deploy/helm/dcs).
 
 ## Configuration
 

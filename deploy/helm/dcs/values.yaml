@@ -1,0 +1,132 @@
+# The stack of deploy/docker-compose.yml without its standalone profile: the
+# people sign in at an external OpenID Connect provider, and an ingress
+# controller publishes portail.<domain>, docs.<domain> and tdf.<domain>.
+# Services keep their Compose names (portal, policy, opentdf, onlyoffice,
+# postgres): one release per namespace.
+
+# Required. The public domain of the three host names.
+domain: ""
+
+# Required. The Secret that holds the stack's secrets under their names in
+# deploy/.env, which deploy/scripts/init-env.sh generates:
+# ONLYOFFICE_JWT_SECRET, OIDC_CLIENT_SECRET, OPENTDF_PROVISIONER_CLIENT_SECRET,
+# OPENTDF_DB_PASSWORD, OPENTDF_PLATFORM_DB_PASSWORD, OPENTDF_KAS_ROOT_KEY,
+# DIRECTORY_DB_PASSWORD, DIRECTORY_READER_PASSWORD, JOURNAL_DB_PASSWORD,
+# DIRECTORY_ADMINISTRATION_SECRET, BINDING_SIGNATURE_SECRET,
+# BINDING_SIGNING_KEY, BINDING_SIGNING_CERTIFICATE and, optionally,
+# BINDING_TRUST_ANCHORS (docs/kubernetes.md). Never change OPENTDF_KAS_ROOT_KEY
+# once the stack has started, nor OPENTDF_DB_PASSWORD, which PostgreSQL keeps
+# from its first start.
+existingSecret: ""
+
+images:
+  # The images that the CI publishes at each merge to main.
+  registry: ghcr.io/linagora/dcs-onlyoffice
+  # Required: sha-<the first 7 characters of a commit of main>.
+  tag: ""
+  pullPolicy: IfNotPresent
+  pullSecrets: []
+
+oidc:
+  # Required. The issuer exactly as the provider's discovery document spells
+  # it, trailing slash included.
+  issuer: ""
+  # The portal's client, with the redirect URI https://portail.<domain>/auth/callback,
+  # whose access tokens are JWTs with the audience below and a groups claim.
+  clientId: dcs-maquette
+  scopes: openid profile email groups
+  # Audience OpenTDF expects in access tokens; empty: https://tdf.<domain>.
+  audience: ""
+  # The provisioning job's client, allowed the client credentials grant only.
+  provisionerClientId: dcs-provisioner
+
+# Groups of the provider's groups claim. Members of the administrators' group
+# administer the clearances and read the journal; OpenTDF gives its standard
+# role to the users' group and its administrator role to the administrators'.
+groups:
+  administrators: dcs-maquette-admin
+  users: dcs-maquette
+
+portal:
+  # Language editors open in: en or fr.
+  editorLanguage: en
+  # How often the portal checks the clearances of the people editing.
+  clearanceCheckSeconds: 60
+  # Copies the demo documents of deploy/demo/documents into the storage, those
+  # it does not hold yet, at each start.
+  seedDemoDocuments: true
+  documents:
+    size: 5Gi
+    # Empty: the cluster's default class.
+    storageClassName: ""
+  resources:
+    requests: {cpu: 100m, memory: 256Mi}
+    limits: {memory: 1Gi}
+
+policy:
+  # Language of the markings, as the SPIF provides them.
+  markingLanguage: fr
+  rollupRule: clear-parts
+  portionLockLeaseSeconds: 300
+  # A label mapping file inside the image, for instance
+  # /repo/deploy/spif/demo-fr.label-mapping.json; empty: none.
+  labelMappingFile: ""
+  revocationLists: ""
+  # Clearances the policy service adds at start when the directory lacks them,
+  # as files of deploy/directory/seeds: {"<name>.json": "<content>"}. Empty:
+  # the image's deploy/directory/seeds, whose accounts end in @dcs.test.
+  seeds: {}
+  resources:
+    requests: {cpu: 100m, memory: 256Mi}
+    limits: {memory: 1Gi}
+
+opentdf:
+  resources:
+    requests: {cpu: 100m, memory: 256Mi}
+    limits: {memory: 1Gi}
+
+documentServer:
+  # Empty: <images.registry>/onlyoffice:<images.tag>, ONLYOFFICE Docs with the
+  # change of deploy/onlyoffice/Dockerfile.
+  image: ""
+  resources:
+    requests: {cpu: "1", memory: 2Gi}
+    limits: {memory: 6Gi}
+
+postgres:
+  image: postgres:17.11-alpine
+  storage:
+    size: 10Gi
+    # Empty: the cluster's default class. A class that retains its volumes
+    # keeps the data of a deleted claim.
+    storageClassName: ""
+  resources:
+    requests: {cpu: 100m, memory: 256Mi}
+    limits: {memory: 1Gi}
+
+ingress:
+  enabled: true
+  className: ""
+  # For instance cert-manager.io/cluster-issuer: <issuer>.
+  annotations: {}
+  # One certificate per host name, in the Secret <host name>-tls.
+  tls: true
+
+# Applied to every pod, jobs included.
+scheduling:
+  nodeSelector: {}
+  tolerations: []
+  affinity: {}
+
+# Policies for the release's pods only: other pods of the namespace, such as
+# certificate challenge solvers, are left as they are.
+networkPolicy:
+  enabled: false
+  # Peers of the ingress controller's pods, which alone reach the portal, the
+  # Document Server and OpenTDF from outside the release. The portal, OpenTDF
+  # and the provisioning job may also reach them: a cluster can route a
+  # public name it serves, such as the provider's, to them directly.
+  ingressController: []
+  # HTTPS to anywhere, from the portal, OpenTDF and the provisioning job: they
+  # reach the OpenID Connect provider by its public name.
+  httpsEgress: true

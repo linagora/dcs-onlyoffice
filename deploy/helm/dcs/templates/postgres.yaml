@@ -1,0 +1,143 @@
+{{- $root := . -}}
+{{- define "dcs.databaseSetupRun" -}}
+#!/bin/sh
+# Runs deploy/postgres/setup.sh once the server accepts connections, then
+# marks the database ready: its Service sends no connection before, so the
+# services that wait for it find their roles and schemas.
+set -eu
+until pg_isready -q -h 127.0.0.1 -p 5432; do sleep 1; done
+sh /setup/setup.sh
+touch /run/dcs/setup-done
+echo "database setup done"
+while :; do sleep 3600; done
+{{- end }}
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: database-setup
+  labels:
+    {{- include "dcs.labels" (dict "root" $root "name" "postgres") | nindent 4 }}
+data:
+  setup.sh: {{ .Files.Get "files/setup.sh" | quote }}
+  run.sh: {{ include "dcs.databaseSetupRun" . | quote }}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: postgres
+  labels:
+    {{- include "dcs.labels" (dict "root" $root "name" "postgres") | nindent 4 }}
+spec:
+  selector:
+    {{- include "dcs.selector" (dict "root" $root "name" "postgres") | nindent 4 }}
+  ports:
+    - name: postgres
+      port: 5432
+      targetPort: postgres
+---
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: postgres
+  labels:
+    {{- include "dcs.labels" (dict "root" $root "name" "postgres") | nindent 4 }}
+spec:
+  serviceName: postgres
+  replicas: 1
+  selector:
+    matchLabels:
+      {{- include "dcs.selector" (dict "root" $root "name" "postgres") | nindent 6 }}
+  template:
+    metadata:
+      labels:
+        {{- include "dcs.labels" (dict "root" $root "name" "postgres") | nindent 8 }}
+      annotations:
+        checksum/database-setup: {{ printf "%s%s" (.Files.Get "files/setup.sh") (include "dcs.databaseSetupRun" .) | sha256sum }}
+    spec:
+      {{- include "dcs.podScheduling" . | nindent 6 }}
+      securityContext:
+        # The postgres user of the Alpine image.
+        fsGroup: 70
+      containers:
+        - name: postgres
+          image: {{ .Values.postgres.image }}
+          imagePullPolicy: IfNotPresent
+          env:
+            # The superuser, which only the database setup uses.
+            - name: POSTGRES_USER
+              value: opentdf
+            - name: POSTGRES_DB
+              value: opentdf
+            {{- include "dcs.secretEnv" (dict "root" $root "env" "POSTGRES_PASSWORD" "key" "OPENTDF_DB_PASSWORD") | nindent 12 }}
+            # Below the volume's root, which may hold lost+found.
+            - name: PGDATA
+              value: /var/lib/postgresql/data/pgdata
+          ports:
+            - name: postgres
+              containerPort: 5432
+          readinessProbe:
+            exec:
+              command: ["sh", "-c", "test -f /run/dcs/setup-done && pg_isready -q -h 127.0.0.1 -U opentdf -d opentdf"]
+            periodSeconds: 5
+          livenessProbe:
+            exec:
+              command: ["pg_isready", "-q", "-h", "127.0.0.1", "-U", "opentdf", "-d", "opentdf"]
+            initialDelaySeconds: 30
+            periodSeconds: 10
+            failureThreshold: 6
+          resources:
+            {{- toYaml .Values.postgres.resources | nindent 12 }}
+          volumeMounts:
+            - name: data
+              mountPath: /var/lib/postgresql/data
+            - name: run
+              mountPath: /run/dcs
+        # Roles and schemas: the platform's, which OpenTDF owns; the clearance
+        # directory's, which the policy service owns and OpenTDF's entity
+        # resolution reads; the journal's, where the portal may only add
+        # entries and read them. At each start of the pod.
+        - name: database-setup
+          image: {{ .Values.postgres.image }}
+          imagePullPolicy: IfNotPresent
+          command: ["sh", "/setup/run.sh"]
+          env:
+            - name: PGHOST
+              value: 127.0.0.1
+            - name: PGDATABASE
+              value: opentdf
+            - name: PGUSER
+              value: opentdf
+            {{- include "dcs.secretEnv" (dict "root" $root "env" "PGPASSWORD" "key" "OPENTDF_DB_PASSWORD") | nindent 12 }}
+            {{- include "dcs.secretEnv" (dict "root" $root "env" "OPENTDF_PLATFORM_DB_PASSWORD") | nindent 12 }}
+            {{- include "dcs.secretEnv" (dict "root" $root "env" "DIRECTORY_DB_PASSWORD") | nindent 12 }}
+            {{- include "dcs.secretEnv" (dict "root" $root "env" "DIRECTORY_READER_PASSWORD") | nindent 12 }}
+            {{- include "dcs.secretEnv" (dict "root" $root "env" "JOURNAL_DB_PASSWORD") | nindent 12 }}
+          resources:
+            requests: {cpu: 10m, memory: 16Mi}
+            limits: {memory: 128Mi}
+          volumeMounts:
+            - name: setup
+              mountPath: /setup
+              readOnly: true
+            - name: run
+              mountPath: /run/dcs
+      volumes:
+        - name: setup
+          configMap:
+            name: database-setup
+        - name: run
+          emptyDir: {}
+  volumeClaimTemplates:
+    # Stable labels only: a StatefulSet's claim templates never change.
+    - metadata:
+        name: data
+        labels:
+          {{- include "dcs.selector" (dict "root" $root "name" "postgres") | nindent 10 }}
+      spec:
+        accessModes: ["ReadWriteOnce"]
+        {{- with .Values.postgres.storage.storageClassName }}
+        storageClassName: {{ . }}
+        {{- end }}
+        resources:
+          requests:
+            storage: {{ .Values.postgres.storage.size }}

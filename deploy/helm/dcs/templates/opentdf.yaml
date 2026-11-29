@@ -1,0 +1,144 @@
+{{- $root := . -}}
+apiVersion: v1
+kind: Service
+metadata:
+  name: opentdf
+  labels:
+    {{- include "dcs.labels" (dict "root" $root "name" "opentdf") | nindent 4 }}
+spec:
+  selector:
+    {{- include "dcs.selector" (dict "root" $root "name" "opentdf") | nindent 4 }}
+  ports:
+    - name: http
+      port: 8080
+      targetPort: http
+---
+# The OpenTDF platform with the configuration of deploy/opentdf, which its
+# image holds; the environment overrides the keys that depend on the
+# deployment, and the image's start script gives OpenTDF's roles to the
+# groups and the provisioning client.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: opentdf
+  labels:
+    {{- include "dcs.labels" (dict "root" $root "name" "opentdf") | nindent 4 }}
+spec:
+  replicas: 1
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      {{- include "dcs.selector" (dict "root" $root "name" "opentdf") | nindent 6 }}
+  template:
+    metadata:
+      labels:
+        {{- include "dcs.labels" (dict "root" $root "name" "opentdf") | nindent 8 }}
+    spec:
+      {{- include "dcs.podScheduling" . | nindent 6 }}
+      securityContext:
+        runAsNonRoot: true
+      initContainers:
+        {{- include "dcs.waitForDatabase" . | nindent 8 }}
+      containers:
+        - name: opentdf
+          image: {{ include "dcs.image" (dict "root" $root "name" "opentdf") }}
+          imagePullPolicy: {{ .Values.images.pullPolicy }}
+          env:
+            # The platform's own role, not the superuser.
+            {{- include "dcs.secretEnv" (dict "root" $root "env" "OPENTDF_DB_PASSWORD" "key" "OPENTDF_PLATFORM_DB_PASSWORD") | nindent 12 }}
+            {{- include "dcs.secretEnv" (dict "root" $root "env" "OPENTDF_SERVICES_ENTITYRESOLUTION_PROVIDERS_DIRECTORY_CONNECTION_PASSWORD" "key" "DIRECTORY_READER_PASSWORD") | nindent 12 }}
+            {{- include "dcs.secretEnv" (dict "root" $root "env" "OPENTDF_SERVICES_KAS_ROOT_KEY" "key" "OPENTDF_KAS_ROOT_KEY") | nindent 12 }}
+            - name: OPENTDF_SERVICES_KAS_REGISTERED_KAS_URI
+              value: {{ include "dcs.kasUri" . | quote }}
+            # Startup fails while the provider cannot be reached; the pod
+            # restarts until it can.
+            - name: OPENTDF_SERVER_AUTH_ISSUER
+              value: {{ include "dcs.issuer" . | quote }}
+            - name: OPENTDF_SERVER_AUTH_AUDIENCE
+              value: {{ .Values.oidc.audience | default (printf "https://tdf.%s" (include "dcs.domain" .)) | quote }}
+            - name: OPENTDF_SERVER_CORS_ALLOWEDORIGINS
+              value: {{ printf "https://portail.%s" (include "dcs.domain" .) | quote }}
+            - name: ADMINISTRATORS_GROUP
+              value: {{ .Values.groups.administrators | quote }}
+            - name: USERS_GROUP
+              value: {{ .Values.groups.users | quote }}
+            - name: PROVISIONER_CLIENT_ID
+              value: {{ .Values.oidc.provisionerClientId | quote }}
+            # Which the start script checks the provisioning client is not.
+            - name: OIDC_CLIENT_ID
+              value: {{ .Values.oidc.clientId | quote }}
+          ports:
+            - name: http
+              containerPort: 8080
+          readinessProbe:
+            httpGet:
+              path: /healthz
+              port: http
+            periodSeconds: 10
+          livenessProbe:
+            httpGet:
+              path: /healthz
+              port: http
+            initialDelaySeconds: 30
+            periodSeconds: 20
+            failureThreshold: 6
+          resources:
+            {{- toYaml .Values.opentdf.resources | nindent 12 }}
+---
+# Applies to OpenTDF the KAS key and the attributes that the policy service
+# derives from each SPIF, then exits: a new job at each release revision.
+# Running it again changes nothing. It retries while the provisioning client
+# is not registered at the provider yet.
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: opentdf-provisioning-{{ .Release.Revision }}
+  labels:
+    {{- include "dcs.labels" (dict "root" $root "name" "opentdf-provisioning") | nindent 4 }}
+spec:
+  backoffLimit: 10
+  template:
+    metadata:
+      labels:
+        {{- include "dcs.labels" (dict "root" $root "name" "opentdf-provisioning") | nindent 8 }}
+    spec:
+      {{- include "dcs.podScheduling" . | nindent 6 }}
+      restartPolicy: Never
+      securityContext:
+        # The node user of the policy service's image, by its id.
+        runAsNonRoot: true
+        runAsUser: 1000
+        runAsGroup: 1000
+      initContainers:
+        - name: wait-for-services
+          image: {{ include "dcs.image" (dict "root" $root "name" "policy") }}
+          imagePullPolicy: {{ .Values.images.pullPolicy }}
+          command: ["sh", "-c", "until wget -qO- http://policy:3001/healthz > /dev/null && wget -qO- http://opentdf:8080/healthz > /dev/null; do sleep 3; done"]
+          resources:
+            requests: {cpu: 10m, memory: 16Mi}
+            limits: {memory: 64Mi}
+      containers:
+        - name: opentdf-provisioning
+          image: {{ include "dcs.image" (dict "root" $root "name" "policy") }}
+          imagePullPolicy: {{ .Values.images.pullPolicy }}
+          command: ["node", "src/provision.ts"]
+          env:
+            - name: POLICY_URL
+              value: http://policy:3001
+            - name: OPENTDF_URL
+              value: http://opentdf:8080
+            - name: OIDC_ISSUER
+              value: {{ include "dcs.issuer" . | quote }}
+            # OpenTDF makes this client an administrator.
+            - name: PROVISIONER_CLIENT_ID
+              value: {{ .Values.oidc.provisionerClientId | quote }}
+            {{- include "dcs.secretEnv" (dict "root" $root "env" "PROVISIONER_CLIENT_SECRET" "key" "OPENTDF_PROVISIONER_CLIENT_SECRET") | nindent 12 }}
+            # The address the plugin allows, which new envelopes name for their key.
+            - name: KAS_URI
+              value: {{ include "dcs.kasUri" . | quote }}
+            # Wraps the private half of the hybrid key the job creates.
+            {{- include "dcs.secretEnv" (dict "root" $root "env" "KAS_ROOT_KEY" "key" "OPENTDF_KAS_ROOT_KEY") | nindent 12 }}
+          resources:
+            requests: {cpu: 50m, memory: 128Mi}
+            limits: {memory: 512Mi}

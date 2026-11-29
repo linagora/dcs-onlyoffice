@@ -1,0 +1,8 @@
+apiVersion: v2
+name: dcs
+description: DCS ONLYOFFICE on Kubernetes, the stack of deploy/docker-compose.yml with an external OpenID Connect provider.
+type: application
+version: 0.1.0
+home: https://github.com/linagora/dcs-onlyoffice
+sources:
+  - https://github.com/linagora/dcs-onlyoffice

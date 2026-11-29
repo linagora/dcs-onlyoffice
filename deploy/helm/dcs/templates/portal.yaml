@@ -1,0 +1,151 @@
+{{- $root := . -}}
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: documents
+  labels:
+    {{- include "dcs.labels" (dict "root" $root "name" "portal") | nindent 4 }}
+  annotations:
+    # Kept by helm uninstall: the stored documents outlive the release.
+    helm.sh/resource-policy: keep
+spec:
+  accessModes: ["ReadWriteOnce"]
+  {{- with .Values.portal.documents.storageClassName }}
+  storageClassName: {{ . }}
+  {{- end }}
+  resources:
+    requests:
+      storage: {{ .Values.portal.documents.size }}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: portal
+  labels:
+    {{- include "dcs.labels" (dict "root" $root "name" "portal") | nindent 4 }}
+spec:
+  selector:
+    {{- include "dcs.selector" (dict "root" $root "name" "portal") | nindent 4 }}
+  ports:
+    - name: http
+      port: 3000
+      targetPort: http
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: portal
+  labels:
+    {{- include "dcs.labels" (dict "root" $root "name" "portal") | nindent 4 }}
+spec:
+  replicas: 1
+  # Sessions live in memory, and the documents' volume mounts on one node.
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      {{- include "dcs.selector" (dict "root" $root "name" "portal") | nindent 6 }}
+  template:
+    metadata:
+      labels:
+        {{- include "dcs.labels" (dict "root" $root "name" "portal") | nindent 8 }}
+    spec:
+      {{- include "dcs.podScheduling" . | nindent 6 }}
+      securityContext:
+        # The node user of the image, by its id, which owns the stored documents.
+        runAsNonRoot: true
+        runAsUser: 1000
+        runAsGroup: 1000
+        fsGroup: 1000
+      initContainers:
+        {{- include "dcs.waitForDatabase" . | nindent 8 }}
+        {{- if .Values.portal.seedDemoDocuments }}
+        # As deploy/init/init.sh does: never overwrites a stored document.
+        - name: seed-demo-documents
+          image: {{ include "dcs.image" (dict "root" $root "name" "portal") }}
+          imagePullPolicy: {{ .Values.images.pullPolicy }}
+          command:
+            - sh
+            - -c
+            - |
+              for source in /repo/deploy/demo/documents/*.docx; do
+                target="/data/documents/$(basename "$source")"
+                if [ ! -e "$target" ]; then
+                  cp "$source" "$target"
+                  echo "seeded $(basename "$source")"
+                fi
+              done
+          resources:
+            requests: {cpu: 10m, memory: 16Mi}
+            limits: {memory: 64Mi}
+          volumeMounts:
+            - name: documents
+              mountPath: /data/documents
+        {{- end }}
+      containers:
+        - name: portal
+          image: {{ include "dcs.image" (dict "root" $root "name" "portal") }}
+          imagePullPolicy: {{ .Values.images.pullPolicy }}
+          env:
+            - name: DOMAIN
+              value: {{ include "dcs.domain" . | quote }}
+            {{- include "dcs.secretEnv" (dict "root" $root "env" "ONLYOFFICE_JWT_SECRET") | nindent 12 }}
+            {{- include "dcs.secretEnv" (dict "root" $root "env" "DIRECTORY_ADMINISTRATION_SECRET") | nindent 12 }}
+            {{- include "dcs.secretEnv" (dict "root" $root "env" "BINDING_SIGNATURE_SECRET") | nindent 12 }}
+            - name: ONLYOFFICE_INTERNAL_URL
+              value: http://onlyoffice
+            - name: PORTAL_INTERNAL_URL
+              value: http://portal:3000
+            - name: DOCUMENTS_DIR
+              value: /data/documents
+            # The demo documents of the image.
+            - name: TEMPLATES_DIR
+              value: /repo/deploy/demo/documents
+            - name: EDITOR_LANGUAGE
+              value: {{ .Values.portal.editorLanguage | quote }}
+            - name: CLEARANCE_CHECK_SECONDS
+              value: {{ .Values.portal.clearanceCheckSeconds | quote }}
+            - name: OIDC_ISSUER
+              value: {{ include "dcs.issuer" . | quote }}
+            - name: OIDC_CLIENT_ID
+              value: {{ .Values.oidc.clientId | quote }}
+            {{- include "dcs.secretEnv" (dict "root" $root "env" "OIDC_CLIENT_SECRET") | nindent 12 }}
+            - name: OIDC_SCOPES
+              value: {{ .Values.oidc.scopes | quote }}
+            - name: POLICY_INTERNAL_URL
+              value: http://policy:3001
+            - name: OPENTDF_INTERNAL_URL
+              value: http://opentdf:8080
+            - name: JOURNAL_DB_HOST
+              value: postgres
+            - name: JOURNAL_DB_NAME
+              value: opentdf
+            - name: JOURNAL_DB_USER
+              value: dcs_journal
+            {{- include "dcs.secretEnv" (dict "root" $root "env" "JOURNAL_DB_PASSWORD") | nindent 12 }}
+            - name: ADMINISTRATORS_GROUP
+              value: {{ .Values.groups.administrators | quote }}
+          ports:
+            - name: http
+              containerPort: 3000
+          readinessProbe:
+            httpGet:
+              path: /healthz
+              port: http
+            periodSeconds: 10
+          livenessProbe:
+            httpGet:
+              path: /healthz
+              port: http
+            initialDelaySeconds: 20
+            periodSeconds: 20
+            failureThreshold: 6
+          resources:
+            {{- toYaml .Values.portal.resources | nindent 12 }}
+          volumeMounts:
+            - name: documents
+              mountPath: /data/documents
+      volumes:
+        - name: documents
+          persistentVolumeClaim:
+            claimName: documents
