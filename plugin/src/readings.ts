@@ -110,7 +110,7 @@ export class PortionReader {
   // The reading of an opened envelope, once the label it would be shown under
   // is checked against its envelope attributes.
   async #checked(key: string, portion: StoredPortion, opened: Opened): Promise<PortionReading> {
-    const [boundLabel, partLabel] = await Promise.all([this.#labelOf(opened.boundLabelXml), this.#labelOf(portion.partLabelXml)]);
+    const [boundLabel, partLabel] = await Promise.all([this.#labelOf(opened.boundLabel?.xml ?? null), this.#labelOf(portion.partLabelXml)]);
     const shownCode = boundLabel.status === 'read' ? boundLabel.label.code : portion.labelCode;
     if (!givesEnvelopeAttributes(await this.#attributes.of(shownCode), opened.attributes)) {
       this.#kept.set(key, { status: 'mislabelled' });
@@ -121,7 +121,7 @@ export class PortionReader {
       this.#kept.set(key, { status: 'denied' });
       return { status: 'denied' };
     }
-    return { status: 'opened', text: opened.text, boundLabel, labelSigned: opened.labelSigned, partLabel };
+    return { status: 'opened', text: opened.text, boundLabel, labelSigned: opened.boundLabel?.binding === 'label-authority', partLabel };
   }
 
   async #open(key: string, envelope: string): Promise<OpenedEnvelope> {
@@ -145,7 +145,7 @@ export class PortionReader {
 
   // The reading of the label bound to an opened envelope, null until read.
   #boundLabelOf(kept: KeptReading): LabelReading | null {
-    return kept.status === 'opened' && kept.boundLabelXml !== null ? (this.#labels.given(kept.boundLabelXml) ?? null) : null;
+    return kept.status === 'opened' && kept.boundLabel !== null ? (this.#labels.given(kept.boundLabel.xml) ?? null) : null;
   }
 
   async #labelOf(xml: string | null): Promise<LabelReading> {
@@ -210,8 +210,8 @@ export interface ShownLabel {
 // For a reader who opened the envelope, the label bound to it prevails over
 // the label in clear, in the tag and in the part, which a co-author could have
 // changed. A binding the label authority did not sign is pointed out: anyone
-// able to read the portion could have bound another label with the same
-// attribute values.
+// able to read the portion, or with a key of their own anyone able to edit the
+// file, could have bound another label with the same attribute values.
 export function shownLabelOf(portion: StoredPortion, reading: PortionReading | null, labels: LabelView[]): ShownLabel {
   const clearLabel = labels.find((candidate) => candidate.code === portion.labelCode) ?? null;
   if (reading?.status !== 'opened') {
