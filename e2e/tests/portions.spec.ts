@@ -1,5 +1,5 @@
 import { DEMO_ACCOUNTS, signedInPage } from './support/accounts.ts';
-import { deploymentSetting, withUnreadableDirectory } from './support/deployment.ts';
+import { deploymentSetting, newSigningKey, withPolicySettings, withUnreadableDirectory } from './support/deployment.ts';
 import { openDocument, openNewDocument } from './support/documents.ts';
 import { labelOfXml } from './support/docx.ts';
 import {
@@ -32,11 +32,13 @@ import {
   savedPortion,
   shownPortions,
 } from './support/portions.ts';
+import { demoRevocationList } from './support/signature.ts';
 
 const DIFFUSION_RESTREINTE = 'DIFFUSION RESTREINTE';
 const SPECIAL_FRANCE = 'DIFFUSION RESTREINTE – SPÉCIAL FRANCE';
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 const MISLABELLED = "Not shown: this portion's label does not match the access rules of its envelope.";
+const UNSIGNED = "The label authority did not sign the label bound to this portion's envelope.";
 
 test('an inserted portion is stored as an envelope and read back in the panel', async ({ page }) => {
   const documentId = await openNewDocument(page, 'exercise-northwind.docx');
@@ -246,9 +248,57 @@ test('an envelope whose label was bound again with a key the label authority doe
 
   await insertEnvelope(frame, { labelCode: 'DEMO-FR:2/1.1', labelXml, placeholder: `${SPECIAL_FRANCE} – protected portion`, envelope });
 
-  await expect
-    .poll(() => shownPortions(page))
-    .toEqual([{ marking: SPECIAL_FRANCE, text: secret, notice: "The label authority did not sign the label bound to this portion's envelope." }]);
+  await expect.poll(() => shownPortions(page)).toEqual([{ marking: SPECIAL_FRANCE, text: secret, notice: UNSIGNED }]);
+});
+
+// After a change of signing key, the label authority still publishes the key
+// of the previous certificate, which verifies the bindings it signed, as long
+// as the setting of the previous signing certificates holds it and no
+// configured list revokes it.
+test('after a change of signing key, a portion sealed before opens without a warning while its certificate is kept, and with one once it is not', async ({
+  page,
+}) => {
+  const secret = markedText('Fictional paragraph sealed before a change of key');
+  const sealed = await documentWithPortion(page, { marking: SPECIAL_FRANCE, text: secret });
+  const previous = deploymentSetting('BINDING_SIGNING_CERTIFICATE');
+  const newKey = await newSigningKey();
+  const kept = { ...newKey, BINDING_PREVIOUS_CERTIFICATES: previous };
+  const left = { ...newKey, BINDING_PREVIOUS_CERTIFICATES: '' };
+  const revoked = { ...kept, BINDING_REVOCATION_LISTS: await demoRevocationList(previous) };
+
+  for (const [settings, notice] of [
+    [kept, null],
+    [left, UNSIGNED],
+    [revoked, UNSIGNED],
+  ] as const) {
+    await withPolicySettings(settings, async () => {
+      await openDocument(page, sealed.documentId);
+
+      await expect.poll(() => shownPortions(page)).toEqual([{ marking: SPECIAL_FRANCE, text: secret, notice }]);
+    });
+  }
+});
+
+// A panel holds the keys the label authority published when it opened: none
+// of them verifies a binding signed after a change of key that keeps the
+// previous certificate, and the panel asks for them again before taking the
+// binding as unverified.
+test('a portion sealed after a change of signing key opens without a warning in a panel opened before it', async ({ page }) => {
+  const before = markedText('Fictional paragraph sealed before a change of key');
+  const after = markedText('Fictional paragraph sealed after a change of key');
+  await openNewDocument(page, 'exercise-northwind.docx');
+  await insertPortion(page, { marking: DIFFUSION_RESTREINTE, text: before });
+  await expect.poll(() => shownPortions(page)).toEqual([{ marking: DIFFUSION_RESTREINTE, text: before, notice: null }]);
+  const previous = deploymentSetting('BINDING_SIGNING_CERTIFICATE');
+
+  await withPolicySettings({ ...(await newSigningKey()), BINDING_PREVIOUS_CERTIFICATES: previous }, async () => {
+    await insertPortion(page, { marking: SPECIAL_FRANCE, text: after });
+
+    await expect.poll(() => shownPortions(page)).toEqual([
+      { marking: DIFFUSION_RESTREINTE, text: before, notice: null },
+      { marking: SPECIAL_FRANCE, text: after, notice: null },
+    ]);
+  });
 });
 
 // The label authority signs a bound label without seeing the envelope: a
