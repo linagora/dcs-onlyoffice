@@ -1,13 +1,13 @@
 # Kubernetes
 
-The Helm chart [`deploy/helm/dcs`](../deploy/helm/dcs) runs the [hosted mode](hosting.md) on a Kubernetes cluster: the services of `deploy/docker-compose.yml` without the `standalone` profile, behind the cluster's ingress controller, with an external OpenID Connect provider. Its services keep their Compose names, `portal`, `policy`, `opentdf`, `onlyoffice` and `postgres`, so a namespace holds one release. The chart runs the stack on ONLYOFFICE Docs, not on its forks ([Choose the Document Server](../README.md#choose-the-document-server)).
+The Helm chart [`deploy/helm/dcs`](../deploy/helm/dcs) runs the [hosted mode](hosting.md) on a Kubernetes cluster: the services of `deploy/docker-compose.yml` without the `standalone` profile, behind the cluster's ingress controller, with an external OpenID Connect provider. Its services keep their Compose names, `portal`, `policy`, `opentdf`, `onlyoffice` and `postgres`, so a namespace holds one release. The chart runs the stack on ONLYOFFICE Docs or on Euro-Office ([Document Server](#document-server)).
 
 ## Requirements
 
 - **The hosted mode's requirements** on DNS and on the provider: the three host names point to the ingress controller, and the provider registers the portal's client, the provisioning client and the groups ([hosting guide](hosting.md#requirements)).
 - **An ingress controller** that passes websockets, which co-editing needs, and request bodies of up to 100 MiB, as the Compose proxy does for the portal's uploads and the Document Server: ingress-nginx stops them at 1 MiB unless the annotation `nginx.ingress.kubernetes.io/proxy-body-size` raises its limit. Each Ingress takes its certificate from the Secret `<host name>-tls`, which cert-manager can issue through the annotation of `ingress.annotations`; set `ingress.tls` to `false` when the controller holds the certificates.
 - **Two ReadWriteOnce volumes**, from the default storage class or the one the values name: the database's (10 GiB) and the stored documents' (5 GiB).
-- **About 1.5 CPU and 3 GiB of memory** in requests, 2 GiB of them for the Document Server.
+- **About 1.5 CPU and 3 GiB of memory** in requests, 2 GiB of them for the Document Server; 4 GiB and 3 GiB with [Euro-Office](#document-server).
 - **The images** that the CI publishes at each merge to `main`, `ghcr.io/linagora/dcs-onlyoffice/<component>:sha-<commit>`, where `<commit>` is the first 7 characters of the merge commit. Install the chart from that same commit: the chart and the images change together.
 
 ## Secret
@@ -51,6 +51,19 @@ helm upgrade --install dcs deploy/helm/dcs --namespace dcs \
 [`values.yaml`](../deploy/helm/dcs/values.yaml) describes every setting; those of the [hosted configuration](hosting.md#configuration) have their counterparts there, such as `portal.clearanceCheckSeconds`, `policy.portionLockLeaseSeconds` and `policy.labelMappingFile`, which names a file of the image's `/repo/deploy/spif`.
 
 The clearance directory starts from the image's `deploy/directory/seeds`, whose fictional accounts end in `@dcs.test`. To give the provider's accounts their clearances, pass a file in the format of the [hosting guide](hosting.md#accounts-and-clearances): `--set-file 'policy.seeds.hosted\.json'=hosted.json`.
+
+## Document Server
+
+The chart runs ONLYOFFICE Docs by default. To run the stack on Euro-Office, one of its forks ([Choose the Document Server](../README.md#choose-the-document-server)), set `documentServer.engine` in the values file:
+
+```yaml
+documentServer:
+  engine: euro-office
+```
+
+The release then deploys the commit's `euro-office` image, with Euro-Office's folders and health check, under the same `onlyoffice` Service and Ingress, with the same configuration and secret. Euro-Office runs PostgreSQL, Redis and RabbitMQ inside its container, so the chart requests 3 GiB of memory for it rather than 2 GiB (`documentServer.resources`), and it keeps co-editing changes in that database until the save ([SECURITY.md](../SECURITY.md#known-limitations)).
+
+To switch from one Document Server to the other, or back with `engine: onlyoffice`, wait until every editing session has ended, then run `helm upgrade` with the new value. The chart replaces the Document Server's pod rather than rolling it, and the new Document Server starts without the previous one's working files and logs; the stored documents, the journal, the clearances and the keys stay where they are, in the documents' volume, the database and the Secret.
 
 ## What runs
 

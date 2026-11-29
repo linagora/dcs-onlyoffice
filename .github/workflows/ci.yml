@@ -28,16 +28,15 @@ jobs:
       - run: pnpm typecheck
       - run: pnpm test
       # The Kubernetes chart renders with the settings it requires, network
-      # policies included, and its reset script passes ShellCheck.
+      # policies included, for each Document Server, and its scripts pass
+      # ShellCheck.
       - name: Check the Helm chart
         run: |
           if ! command -v helm > /dev/null; then
             curl -fsSL https://get.helm.sh/helm-v4.3.2-linux-amd64.tar.gz | sudo tar -xz -C /usr/local/bin --strip-components=1 linux-amd64/helm
           fi
-          helm lint --strict deploy/helm/dcs \
-            --set domain=dcs.test,existingSecret=dcs-stack,images.tag=sha-0000000,oidc.issuer=https://idp.dcs.test/ \
-            --set networkPolicy.enabled=true,'networkPolicy.ingressController[0].podSelector.matchLabels.app=ingress'
-          shellcheck deploy/helm/reset.sh
+          deploy/helm/check.sh
+          shellcheck deploy/helm/reset.sh deploy/helm/check.sh
 
   e2e:
     name: End-to-end tests (${{ matrix.document-server }})

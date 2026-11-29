@@ -24,6 +24,12 @@ jobs:
           - component: onlyoffice
             context: deploy/onlyoffice
             file: deploy/onlyoffice/Dockerfile
+          # The Document Server the Helm chart runs when its
+          # documentServer.engine is euro-office.
+          - component: euro-office
+            context: deploy/euro-office
+            file: deploy/euro-office/Dockerfile
+            target: euro-office
           - component: portal
             context: .
             file: portal/Dockerfile
@@ -55,6 +61,8 @@ jobs:
         with:
           context: ${{ matrix.context }}
           file: ${{ matrix.file }}
+          # Empty: the Dockerfile's last stage.
+          target: ${{ matrix.target }}
           platforms: linux/amd64
           push: true
           tags: ${{ steps.meta.outputs.tags }}
@@ -62,7 +70,7 @@ jobs:
           cache-from: type=gha,scope=${{ matrix.component }}
           cache-to: type=gha,mode=max,scope=${{ matrix.component }}
 
-  # main names the images of the head of main, once all five are published.
+  # main names the images of the head of main, once all of them are published.
   # Promotions run one at a time, and each one moves main to the head,
   # whichever run it belongs to: a waiting promotion gives way to the next
   # one to arrive, which may be an older run's, and a run that ends late, or
@@ -86,7 +94,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           # The components of the publish job.
-          COMPONENTS: onlyoffice portal policy opentdf init
+          COMPONENTS: onlyoffice euro-office portal policy opentdf init
         run: |
           head=$(gh api "repos/$GITHUB_REPOSITORY/commits/main" --jq .sha)
           tag="sha-${head::7}"

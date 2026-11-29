@@ -1,4 +1,10 @@
 {{- $root := . -}}
+{{- $engine := .Values.documentServer.engine -}}
+{{- $engines := list "onlyoffice" "euro-office" -}}
+{{- if not (has $engine $engines) -}}
+{{- fail (printf "documentServer.engine must be %s, not %q" (join " or " $engines) (toString $engine)) -}}
+{{- end -}}
+{{- $health := "curl -fsS http://localhost/healthcheck | grep -q true" -}}
 apiVersion: v1
 kind: ConfigMap
 metadata:
@@ -46,7 +52,7 @@ spec:
       {{- include "dcs.podScheduling" . | nindent 6 }}
       containers:
         - name: onlyoffice
-          image: {{ .Values.documentServer.image | default (include "dcs.image" (dict "root" $root "name" "onlyoffice")) }}
+          image: {{ .Values.documentServer.image | default (include "dcs.image" (dict "root" $root "name" $engine)) }}
           imagePullPolicy: {{ .Values.images.pullPolicy }}
           env:
             - name: JWT_ENABLED
@@ -65,18 +71,25 @@ spec:
           ports:
             - name: http
               containerPort: 80
-          # The entrypoint generates the fonts and restarts the editing
-          # services after nginx already answers; its last step tails the
-          # logs. The bracket keeps pgrep from matching the probe itself.
+          # ONLYOFFICE Docs' entrypoint generates the fonts and restarts the
+          # editing services after nginx already answers; its last step tails
+          # the logs. The bracket keeps pgrep from matching the probe itself.
+          # Euro-Office's generates the fonts before it hands over to
+          # supervisord, which only then starts the editing services: once
+          # they answer, nothing restarts them.
           startupProbe:
             exec:
-              command: ["sh", "-c", "pgrep -f 'xargs tail -[F]' > /dev/null && curl -fsS http://localhost/healthcheck | grep -q true"]
+              {{- if eq $engine "onlyoffice" }}
+              command: ["sh", "-c", "pgrep -f 'xargs tail -[F]' > /dev/null && {{ $health }}"]
+              {{- else }}
+              command: ["sh", "-c", "{{ $health }}"]
+              {{- end }}
             periodSeconds: 10
             timeoutSeconds: 5
             failureThreshold: 60
           readinessProbe:
             exec:
-              command: ["sh", "-c", "curl -fsS http://localhost/healthcheck | grep -q true"]
+              command: ["sh", "-c", "{{ $health }}"]
             periodSeconds: 10
             timeoutSeconds: 5
           livenessProbe:
@@ -87,15 +100,16 @@ spec:
             timeoutSeconds: 5
             failureThreshold: 5
           resources:
-            {{- toYaml .Values.documentServer.resources | nindent 12 }}
+            {{- toYaml (index .Values.documentServer.resources $engine) | nindent 12 }}
+          # Each Document Server keeps its folders under its own name (ADR 0008).
           volumeMounts:
             - name: data
-              mountPath: /var/www/onlyoffice/Data
+              mountPath: /var/www/{{ $engine }}/Data
             - name: logs
-              mountPath: /var/log/onlyoffice
+              mountPath: /var/log/{{ $engine }}
             # Loaded after the configuration the entrypoint rewrites.
             - name: config
-              mountPath: /etc/onlyoffice/documentserver/local-production-linux.json
+              mountPath: /etc/{{ $engine }}/documentserver/local-production-linux.json
               subPath: local-production-linux.json
               readOnly: true
       volumes:

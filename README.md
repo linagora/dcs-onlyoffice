@@ -194,7 +194,7 @@ ONLYOFFICE Docs' one change: its editors load ONLYOFFICE's analytics module, whi
 
 Third-party images are pinned to exact versions in [`deploy/docker-compose.yml`](deploy/docker-compose.yml), the forks' Compose files and the Dockerfiles. ONLYOFFICE Docs, Euro-Office, ElixirOffice, the OpenTDF platform and the BusyBox that runs OpenTDF's health check are also pinned by digest, in [`deploy/onlyoffice/Dockerfile`](deploy/onlyoffice/Dockerfile), [`deploy/euro-office/Dockerfile`](deploy/euro-office/Dockerfile), [`deploy/docker-compose.elixiroffice.yml`](deploy/docker-compose.elixiroffice.yml) and [`deploy/opentdf/Dockerfile`](deploy/opentdf/Dockerfile).
 
-Docker Compose builds the stack's own images from the checkout. Each merge to `main` also publishes them, for linux/amd64, to the GitHub Container Registry as `ghcr.io/linagora/dcs-onlyoffice/<component>`, where the component is `onlyoffice`, `portal`, `policy`, `opentdf` or `init`, tagged `sha-<short hash>` with the commit that built them, and `main` for the last merge ([`.github/workflows/images.yml`](.github/workflows/images.yml)). The `policy` image also runs the provisioning job. The `onlyoffice` image is that of ONLYOFFICE Docs: the forks' images are built from the checkout only.
+Docker Compose builds the stack's own images from the checkout. Each merge to `main` also publishes them, for linux/amd64, to the GitHub Container Registry as `ghcr.io/linagora/dcs-onlyoffice/<component>`, where the component is `onlyoffice`, `euro-office`, `portal`, `policy`, `opentdf` or `init`, tagged `sha-<short hash>` with the commit that built them, and `main` for the last merge ([`.github/workflows/images.yml`](.github/workflows/images.yml)). The `policy` image also runs the provisioning job. The `onlyoffice` image is that of ONLYOFFICE Docs and the `euro-office` image that of Euro-Office, for the Helm chart: ElixirOffice's is built from the checkout only.
 
 ### What the document holds
 
@@ -259,7 +259,7 @@ The Document Server runs the editors and co-editing: ONLYOFFICE Docs by default,
 - **Platforms.** ElixirOffice is published for linux/amd64 only: on an arm64 machine, such as a Mac with Apple silicon, Docker runs it under emulation, more slowly.
 - **Data.** Each Document Server keeps its data folder and its logs in volumes of its own; the documents stay in the portal's storage, whichever runs. The forks run PostgreSQL, Redis and RabbitMQ inside their container, and keep co-editing changes in that database until the save ([SECURITY.md](SECURITY.md#known-limitations)).
 - **Docker Compose.** The forks' Compose files replace the service's build and volumes with Docker Compose's `!override` tag: if `docker compose config`, in `deploy`, does not accept it, update Docker Compose.
-- **Kubernetes.** The Helm chart of [docs/kubernetes.md](docs/kubernetes.md) runs ONLYOFFICE Docs only.
+- **Kubernetes.** The Helm chart of [docs/kubernetes.md](docs/kubernetes.md) runs ONLYOFFICE Docs or Euro-Office, not ElixirOffice: its value `documentServer.engine` picks the Document Server ([Document Server](docs/kubernetes.md#document-server)).
 
 [ADR 0008](docs/adr/0008-the-stack-runs-on-onlyoffice-docs-or-a-fork-of-it.md) gives what differs between the three, and what adding or dropping a fork takes.
 
