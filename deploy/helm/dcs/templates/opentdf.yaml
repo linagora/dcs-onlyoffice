@@ -37,7 +37,11 @@ spec:
     spec:
       {{- include "dcs.podScheduling" . | nindent 6 }}
       securityContext:
+        # The user of the platform's image, by its id, for every container:
+        # the PostgreSQL image of the wait for the database runs as root.
         runAsNonRoot: true
+        runAsUser: 65532
+        runAsGroup: 65532
       initContainers:
         {{- include "dcs.waitForDatabase" . | nindent 8 }}
       containers:

@@ -69,13 +69,15 @@ imagePullSecrets:
 
 {{/*
 Waits until the database accepts connections through its Service, which only
-happens once the database setup has run (templates/postgres.yaml).
+happens once the database setup has run (templates/postgres.yaml). It runs as
+the user of its pod: given no role, pg_isready would look that user up in the
+image, and make no attempt when the image has no account for it.
 */}}
 {{- define "dcs.waitForDatabase" -}}
 - name: wait-for-database
   image: {{ .Values.postgres.image }}
   imagePullPolicy: IfNotPresent
-  command: ["sh", "-c", "until pg_isready -q -t 3 -h postgres -p 5432; do sleep 2; done"]
+  command: ["sh", "-c", "until pg_isready -q -t 3 -h postgres -p 5432 -U opentdf -d opentdf; do sleep 2; done"]
   resources:
     requests: {cpu: 10m, memory: 16Mi}
     limits: {memory: 64Mi}
