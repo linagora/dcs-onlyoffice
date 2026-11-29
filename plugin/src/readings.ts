@@ -33,21 +33,25 @@ type KeptReading = OpenedEnvelope | { status: 'mislabelled' };
 // envelope attributes: the bound label when it designates a valid label, the
 // label in clear otherwise. A label that gives other attribute values refuses
 // the portion until its envelope changes. Labels are read once, by their XML,
-// and their attribute values asked once, by their code. When the policy
-// service cannot be asked, the reading is a failure worth retrying: a later
-// reading asks again, without opening the envelope again.
+// and their attribute values asked once, by their code, even for portions
+// read at the same time. When the policy service cannot be asked, the reading
+// is a failure worth retrying: a later reading asks again, without opening
+// the envelope again.
 export class PortionReader {
   #opener: EnvelopeOpener;
-  #policyService: PolicyService;
   #kept = new Map<string, KeptReading>();
   #opening = new Map<string, Promise<OpenedEnvelope>>();
-  #labels = new Map<string, LabelReading>();
-  #attributes = new Map<string, string[] | null>();
+  #labels: PolicyAnswers<LabelReading>;
+  #attributes: PolicyAnswers<string[] | null>;
   #unreadable: ReadonlySet<string> = new Set();
 
   constructor(opener: EnvelopeOpener, policyService: PolicyService) {
     this.#opener = opener;
-    this.#policyService = policyService;
+    this.#labels = new PolicyAnswers<LabelReading>(async (xml) => {
+      const label = await policyService.readLabel(xml);
+      return label === null ? { status: 'invalid' } : { status: 'read', label };
+    });
+    this.#attributes = new PolicyAnswers((code) => policyService.attributesOf(code));
   }
 
   async read(portion: StoredPortion): Promise<PortionReading> {
@@ -108,7 +112,7 @@ export class PortionReader {
   async #checked(key: string, portion: StoredPortion, opened: Opened): Promise<PortionReading> {
     const [boundLabel, partLabel] = await Promise.all([this.#labelOf(opened.boundLabelXml), this.#labelOf(portion.partLabelXml)]);
     const shownCode = boundLabel.status === 'read' ? boundLabel.label.code : portion.labelCode;
-    if (!givesEnvelopeAttributes(await this.#attributesOf(shownCode), opened.attributes)) {
+    if (!givesEnvelopeAttributes(await this.#attributes.of(shownCode), opened.attributes)) {
       this.#kept.set(key, { status: 'mislabelled' });
       return { status: 'mislabelled' };
     }
@@ -141,32 +145,46 @@ export class PortionReader {
 
   // The reading of the label bound to an opened envelope, null until read.
   #boundLabelOf(kept: KeptReading): LabelReading | null {
-    return kept.status === 'opened' && kept.boundLabelXml !== null ? (this.#labels.get(kept.boundLabelXml) ?? null) : null;
+    return kept.status === 'opened' && kept.boundLabelXml !== null ? (this.#labels.given(kept.boundLabelXml) ?? null) : null;
   }
 
   async #labelOf(xml: string | null): Promise<LabelReading> {
-    if (xml === null) {
-      return { status: 'invalid' };
-    }
-    const known = this.#labels.get(xml);
-    if (known !== undefined) {
-      return known;
-    }
-    const label = await this.#policyService.readLabel(xml);
-    const reading: LabelReading = label === null ? { status: 'invalid' } : { status: 'read', label };
-    this.#labels.set(xml, reading);
-    return reading;
+    return xml === null ? { status: 'invalid' } : this.#labels.of(xml);
+  }
+}
+
+// The policy service's answers, by question, kept once given. A question is
+// asked once, however many readings need its answer meanwhile, and asked
+// again when the policy service could not answer it.
+class PolicyAnswers<Answer> {
+  #ask: (question: string) => Promise<Answer>;
+  #given = new Map<string, Answer>();
+  #asked = new Map<string, Promise<Answer>>();
+
+  constructor(ask: (question: string) => Promise<Answer>) {
+    this.#ask = ask;
   }
 
-  // The attribute values of the label a code designates, null for none.
-  async #attributesOf(code: string): Promise<string[] | null> {
-    const known = this.#attributes.get(code);
-    if (known !== undefined) {
-      return known;
+  // The answer given so far, undefined until the policy service gives it.
+  given(question: string): Answer | undefined {
+    return this.#given.get(question);
+  }
+
+  async of(question: string): Promise<Answer> {
+    const given = this.#given.get(question);
+    return given === undefined ? (this.#asked.get(question) ?? this.#askOnce(question)) : given;
+  }
+
+  async #askOnce(question: string): Promise<Answer> {
+    const asked = this.#ask(question);
+    this.#asked.set(question, asked);
+    try {
+      const answer = await asked;
+      this.#given.set(question, answer);
+      return answer;
+    } finally {
+      this.#asked.delete(question);
     }
-    const attributes = await this.#policyService.attributesOf(code);
-    this.#attributes.set(code, attributes);
-    return attributes;
   }
 }
 
