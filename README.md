@@ -293,7 +293,7 @@ The demo policy is [`deploy/spif/demo-fr.spif.xml`](deploy/spif/demo-fr.spif.xml
 | `pnpm test` | Policy service API tests, in process with `node:test`: no stack needed |
 | `pnpm e2e` | End-to-end tests with [Playwright](https://playwright.dev) against the running `standalone` stack, on Chromium; the browser-specific checks also run on Firefox |
 | `pnpm --filter @dcs/e2e search-document-server` | After the end-to-end tests: no portion text among the Document Server's working files, where the canaries must be found |
-| `pnpm --filter @dcs/e2e check-internal-route` | The portal's internal route serves a document only to a Document Server token for that document |
+| `pnpm --filter @dcs/e2e check-internal-route` | The portal's internal route answers the Document Server alone, neither its public host nor a forwarded request, and serves a document only to a Document Server token for that document |
 | `pnpm --filter @dcs/e2e captures` | Screenshots of this README |
 
 Install the browsers once with `pnpm --filter @dcs/e2e exec playwright install chromium firefox`. The end-to-end tests need the `standalone` stack running, on the `DOMAIN` of `deploy/.env`, and no hosts file: under `.localhost`, their browsers resolve the host names by themselves, which the tests thus check; under another domain, the test configuration leads the names to the local reverse proxy.

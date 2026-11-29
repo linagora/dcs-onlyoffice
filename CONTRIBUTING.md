@@ -36,7 +36,7 @@ pnpm typecheck    # every package
 pnpm test         # policy service API tests, no stack needed
 pnpm e2e          # end-to-end tests against the running stack
 pnpm --filter @dcs/e2e search-document-server   # then: no portion text among ONLYOFFICE's working files
-pnpm --filter @dcs/e2e check-internal-route     # the Document Server's route serves a document to its own token only
+pnpm --filter @dcs/e2e check-internal-route     # the Document Server's route answers it alone, and its own token only
 pnpm --filter @dcs/e2e demo                     # the demo replayed, with a video of each person
 ```
 
