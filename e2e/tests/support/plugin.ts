@@ -94,15 +94,27 @@ export function pluginPanel(page: Page): FrameLocator {
 // its icon: when the tab is too wide for the window, the toolbar hides the
 // captions of its last buttons, and their names with them. The panel's
 // button on the side of the editor shows the same icon, hence the search
-// within the tab.
+// within the tab. ElixirOffice's ribbon folds instead the groups that do not
+// fit the window into drop-down buttons, from the right, and moves them into a
+// pop-up outside the tab, hidden until opened, which names the tab by its id,
+// ins: the panel's button, which the editor adds at the end of the tab, then
+// sits in the pop-up of the last of them, which the test opens, as a user
+// would.
 export async function clickPluginToolbarButton(page: Page): Promise<void> {
   const editor = page.frameLocator('iframe[name="frameEditor"]');
   await editor.getByText('Insert', { exact: true }).first().click();
-  await editor
-    .getByRole('tabpanel', { name: 'Insert', exact: true })
-    .getByRole('button')
-    .filter({ has: editor.locator(`.icon[style*="${PLUGIN_ICON}"]`) })
-    .click();
+  const tab = editor.getByRole('tabpanel', { name: 'Insert', exact: true });
+  const icon = editor.locator(`.icon[style*="${PLUGIN_ICON}"]`);
+  const inTab = tab.getByRole('button').filter({ has: icon });
+  const inFoldedGroup = editor
+    .locator('.elx-group-popup[data-tab="ins"]')
+    .getByRole('button', { includeHidden: true })
+    .filter({ has: icon });
+  await expect(inTab.or(inFoldedGroup)).toBeAttached();
+  if ((await inFoldedGroup.count()) > 0) {
+    await tab.locator('.elx-collapsed-group button').last().click();
+  }
+  await inTab.or(inFoldedGroup).click();
 }
 
 // The portion the panel highlights, whose placeholder holds the cursor or

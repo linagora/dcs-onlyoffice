@@ -12,25 +12,31 @@ import { tracesIn } from '../tests/support/traces.ts';
 // unencrypted portions carry the canary instead, which the search must find:
 // otherwise it cannot see what it looks for.
 
-// The working folders of each Document Server, by the name it installs under.
-// ONLYOFFICE Docs runs no database: it keeps co-editing changes in memory and
-// writes them, with the saved file, in zip archives, which the search opens.
-// Euro-Office, a fork of it, runs PostgreSQL, Redis and RabbitMQ inside its
-// container. It writes the changes to the database, and deletes them once the
-// portal has the saved file; PostgreSQL compresses the longer ones in its
-// files, where the search cannot read them. So CI has the database log every
-// statement that changes data, values included, and the search reads the log.
-const WORKING_FOLDERS = new Map<string, string[]>([
-  ['onlyoffice', ['/var/lib/onlyoffice', '/var/www/onlyoffice/Data', '/var/log/onlyoffice', '/tmp']],
-  [
-    'euro-office',
-    ['/var/lib/euro-office', '/var/www/euro-office/Data', '/var/log/euro-office', '/var/lib/postgresql', '/var/log/postgresql', '/var/lib/redis', '/var/lib/rabbitmq', '/tmp'],
-  ],
-]);
 // Among the working folders of a Document Server that runs PostgreSQL, the
 // database's log must hold a canary, as the other folders must: otherwise the
 // search cannot see what reaches the database.
 const DATABASE_LOG_FOLDER = '/var/log/postgresql';
+const EMBEDDED_SERVICE_FOLDERS = ['/var/lib/postgresql', DATABASE_LOG_FOLDER, '/var/lib/redis', '/var/lib/rabbitmq'];
+
+// The folders a Document Server installed under /var/www/<name> works in.
+function ownFolders(name: string): string[] {
+  return [`/var/lib/${name}`, `/var/www/${name}/Data`, `/var/log/${name}`];
+}
+
+// The working folders of each Document Server, by the name it installs under.
+// ONLYOFFICE Docs runs no database: it keeps co-editing changes in memory and
+// writes them, with the saved file, in zip archives, which the search opens.
+// Euro-Office, a fork of it, runs PostgreSQL, Redis and RabbitMQ inside its
+// container, and so does ElixirOffice, built on Euro-Office. They write the
+// changes to the database, and delete them once the portal has the saved file;
+// PostgreSQL compresses the longer ones in its files, where the search cannot
+// read them. So CI has the database log every statement that changes data,
+// values included, and the search reads the log.
+const WORKING_FOLDERS = new Map<string, string[]>([
+  ['onlyoffice', [...ownFolders('onlyoffice'), '/tmp']],
+  ['euro-office', [...ownFolders('euro-office'), ...EMBEDDED_SERVICE_FOLDERS, '/tmp']],
+  ['elixiroffice', [...ownFolders('elixiroffice'), ...EMBEDDED_SERVICE_FOLDERS, '/tmp']],
+]);
 const COMPOSE_DIRECTORY = new URL('../../deploy/', import.meta.url);
 // The Document Server saves a document 5 s after its last editor leaves.
 const SAVE_DELAY_MS = 15_000;
@@ -40,9 +46,11 @@ async function filesUnder(folder: string): Promise<string[]> {
   return entries.filter((entry) => entry.isFile()).map((entry) => path.join(entry.parentPath, entry.name));
 }
 
-// Each Document Server installs in /var/www/<name>/documentserver.
+// Each Document Server installs in /var/www/<name>/documentserver. ElixirOffice
+// also links /var/www/onlyoffice to its folder, for deployments written for
+// ONLYOFFICE: find does not follow the link.
 function workingFolders(): string[] {
-  const installation = execFileSync('docker', ['compose', 'exec', '-T', 'onlyoffice', 'sh', '-c', 'echo /var/www/*/documentserver'], {
+  const installation = execFileSync('docker', ['compose', 'exec', '-T', 'onlyoffice', 'find', '/var/www', '-mindepth', '2', '-maxdepth', '2', '-type', 'd', '-name', 'documentserver'], {
     cwd: COMPOSE_DIRECTORY,
     encoding: 'utf8',
   }).trim();

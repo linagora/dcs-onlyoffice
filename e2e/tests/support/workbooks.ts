@@ -193,9 +193,16 @@ export async function closePrintPreview(page: Page): Promise<void> {
 }
 
 // Undoes the author's last action, as Ctrl+Z does in the grid, away from the
-// placeholders the tests write.
+// placeholders the tests write. The grid is shorter under a taller ribbon, as
+// ElixirOffice's: the click stays clear of its bottom edge, its scroll bar and
+// the status bar below.
 export async function undoInWorkbook(page: Page): Promise<void> {
-  await page.frameLocator('iframe[name="frameEditor"]').locator('#editor_sdk').click({ position: { x: 700, y: 450 } });
+  const grid = page.frameLocator('iframe[name="frameEditor"]').locator('#editor_sdk');
+  const box = await grid.boundingBox();
+  if (box === null) {
+    throw new Error('The editor shows no grid');
+  }
+  await grid.click({ position: { x: 700, y: Math.min(450, box.height - 60) } });
   await page.keyboard.press('ControlOrMeta+z');
 }
 

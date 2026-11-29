@@ -6,6 +6,7 @@ test('the labelling panel opens with the document and shows who is signed in', a
   await openDocument(page, 'exercise-northwind');
 
   const panel = pluginPanel(page);
+  await expect(panel.owner()).toBeVisible();
   await expect(panel.getByTestId('identity-name')).toHaveText('Alice Martin');
   await expect(panel.getByTestId('identity-account')).toHaveText('alice');
 });
