@@ -73,21 +73,24 @@ class FakeOpenTdf implements EnvelopeOpener {
 }
 
 // The policy service as the panel asks it about labels: it knows the labels
-// of the demo policy above, and may not answer.
+// of the demo policy above, keeps the questions it is asked, and may not
+// answer.
 class FakePolicyService implements PolicyService {
   answering = true;
+  readonly questions: string[] = [];
 
   async readLabel(xml: string): Promise<LabelView | null> {
-    this.#answer();
+    this.#answer(`the label of ${xml}`);
     return DEMO_LABELS.find((label) => label.xml === xml)?.view ?? null;
   }
 
   async attributesOf(code: string): Promise<string[] | null> {
-    this.#answer();
+    this.#answer(`the attribute values of ${code}`);
     return DEMO_LABELS.find((label) => label.view.code === code)?.attributes ?? null;
   }
 
-  #answer(): void {
+  #answer(question: string): void {
+    this.questions.push(question);
     if (!this.answering) {
       throw new Error('The policy service did not answer');
     }
@@ -229,6 +232,20 @@ describe("the panel's reading of portions", () => {
         { label: SPECIAL_FRANCE.view, warning: LABEL_MISMATCH },
       ],
     );
+  });
+
+  it('asks the policy service about a label once, for portions read at the same time', async () => {
+    const { reader, openTdf, policyService } = newReader();
+    openTdf.answer(ENVELOPE, opened(SPECIAL_FRANCE, SPECIAL_FRANCE.xml, true));
+    const portions = ['portion-1', 'portion-2', 'portion-3'].map((id) => ({ ...storedPortion(SPECIAL_FRANCE), id }));
+
+    const readings = await Promise.all(portions.map((portion) => reader.read(portion)));
+
+    assert.deepEqual(
+      readings.map((reading) => reading.status),
+      ['opened', 'opened', 'opened'],
+    );
+    assert.deepEqual(policyService.questions, [`the label of ${SPECIAL_FRANCE.xml}`, `the attribute values of ${SPECIAL_FRANCE.view.code}`]);
   });
 
   it('opens an envelope again at the next reading when its opening is worth retrying', async () => {
