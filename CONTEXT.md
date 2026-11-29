@@ -1,6 +1,6 @@
 # DCS ONLYOFFICE
 
-Portion-level confidentiality labelling and encryption for documents edited in ONLYOFFICE Docs, following NATO STANAG 4774 and 4778, with every rule read from a security policy.
+Portion-level confidentiality labelling and encryption for documents edited in ONLYOFFICE Docs or one of its forks, following NATO STANAG 4774 and 4778, with every rule read from a security policy.
 
 ## Language
 
@@ -44,8 +44,12 @@ _Avoid_: Purview policy
 
 ### Documents
 
+**Document Server**:
+The server that runs the editors and co-editing for the portal: ONLYOFFICE Docs, or one of its forks, Euro-Office or ElixirOffice, which the stack can run instead.
+_Avoid_: ONLYOFFICE (for the server), editing server, office server
+
 **Workbook**:
-A spreadsheet document, edited in ONLYOFFICE's spreadsheet editor, whose protected portions are ranges of cells.
+A spreadsheet document, edited in the Document Server's spreadsheet editor, whose protected portions are ranges of cells.
 _Avoid_: spreadsheet (for the file), Excel file
 
 **Protected portion**:
@@ -53,7 +57,7 @@ A part of a document whose text is typed in the labelling panel, never in the do
 _Avoid_: secret paragraph, encrypted block, protected cell
 
 **Protection of existing content**:
-Making a protected portion of content already in the document, which its author selected, saw and confirmed, warned that it went through ONLYOFFICE in clear: the content is protected from then on only, and copies made before keep it.
+Making a protected portion of content already in the document, which its author selected, saw and confirmed, warned that it went through the Document Server in clear: the content is protected from then on only, and copies made before keep it.
 _Avoid_: retroactive protection, encryption in place
 
 **Placeholder**:

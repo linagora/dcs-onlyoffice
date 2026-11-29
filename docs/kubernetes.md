@@ -1,6 +1,6 @@
 # Kubernetes
 
-The Helm chart [`deploy/helm/dcs`](../deploy/helm/dcs) runs the [hosted mode](hosting.md) on a Kubernetes cluster: the services of `deploy/docker-compose.yml` without the `standalone` profile, behind the cluster's ingress controller, with an external OpenID Connect provider. Its services keep their Compose names, `portal`, `policy`, `opentdf`, `onlyoffice` and `postgres`, so a namespace holds one release.
+The Helm chart [`deploy/helm/dcs`](../deploy/helm/dcs) runs the [hosted mode](hosting.md) on a Kubernetes cluster: the services of `deploy/docker-compose.yml` without the `standalone` profile, behind the cluster's ingress controller, with an external OpenID Connect provider. Its services keep their Compose names, `portal`, `policy`, `opentdf`, `onlyoffice` and `postgres`, so a namespace holds one release. The chart runs the stack on ONLYOFFICE Docs, not on its forks ([Choose the Document Server](../README.md#choose-the-document-server)).
 
 ## Requirements
 

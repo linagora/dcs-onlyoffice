@@ -12,7 +12,7 @@ What Office shows and reads stops at the document. The protected portions stay e
 
 ## What stays in the platform: the protected portions
 
-A protected portion is a paragraph, or cells, whose label may be more restrictive than the document's. The labelling panel encrypts its text with OpenTDF before it reaches ONLYOFFICE, into an envelope that the file keeps in a Custom XML part. In the document's body, a locked placeholder takes its place, which shows only the portion's marking. The end-to-end tests check that the Document Server never sees a portion's text, in the co-editing exchanges or in the saved file, and the CI searches the Document Server's working files for it.
+A protected portion is a paragraph, or cells, whose label may be more restrictive than the document's. The labelling panel encrypts its text with OpenTDF before it reaches the Document Server, into an envelope that the file keeps in a Custom XML part. In the document's body, a locked placeholder takes its place, which shows only the portion's marking. The end-to-end tests check that the Document Server never sees a portion's text, in the co-editing exchanges or in the saved file, and the CI searches the Document Server's working files for it.
 
 In Word or Excel, the reader of such a file sees the document's sensitivity label, its content in clear, the page marking the platform wrote, and the placeholder of each portion, never the portion's text. No Office application opens the envelope, and OpenTDF gives its key only through the platform, to someone whose clearance allows the portion's label. The same holds for anyone who gets the file by other means.
 
