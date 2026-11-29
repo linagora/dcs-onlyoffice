@@ -3,13 +3,14 @@ import { createHmac } from 'node:crypto';
 import { DOMAIN, deploymentSetting } from '../tests/support/deployment.ts';
 
 // Run against the running stack: the portal's internal route, which serves
-// stored documents to the Document Server, must answer only the Document
-// Server, by the portal's internal address and with no proxy in between, and
-// only a download token for that very document: neither an editor
-// configuration, which every browser receives, nor another document's token.
-// The Document Server's requests run inside its container. The others reach
-// the portal's published port, as a request that names the public host or
-// that a proxy forwarded would.
+// stored documents to the Document Server, must answer only a request that
+// names the portal's internal address and carries no forwarding header, as
+// the Document Server's do, and serve a document only to a download token
+// for that very document: neither an editor configuration, which every
+// browser receives, nor another document's token. The Document Server's
+// requests run inside its container. The others reach the portal's published
+// port, as a request that names the public host or that a proxy forwarded
+// would.
 
 const COMPOSE_DIRECTORY = new URL('../../deploy/', import.meta.url);
 // A demo document that every stack holds.

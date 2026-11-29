@@ -174,7 +174,7 @@ flowchart LR
 
 Each public service has a host name of its own under `DOMAIN`, `dcs.localhost` by default: `portail.`, `docs.` and `tdf.`, plus `idp.` for the local identity provider. In the `standalone` profile, the local reverse proxy also answers these names inside the Compose network, so that the portal, OpenTDF and the provisioning job reach the identity provider at the address browsers use. In the hosted mode, an existing reverse proxy and an external OpenID Connect provider take the place of the `standalone` profile's services ([docs/hosting.md](docs/hosting.md)).
 
-The policy service, PostgreSQL and the local identity provider publish no port. The portal, ONLYOFFICE Docs and OpenTDF publish one port each on `BIND_ADDRESS`, loopback by default, for the reverse proxy of the hosted mode; the local reverse proxy listens on port 443 of `PROXY_BIND`. Both reverse proxies refuse the portal's `/internal/` path, which only the Document Server may call from the Compose network, and the portal answers it only to requests that name its internal address and come through no proxy.
+The policy service, PostgreSQL and the local identity provider publish no port. The portal, ONLYOFFICE Docs and OpenTDF publish one port each on `BIND_ADDRESS`, loopback by default, for the reverse proxy of the hosted mode; the local reverse proxy listens on port 443 of `PROXY_BIND`. Both reverse proxies refuse the portal's `/internal/` path, which only the Document Server may call from the Compose network, and the portal answers it only to requests that name its internal address and carry no proxy forwarding header.
 
 ### Stack
 
@@ -293,7 +293,7 @@ The demo policy is [`deploy/spif/demo-fr.spif.xml`](deploy/spif/demo-fr.spif.xml
 | `pnpm test` | Policy service API tests, in process with `node:test`: no stack needed |
 | `pnpm e2e` | End-to-end tests with [Playwright](https://playwright.dev) against the running `standalone` stack, on Chromium; the browser-specific checks also run on Firefox |
 | `pnpm --filter @dcs/e2e search-document-server` | After the end-to-end tests: no portion text among the Document Server's working files, where the canaries must be found |
-| `pnpm --filter @dcs/e2e check-internal-route` | The portal's internal route answers the Document Server alone, neither its public host nor a forwarded request, and serves a document only to a Document Server token for that document |
+| `pnpm --filter @dcs/e2e check-internal-route` | The portal's internal route answers neither a request for its public host nor a forwarded one, and serves a document only to a Document Server token for that document |
 | `pnpm --filter @dcs/e2e captures` | Screenshots of this README |
 
 Install the browsers once with `pnpm --filter @dcs/e2e exec playwright install chromium firefox`. The end-to-end tests need the `standalone` stack running, on the `DOMAIN` of `deploy/.env`, and no hosts file: under `.localhost`, their browsers resolve the host names by themselves, which the tests thus check; under another domain, the test configuration leads the names to the local reverse proxy.

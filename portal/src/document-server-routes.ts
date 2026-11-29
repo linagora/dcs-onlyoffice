@@ -76,10 +76,13 @@ export function registerDocumentServerRoutes(app: FastifyInstance, config: Porta
 }
 
 // The Document Server calls these routes by the portal's internal address,
-// with no proxy in between, while a request through a reverse proxy names the
-// public host and carries the headers the proxy adds. Any other request is
-// answered as an unknown route, whatever the proxy in front of the portal
-// lets through. The check runs once the body is parsed, as an unknown route
+// with no proxy in between. Any other request is answered as an unknown
+// route, so that a reverse proxy that passes on the public host or adds
+// forwarding headers does not expose them, even without a rule for these
+// paths. The headers do not identify the caller: a client at the published
+// port, or a proxy that names the internal address and adds no forwarding
+// header, gets through, and the Document Server's token is then what the
+// routes check. The check runs once the body is parsed, as an unknown route
 // parses it, so that a malformed body gets the same answer, and replies
 // without calling its callback, which keeps the route's handler from running.
 function onlyFromDocumentServer(portalInternalUrl: string): preHandlerHookHandler {
