@@ -1,5 +1,5 @@
 import { readFile } from 'node:fs/promises';
-import type { FastifyBaseLogger, FastifyInstance } from 'fastify';
+import type { FastifyBaseLogger, FastifyInstance, FastifyRequest, preHandlerHookHandler } from 'fastify';
 import type { BindingSignatures } from './binding-signature.ts';
 import { withoutSignature } from './binding.ts';
 import type { PortalConfig } from './config.ts';
@@ -34,10 +34,9 @@ export interface SaveServices {
 
 // Routes the Document Server calls to load and save documents.
 export function registerDocumentServerRoutes(app: FastifyInstance, config: PortalConfig, services: SaveServices): FastifyInstance {
-  // Routes under /internal are only reachable from the Compose network: the
-  // reverse proxy refuses them.
+  const preHandler = onlyFromDocumentServer(config.portalInternalUrl);
   // Only a Document Server download token for this very document's URL.
-  app.get<{ Params: DocumentParams }>(`${INTERNAL_DOCUMENTS_PATH}/:id/content`, async (request, reply) => {
+  app.get<{ Params: DocumentParams }>(`${INTERNAL_DOCUMENTS_PATH}/:id/content`, { preHandler }, async (request, reply) => {
     const url = await readVerifiedDownloadUrl(request.headers.authorization, config.onlyofficeJwtSecret);
     if (url !== internalDocumentUrl(config, request.params.id, 'content')) {
       request.log.warn({ documentId: request.params.id }, 'Rejected a document download without a Document Server token for it');
@@ -52,7 +51,7 @@ export function registerDocumentServerRoutes(app: FastifyInstance, config: Porta
     return reply.type(DOCUMENT_FORMATS[document.format].contentType).send(content);
   });
 
-  app.post<{ Params: DocumentParams }>(`${INTERNAL_DOCUMENTS_PATH}/:id/callback`, async (request, reply) => {
+  app.post<{ Params: DocumentParams }>(`${INTERNAL_DOCUMENTS_PATH}/:id/callback`, { preHandler }, async (request, reply) => {
     const callback = await readVerifiedCallback(
       request.body,
       request.headers.authorization,
@@ -74,6 +73,33 @@ export function registerDocumentServerRoutes(app: FastifyInstance, config: Porta
   });
 
   return app;
+}
+
+// The Document Server calls these routes by the portal's internal address,
+// with no proxy in between. Any other request is answered as an unknown
+// route, so that a reverse proxy that passes on the public host or adds
+// forwarding headers does not expose them, even without a rule for these
+// paths. The headers do not identify the caller: a client at the published
+// port, or a proxy that names the internal address and adds no forwarding
+// header, gets through, and the Document Server's token is then what the
+// routes check. The check runs once the body is parsed, as an unknown route
+// parses it, so that a malformed body gets the same answer, and replies
+// without calling its callback, which keeps the route's handler from running.
+function onlyFromDocumentServer(portalInternalUrl: string): preHandlerHookHandler {
+  const internalHost = new URL(portalInternalUrl).host;
+  return (request, reply, done) => {
+    if (request.headers.host?.toLowerCase() !== internalHost || isForwarded(request)) {
+      reply.callNotFound();
+      return;
+    }
+    done();
+  };
+}
+
+// Whether a proxy forwarded the request: it then carries Forwarded or an
+// X-Forwarded header.
+function isForwarded(request: FastifyRequest): boolean {
+  return Object.keys(request.headers).some((name) => name === 'forwarded' || name.startsWith('x-forwarded-'));
 }
 
 type CallbackOutcome = 'saved' | 'ignored' | 'failed';
