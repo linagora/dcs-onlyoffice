@@ -16,12 +16,14 @@ In hosted mode, the stack runs on a Docker host behind an existing reverse proxy
   - the platform's URL, `https://tdf.<DOMAIN>`, as an additional audience of the access token (or set `OIDC_AUDIENCE` to the audience the provider issues, often the client id);
   - online refresh tokens.
 
-- **Provisioning client** `dcs-provisioner`, registered at the same provider, for the job that writes OpenTDF's KAS key and attributes when the stack starts:
+- **Groups** at the provider, which the `groups` claim names: one whose members use the platform, which OpenTDF gives its standard role, and one whose members administer it, `dcs-maquette` and `dcs-maquette-admin` unless `USERS_GROUP` and `ADMINISTRATORS_GROUP` name others. Their names hold letters, digits, dots, underscores, at signs and hyphens only, and none of the names that OpenTDF's authorization reserves: `admin`, `standard`, `unknown`, `opentdf-admin` and `opentdf-standard`. Whatever the settings, OpenTDF gives its `admin` role to the members of a group named `admin`, and its `standard` role to those of a group named `standard`: the `groups` claim must carry neither.
+
+- **Provisioning client**, `dcs-provisioner` unless `PROVISIONER_CLIENT_ID` names another, registered at the same provider, for the job that writes OpenTDF's KAS key and attributes when the stack starts:
   - confidential client allowed the client credentials grant only: no redirect URI, no password grant, since OpenTDF makes it an administrator;
   - the scope `openid` allowed;
   - access tokens as JWT signed RS256 with a key id, carrying the `client_id` claim and the audience `https://tdf.<DOMAIN>`.
 
-  OpenTDF recognises this client by the `client_id` claim of its tokens, and its authorization policy in `deploy/opentdf/opentdf.yaml` makes it an administrator (`g, client:dcs-provisioner, role:admin`): the client needs no group or role at the provider, but its id must be `dcs-provisioner`.
+  OpenTDF recognises this client by the `client_id` claim of its tokens, and the authorization policy that the start script of its image, `deploy/opentdf/start.sh`, writes makes it an administrator (`g, client:dcs-provisioner, role:admin` by default): the client needs no group or role at the provider, but its id must be the one `PROVISIONER_CLIENT_ID` names. It cannot be the portal's client, `OIDC_CLIENT_ID`, which every person's tokens name: the start script refuses it.
 
 With LemonLDAP::NG, these are options of the relying party: JWT format for access tokens, claims released in access tokens, additional audiences, the `groups` attribute exported as an array and, for the provisioning client, the client credentials grant.
 
@@ -39,6 +41,8 @@ Create `deploy/.env` with `deploy/scripts/init-env.sh`, which generates the secr
 | `OIDC_CLIENT_ID`, `OIDC_CLIENT_SECRET` | the registered client |
 | `OIDC_SCOPES` | `openid profile email groups` |
 | `OIDC_AUDIENCE` | only when access tokens do not carry `https://tdf.<DOMAIN>` in their audience |
+| `USERS_GROUP`, `ADMINISTRATORS_GROUP` | the provider's groups of the platform's users and administrators, when they are not `dcs-maquette` and `dcs-maquette-admin` |
+| `PROVISIONER_CLIENT_ID` | the provisioning client's id, when it is not `dcs-provisioner` |
 | `OPENTDF_PROVISIONER_CLIENT_SECRET` | the provisioning client's secret |
 | `CLEARANCE_CHECK_SECONDS` | remove the example's 10, meant for tests: the portal then checks the clearances of the people who hold an editing session's configuration every minute |
 | `PORTION_LOCK_LEASE_SECONDS` | remove the example's 20, meant for tests: an author then keeps a portion lock 5 minutes without renewing it |
@@ -90,7 +94,7 @@ People sign in with the provider's accounts, which carry no clearance: their cle
 
 Someone without a valid clearance opens no document: a document without a base label counts as the least restrictive label, which still needs one.
 
-The policy service loads these files when it starts, so run `docker compose restart policy` after changing one. It adds the entries the directory does not hold yet and keeps the others as they are: change an existing entry on the portal's clearance page, which members of the `dcs-maquette-admin` group reach. An invalid entry keeps the policy service from starting, and its log names the file and the entry.
+The policy service loads these files when it starts, so run `docker compose restart policy` after changing one. It adds the entries the directory does not hold yet and keeps the others as they are: change an existing entry on the portal's clearance page, which the members of the administrators' group, `ADMINISTRATORS_GROUP`, reach. An invalid entry keeps the policy service from starting, and its log names the file and the entry.
 
 ## Reverse proxy
 

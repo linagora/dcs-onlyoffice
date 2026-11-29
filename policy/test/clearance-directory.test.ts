@@ -250,6 +250,42 @@ describe('labels a caller may give a document or a portion', () => {
   });
 });
 
+// A deployment whose IdP registers its administrators under another group
+// than the standalone IdP's names that group.
+describe('administrators of the group a deployment names', () => {
+  let server: FastifyInstance;
+  before(async () => {
+    server = await buildPolicyServer({
+      spifDirectory: DEMO_SPIFS,
+      clearanceDirectory: { store: new MemoryClearanceStore(), seedFolder: DEMO_SEEDS },
+      administratorsGroup: 'platform-admins',
+      now: (): Date => new Date('2026-09-26T12:00:00Z'),
+    });
+  });
+  after(async () => {
+    await server.close();
+  });
+
+  // The codes of the base labels offered to a person whose clearance allows
+  // every label, instead of `current`.
+  async function baseChoices(current: string, groups: string[]): Promise<string[]> {
+    const headers = { 'x-user-email': encodeURIComponent('alice.martin@dcs.test'), 'x-user-groups': groups.map(encodeURIComponent).join(',') };
+    const response = await server.inject({ method: 'GET', url: `/policies/DEMO-FR/labels/base-choices?current=${encodeURIComponent(current)}`, headers });
+    assert.equal(response.statusCode, 200);
+    const labels: unknown = response.json();
+    assert.ok(Array.isArray(labels), 'expected a label list');
+    return labels.map((label: unknown) => (typeof label === 'object' && label !== null && 'code' in label ? String(label.code) : ''));
+  }
+
+  it('offers lower labels to the members of that group', async () => {
+    assert.deepEqual(await baseChoices('DEMO-FR:2/1.1', ['platform-users', 'platform-admins']), ['DEMO-FR:1', 'DEMO-FR:2', 'DEMO-FR:2/1.1', 'DEMO-FR:2/2.1']);
+  });
+
+  it("no longer offers them to the members of the standalone IdP's group", async () => {
+    assert.deepEqual(await baseChoices('DEMO-FR:2/1.1', ['dcs-maquette', 'dcs-maquette-admin']), ['DEMO-FR:2/1.1']);
+  });
+});
+
 describe('clearance directory administration', () => {
   let server: FastifyInstance;
   const SECRET = 'fictional-administration-secret';
