@@ -82,7 +82,7 @@ function PortionPage({ settings }: { settings: PortionPageSettings }): JSX.Eleme
       const shown = shownLabelOf(view.portion, view.reading, view.labels);
       return (
         <>
-          <PortionMarking label={shown.label} labelCode={view.portion.labelCode} />
+          <PortionMarking marking={shown.marking} />
           <PortionBody reading={view.reading} labelWarning={shown.warning} />
           {view.reading.status === 'failed' && view.reading.retry && <ReloadHint />}
         </>
