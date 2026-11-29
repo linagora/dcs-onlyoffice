@@ -364,7 +364,7 @@ function renderJournalPerson(person: JournalPerson): string {
 export function renderMessagePage(title: string, message: string): string {
   return page(
     title,
-    `<header><h1>DCS ONLYOFFICE</h1></header>
+    `<header><h1>DCS</h1></header>
 <main>
   <h2>${escapeHtml(title)}</h2>
   <p>${escapeHtml(message)}</p>
@@ -427,7 +427,7 @@ export function renderPortionPage(user: UserIdentity, options: PortionPageOption
 
 function renderHeader(user: UserIdentity): string {
   return `<header>
-  <h1><a href="/">DCS ONLYOFFICE</a></h1>
+  <h1><a href="/">DCS</a></h1>
   ${isAdministrator(user) ? '<a href="/admin/clearances">Clearances</a> <a href="/admin/journal">Journal</a>' : ''}
   <span>Signed in as ${escapeHtml(user.name)}</span>
   <form method="post" action="/auth/logout"><button type="submit">Sign out</button></form>
@@ -439,7 +439,7 @@ function page(title: string, body: string, refreshSeconds: number | null = null)
 <html lang="en">
 <head>
   <meta charset="utf-8">${refreshSeconds === null ? '' : `\n  <meta http-equiv="refresh" content="${refreshSeconds}">`}
-  <title>${escapeHtml(title)} - DCS ONLYOFFICE</title>
+  <title>${escapeHtml(title)} - DCS</title>
   <style>${STYLE}</style>
 </head>
 <body>${body}</body>
