@@ -45,16 +45,24 @@ export async function authority(name: string): Promise<Authority> {
   return { keys, privateKey, certificate, pem: certificate.toString('pem') };
 }
 
-// A signing certificate the authority issues, valid from a month before the
-// tests' clock to a year after it unless told otherwise.
-export async function issued(by: Authority, serialNumber: string, validity: { notBefore?: Date; notAfter?: Date } = {}): Promise<Signer> {
-  const keys = await webcrypto.subtle.generateKey(ALGORITHM, true, ['sign', 'verify']);
+// What a signing certificate is issued with, when not the defaults: its
+// validity, and the curve of its key.
+export interface Issuance {
+  notBefore?: Date;
+  notAfter?: Date;
+  namedCurve?: 'P-256' | 'P-384';
+}
+
+// A signing certificate the authority issues, for a P-256 key valid from a
+// month before the tests' clock to a year after it, unless told otherwise.
+export async function issued(by: Authority, serialNumber: string, issuance: Issuance = {}): Promise<Signer> {
+  const keys = await webcrypto.subtle.generateKey({ name: 'ECDSA', namedCurve: issuance.namedCurve ?? 'P-256' }, true, ['sign', 'verify']);
   const certificate = await x509.X509CertificateGenerator.create({
     serialNumber,
     subject: `CN=Fictional binding signer ${serialNumber}`,
     issuer: by.certificate.subject,
-    notBefore: validity.notBefore ?? new Date(NOW.getTime() - 30 * DAY_MS),
-    notAfter: validity.notAfter ?? new Date(NOW.getTime() + 365 * DAY_MS),
+    notBefore: issuance.notBefore ?? new Date(NOW.getTime() - 30 * DAY_MS),
+    notAfter: issuance.notAfter ?? new Date(NOW.getTime() + 365 * DAY_MS),
     signingAlgorithm: ALGORITHM,
     publicKey: keys.publicKey,
     signingKey: by.keys.privateKey,
