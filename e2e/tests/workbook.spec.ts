@@ -9,6 +9,7 @@ import { expect, test } from './support/fixtures.ts';
 import { commentOnCells, pluginFrame, pluginPanel } from './support/plugin.ts';
 import { forceSavedXlsx, storedFile } from './support/portions.ts';
 import { changedSinceSigning, demoAuthorityCertificate, verifyBindingSignature } from './support/signature.ts';
+import { cellSettings, cellSettingsButton, waitForWorkbookLoaded } from './support/workbooks.ts';
 import { inspectXlsx, XLSX_TYPE } from './support/xlsx.ts';
 
 const WORKBOOK_TEMPLATE = 'exercise-northwind-logistics.xlsx';
@@ -106,21 +107,50 @@ test('a workbook labelled in the panel gets a journal entry, and is stored with 
   expect(SetDate).toMatch(/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z$/);
 });
 
-// The spreadsheet editor puts its cell settings in the panel's place at the
-// first selection after its side menu opened, which a browser that
-// remembers the menu open makes certain.
-test('an author whose browser remembers the side menu open finds the panel shown once a workbook opens', async ({ page }) => {
-  await page.addInitScript(() => {
-    window.localStorage.setItem('sse-hide-right-settings', '0');
-  });
+// The second opening is the one where the browser remembers the side menu
+// open, which leads the editor to show its cell settings as the workbook
+// loads.
+test('an author who opens a workbook again finds the panel shown once the workbook has loaded', async ({ page }) => {
+  const documentId = await openNewDocument(page, WORKBOOK_TEMPLATE);
+  await expect(pluginPanel(page).getByLabel('Base label')).toBeVisible();
 
-  await openNewDocument(page, WORKBOOK_TEMPLATE);
+  await openDocument(page, documentId);
+  await waitForWorkbookLoaded(page);
 
   await expect(pluginPanel(page).getByLabel('Base label')).toBeVisible();
-  // Still shown once the editor has settled.
-  await page.waitForTimeout(5_000);
-  await expect(pluginPanel(page).getByLabel('Base label')).toBeVisible();
+  await expect(cellSettings(page)).toBeHidden();
 });
+
+test('cell settings that the author opens once a workbook has loaded stay open', async ({ page }) => {
+  await openNewDocument(page, WORKBOOK_TEMPLATE);
+  await waitForWorkbookLoaded(page);
+  await expect(pluginPanel(page).getByLabel('Base label')).toBeVisible();
+
+  await cellSettingsButton(page).click();
+
+  await expectCellSettingsToStayOpen(page);
+});
+
+test('cell settings that the author opens from the keyboard once a workbook has loaded stay open', async ({ page }) => {
+  await openNewDocument(page, WORKBOOK_TEMPLATE);
+  await waitForWorkbookLoaded(page);
+  await expect(pluginPanel(page).getByLabel('Base label')).toBeVisible();
+
+  // A key in the sheet, which has the focus once the workbook has loaded,
+  // then Enter on the button: no mouse button at all.
+  await page.keyboard.press('ArrowDown');
+  await cellSettingsButton(page).press('Enter');
+
+  await expectCellSettingsToStayOpen(page);
+});
+
+async function expectCellSettingsToStayOpen(page: Page): Promise<void> {
+  await expect(cellSettings(page)).toBeVisible();
+  // Still open once the panel has settled.
+  await page.waitForTimeout(5_000);
+  await expect(cellSettings(page)).toBeVisible();
+  await expect(pluginPanel(page).getByLabel('Base label')).toBeHidden();
+}
 
 test('a workbook beyond a clearance is listed with its marking only, and does not open', async ({ page, browser }) => {
   const chloe = await signedInPage(browser, DEMO_ACCOUNTS.chloe);

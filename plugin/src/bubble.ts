@@ -1,15 +1,7 @@
 import { type BubbleContent, type BubbleMessage, bubbleChannel, isBubbleMessage } from './bubble-channel.ts';
 import { logProblem } from './log.ts';
 import { messages } from './messages.ts';
-import {
-  callEditorMethod,
-  lastCommandAnswerAt,
-  newPluginWindow,
-  offEditorEvent,
-  onEditorEvent,
-  onPluginButton,
-  type PluginWindow,
-} from './onlyoffice.ts';
+import { callEditorMethod, lastCommandAnswerAt, newPluginWindow, onEditorEvent, onPluginButton, type PluginWindow } from './onlyoffice.ts';
 
 const ESCAPE_KEY_CODE = 27;
 const WINDOW_WIDTH = 380;
@@ -33,7 +25,6 @@ const OPENING_MOVES_MS = 600;
 // stays where it was. That report is ignored, unless the cursor is already
 // moving.
 const COMMAND_MOVE_MS = 300;
-const EDITOR_EVENTS = ['onKeyDown', 'onClick', 'onTargetPositionChanged'] as const;
 
 // The window that shows, next to the cursor, the text of the portion that
 // holds it: the bubble. One at a time: showing another closes the previous one.
@@ -49,6 +40,8 @@ export class PortionBubble {
   #settling: ReturnType<typeof setTimeout> | null = null;
   // The command answer whose reported move was ignored.
   #ignoredAnswerAt: number | null = null;
+  // What stops each of the window's handlers of the editor's events.
+  #stopListening: (() => void)[] = [];
 
   // Listens to the editor; false when its runtime offers no events. The
   // editor tells the plugin of keys pressed in the document, and the window's
@@ -77,14 +70,16 @@ export class PortionBubble {
         this.#followCursor();
       }),
     ];
-    return !listening.includes(false);
+    this.#stopListening = listening.filter((stop) => stop !== null);
+    return !listening.includes(null);
   }
 
   detach(): void {
     this.clear();
-    for (const name of EDITOR_EVENTS) {
-      offEditorEvent(name);
+    for (const stop of this.#stopListening) {
+      stop();
     }
+    this.#stopListening = [];
     onPluginButton(() => {});
   }
 

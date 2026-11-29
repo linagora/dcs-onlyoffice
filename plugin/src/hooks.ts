@@ -9,6 +9,7 @@ import {
   editorTypeOf,
   offerContextMenu,
   onEditorEvent,
+  onEditorMouseUp,
   onSelectionChange,
   type PluginInfo,
   showPanel,
@@ -69,8 +70,60 @@ export function useLoadable<T>(load: () => Promise<T>, dependencies: readonly un
 }
 
 const REFRESH_INTERVAL_MS = 3_000;
-// When the panel shows itself again after a workbook loaded.
-const PANEL_SHOW_DELAYS_MS = [0, 1_000, 3_000];
+
+// Shows the panel again whenever it finds itself hidden, until the author
+// first acts in the editor, by releasing the mouse button anywhere in it but
+// in the panel, or by pressing a key in the document: whatever hides the
+// panel from then on is the author's choice, made with the mouse or the
+// keyboard. Returns what stops it.
+function keepPanelShownUntilAuthorActs(): () => void {
+  // The panel's page leaves the screen when the editor shows something else
+  // in its place.
+  const observer = new IntersectionObserver((entries) => {
+    const latest = entries.at(-1);
+    if (latest !== undefined && !latest.isIntersecting) {
+      showPanel().catch((error: unknown) => {
+        logProblem('Showing the panel', error);
+      });
+    }
+  });
+  let stopKeyWatch: (() => void) | null = null;
+  const stop = (): void => {
+    observer.disconnect();
+    onEditorMouseUp(() => {});
+    stopKeyWatch?.();
+  };
+  onEditorMouseUp(stop);
+  stopKeyWatch = onEditorEvent('onKeyDown', stop);
+  observer.observe(document.documentElement);
+  return stop;
+}
+
+// The panel, kept in its place in the editor's side menu as the document
+// loads, where the editor may put its own settings instead, until the author
+// first acts in the editor. The hook only drives the editor, hence no return
+// value.
+export function usePanelInPlace(pluginReady: Promise<PluginInfo>): void {
+  useEffect(() => {
+    let cancelled = false;
+    let stop: (() => void) | null = null;
+    const start = async (): Promise<void> => {
+      const info = await pluginReady;
+      // From the plugin's start, which may come before the editor hides the
+      // panel.
+      if (!cancelled && EDITORS[editorTypeOf(info)].hidesPanelOnLoad) {
+        stop = keepPanelShownUntilAuthorActs();
+      }
+    };
+    start().catch((error: unknown) => {
+      logProblem('Keeping the panel in place', error);
+    });
+    return () => {
+      cancelled = true;
+      stop?.();
+    };
+  }, [pluginReady]);
+}
 
 export interface DocumentStateView {
   state: DocumentState | null;
@@ -103,7 +156,7 @@ export function useDocumentState(pluginReady: Promise<PluginInfo>): DocumentStat
   useEffect(() => {
     let cancelled = false;
     let timer: ReturnType<typeof setInterval> | null = null;
-    const showTimers: ReturnType<typeof setTimeout>[] = [];
+    let stopListening: (() => void)[] = [];
     const refreshInBackground = (): void => {
       refresh().catch((error: unknown) => {
         logProblem('Rereading the document', error);
@@ -127,7 +180,8 @@ export function useDocumentState(pluginReady: Promise<PluginInfo>): DocumentStat
           setActivePortionId(null);
         }),
       ];
-      if (listening.includes(false)) {
+      stopListening = listening.filter((stop) => stop !== null);
+      if (listening.includes(null)) {
         logProblem('Listening to the editor', new Error('The editor runtime offers no events'));
       }
       // Co-authors' changes to Custom XML parts raise no plugin event, so the
@@ -153,19 +207,6 @@ export function useDocumentState(pluginReady: Promise<PluginInfo>): DocumentStat
           });
         });
       }
-      if (editor.hidesPanelOnLoad) {
-        // The panel shows itself again once the editor has put its settings
-        // in its place, which it does soon after the workbook loaded.
-        for (const delay of PANEL_SHOW_DELAYS_MS) {
-          showTimers.push(
-            setTimeout(() => {
-              showPanel().catch((error: unknown) => {
-                logProblem('Showing the panel', error);
-              });
-            }, delay),
-          );
-        }
-      }
     };
     start().catch((error: unknown) => {
       logProblem('Reading the document', error);
@@ -178,8 +219,8 @@ export function useDocumentState(pluginReady: Promise<PluginInfo>): DocumentStat
       if (timer !== null) {
         clearInterval(timer);
       }
-      for (const showTimer of showTimers) {
-        clearTimeout(showTimer);
+      for (const stop of stopListening) {
+        stop();
       }
       onSelectionChange(() => {});
     };
