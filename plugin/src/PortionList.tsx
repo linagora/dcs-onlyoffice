@@ -1,7 +1,7 @@
 import type { JSX } from 'preact';
 import type { PortionEditKind, PortionEditRequest } from './hooks.ts';
 import { messages } from './messages.ts';
-import type { LabelView } from './policy.ts';
+import type { LabelView, Marking } from './policy.ts';
 import type { StoredPortion } from './portions.ts';
 import { type PortionReading, shownLabelOf } from './readings.ts';
 
@@ -69,7 +69,7 @@ export function PortionList({
                     onSelect(portion);
                   }}
                 >
-                  <PortionMarking label={label} labelCode={portion.labelCode} />
+                  <PortionMarking marking={shown.marking} />
                   <PortionBody reading={reading} labelWarning={shown.warning} />
                 </button>
                 {notice !== null && (
@@ -107,13 +107,12 @@ export function PortionList({
   );
 }
 
-// A portion's marking, with its label's colour, or its label code when the
-// label is unknown.
-export function PortionMarking({ label, labelCode }: { label: LabelView | null; labelCode: string }): JSX.Element {
+// A portion's marking, with its colour when it has one.
+export function PortionMarking({ marking }: { marking: Marking }): JSX.Element {
   return (
     <span class="portion-marking">
-      <span class="label-swatch" style={{ backgroundColor: label?.marking.color ?? 'transparent' }} />
-      <span data-testid="portion-marking">{label?.marking.text ?? labelCode}</span>
+      <span class="label-swatch" style={{ backgroundColor: marking.color ?? 'transparent' }} />
+      <span data-testid="portion-marking">{marking.text}</span>
     </span>
   );
 }

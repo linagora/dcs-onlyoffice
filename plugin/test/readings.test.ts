@@ -152,6 +152,7 @@ describe("the panel's reading of portions", () => {
   it('shows the label bound to an envelope, when it is the label in clear, without a warning', async () => {
     assert.deepEqual(await shownOnceOpened(storedPortion(SPECIAL_FRANCE), opened(SPECIAL_FRANCE, boundBy('label-authority', SPECIAL_FRANCE.xml))), {
       label: SPECIAL_FRANCE.view,
+      marking: SPECIAL_FRANCE.view.marking,
       warning: null,
     });
   });
@@ -166,6 +167,7 @@ describe("the panel's reading of portions", () => {
     it(`shows the label bound to an envelope, with a warning, when the label in clear differs in ${place}`, async () => {
       assert.deepEqual(await shownOnceOpened(portion, opened(SPECIAL_FRANCE, boundBy('label-authority', SPECIAL_FRANCE.xml))), {
         label: SPECIAL_FRANCE.view,
+        marking: SPECIAL_FRANCE.view.marking,
         warning: LABEL_MISMATCH,
       });
     });
@@ -174,6 +176,7 @@ describe("the panel's reading of portions", () => {
   it('shows the label in clear, with a warning, when no label is bound to the envelope', async () => {
     assert.deepEqual(await shownOnceOpened(storedPortion(SPECIAL_FRANCE), opened(SPECIAL_FRANCE, null)), {
       label: SPECIAL_FRANCE.view,
+      marking: SPECIAL_FRANCE.view.marking,
       warning: "The label bound to this portion's envelope cannot be read.",
     });
   });
@@ -181,6 +184,7 @@ describe("the panel's reading of portions", () => {
   it('shows the label in clear, with a warning, when the label bound to the envelope designates no valid label', async () => {
     assert.deepEqual(await shownOnceOpened(storedPortion(SPECIAL_FRANCE), opened(SPECIAL_FRANCE, boundBy('label-authority', NO_LABEL_XML))), {
       label: SPECIAL_FRANCE.view,
+      marking: SPECIAL_FRANCE.view.marking,
       warning: "The label bound to this portion's envelope cannot be read.",
     });
   });
@@ -195,6 +199,7 @@ describe("the panel's reading of portions", () => {
     it(`points out a label bound to the envelope ${how}, which the label authority did not sign`, async () => {
       assert.deepEqual(await shownOnceOpened(storedPortion(SPECIAL_FRANCE), opened(SPECIAL_FRANCE, boundBy(binding, SPECIAL_FRANCE.xml))), {
         label: SPECIAL_FRANCE.view,
+        marking: SPECIAL_FRANCE.view.marking,
         warning: "The label authority did not sign the label bound to this portion's envelope.",
       });
     });
@@ -203,7 +208,11 @@ describe("the panel's reading of portions", () => {
   it('opens a portion whose envelope carries the attribute values of its label in another order', async () => {
     const reordered: OpenedEnvelope = { ...opened(SPECIAL_FRANCE, boundBy('label-authority', SPECIAL_FRANCE.xml)), attributes: [...SPECIAL_FRANCE.attributes].reverse() };
 
-    assert.deepEqual(await shownOnceOpened(storedPortion(SPECIAL_FRANCE), reordered), { label: SPECIAL_FRANCE.view, warning: null });
+    assert.deepEqual(await shownOnceOpened(storedPortion(SPECIAL_FRANCE), reordered), {
+      label: SPECIAL_FRANCE.view,
+      marking: SPECIAL_FRANCE.view.marking,
+      warning: null,
+    });
   });
 
   // A label lower than the one the envelope was sealed for, which someone
@@ -230,6 +239,18 @@ describe("the panel's reading of portions", () => {
     assert.deepEqual(await reader.read({ ...storedPortion(SPECIAL_FRANCE), labelCode: 'DEMO-FR:9' }), { status: 'mislabelled' });
   });
 
+  it('shows a refused portion as refused, without the label it was refused for', async () => {
+    const { reader, openTdf } = newReader();
+    openTdf.answer(ENVELOPE, opened(SPECIAL_FRANCE, boundBy('label-authority', DIFFUSION_RESTREINTE.xml)));
+    const portion = storedPortion(DIFFUSION_RESTREINTE);
+
+    assert.deepEqual(shownLabelOf(portion, await reader.read(portion), POLICY_LABELS), {
+      label: null,
+      marking: { text: 'Refused label', color: null },
+      warning: null,
+    });
+  });
+
   it('hides the text until the policy service can check its label', async () => {
     const { reader, openTdf, policyService } = newReader();
     openTdf.answer(ENVELOPE, opened(SPECIAL_FRANCE, boundBy('label-authority', SPECIAL_FRANCE.xml)));
@@ -244,7 +265,7 @@ describe("the panel's reading of portions", () => {
       [unchecked, checked],
       [
         { status: 'failed', reason: 'the policy service could not check its label', retry: true },
-        { label: SPECIAL_FRANCE.view, warning: LABEL_MISMATCH },
+        { label: SPECIAL_FRANCE.view, marking: SPECIAL_FRANCE.view.marking, warning: LABEL_MISMATCH },
       ],
     );
   });

@@ -1,7 +1,7 @@
 import type { EnvelopeOpener, OpenedEnvelope } from './envelopes.ts';
 import { logProblem } from './log.ts';
 import { messages } from './messages.ts';
-import type { LabelView, PolicyService } from './policy.ts';
+import type { LabelView, Marking, PolicyService } from './policy.ts';
 import { envelopeBytes, type StoredPortion } from './portions.ts';
 
 // What the panel knows of an ADatP-4774 label once the policy service has read
@@ -204,6 +204,7 @@ function givesEnvelopeAttributes(labelAttributes: string[] | null, envelopeAttri
 // the policy does not know it, and the warning that goes with it.
 export interface ShownLabel {
   label: LabelView | null;
+  marking: Marking;
   warning: string | null;
 }
 
@@ -211,20 +212,31 @@ export interface ShownLabel {
 // the label in clear, in the tag and in the part, which a co-author could have
 // changed. A binding the label authority did not sign is pointed out: anyone
 // able to read the portion, or with a key of their own anyone able to edit the
-// file, could have bound another label with the same attribute values.
+// file, could have bound another label with the same attribute values. A
+// refused portion shows no label: the one it was refused for gives other
+// access rules than its envelope, and may be a lower one that someone set.
 export function shownLabelOf(portion: StoredPortion, reading: PortionReading | null, labels: LabelView[]): ShownLabel {
+  if (reading?.status === 'mislabelled') {
+    return { label: null, marking: { text: messages.refusedLabel, color: null }, warning: null };
+  }
   const clearLabel = labels.find((candidate) => candidate.code === portion.labelCode) ?? null;
   if (reading?.status !== 'opened') {
-    return { label: clearLabel, warning: null };
+    return { label: clearLabel, marking: markingOf(clearLabel, portion.labelCode), warning: null };
   }
   if (reading.boundLabel.status === 'invalid') {
-    return { label: clearLabel, warning: messages.boundLabelUnreadable };
+    return { label: clearLabel, marking: markingOf(clearLabel, portion.labelCode), warning: messages.boundLabelUnreadable };
   }
   const bound = reading.boundLabel.label;
   const clearCodes = [portion.labelCode, portion.partLabelCode, reading.partLabel.status === 'read' ? reading.partLabel.label.code : null];
   const matching = clearCodes.every((code) => code === bound.code);
   const warnings = [matching ? null : messages.labelMismatch, reading.labelSigned ? null : messages.boundLabelUnsigned].filter((warning) => warning !== null);
-  return { label: matching ? clearLabel : bound, warning: warnings.length === 0 ? null : warnings.join(' ') };
+  const label = matching ? clearLabel : bound;
+  return { label, marking: markingOf(label, portion.labelCode), warning: warnings.length === 0 ? null : warnings.join(' ') };
+}
+
+// The marking of a label, or its code alone when the policy has no such label.
+function markingOf(label: LabelView | null, labelCode: string): Marking {
+  return label?.marking ?? { text: labelCode, color: null };
 }
 
 function keyOf(portionId: string, envelope: string): string {

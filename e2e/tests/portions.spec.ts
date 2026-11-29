@@ -38,6 +38,7 @@ const DIFFUSION_RESTREINTE = 'DIFFUSION RESTREINTE';
 const SPECIAL_FRANCE = 'DIFFUSION RESTREINTE – SPÉCIAL FRANCE';
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 const MISLABELLED = "Not shown: this portion's label does not match the access rules of its envelope.";
+const REFUSED_LABEL = 'Refused label';
 const UNSIGNED = "The label authority did not sign the label bound to this portion's envelope.";
 
 test('an inserted portion is stored as an envelope and read back in the panel', async ({ page }) => {
@@ -325,10 +326,10 @@ test('a lower label that the label authority bound to an envelope refuses the po
 
   await openDocument(page, documentId);
 
-  await expect.poll(() => shownPortions(page)).toEqual([{ marking: DIFFUSION_RESTREINTE, text: null, notice: MISLABELLED }]);
+  await expect.poll(() => shownPortions(page)).toEqual([{ marking: REFUSED_LABEL, text: null, notice: MISLABELLED }]);
   await page.goto(portionPagePath(forged));
   await expect(page.getByTestId('portion-notice')).toHaveText(MISLABELLED);
-  await expect(page.getByTestId('portion-marking')).toHaveText(DIFFUSION_RESTREINTE);
+  await expect(page.getByTestId('portion-marking')).toHaveText(REFUSED_LABEL);
   await expect(page.getByTestId('portion-text')).toHaveCount(0);
 });
 
@@ -350,7 +351,7 @@ test('an envelope without a bound label opens under a label in clear that gives 
 
   await relabelPortionTag(frame, portionId, 'DEMO-FR:2');
 
-  await expect.poll(() => shownPortions(page)).toEqual([{ marking: DIFFUSION_RESTREINTE, text: null, notice: MISLABELLED }]);
+  await expect.poll(() => shownPortions(page)).toEqual([{ marking: REFUSED_LABEL, text: null, notice: MISLABELLED }]);
 });
 
 // OpenTDF answers a decision it could not make apart from a refusal: the
