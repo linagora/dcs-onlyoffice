@@ -6,7 +6,7 @@ The demo scenario, step by step, on the standalone stack and its fictional accou
 
 ## Before you start
 
-Start the stack with `deploy/scripts/start.sh`, as the [README](../README.md#run-the-stack-locally) shows, and open the portal in two browsers, or in a normal and a private window: one for Alice, signed in as `alice`, one for Bob, signed in as `bob`. The password is the login.
+Start the stack with `deploy/scripts/start.sh`, as the [README](../README.md#run-the-stack-locally) shows, on the Document Server of your choice: ONLYOFFICE Docs by default, which the pictures show, or one of its forks, Euro-Office or ElixirOffice ([Choose the Document Server](../README.md#choose-the-document-server)). Open the portal in two browsers, or in a normal and a private window: one for Alice, signed in as `alice`, one for Bob, signed in as `bob`. The password is the login.
 
 ## 1. A base label
 
@@ -16,7 +16,7 @@ Alice creates a document from the `exercise-northwind.docx` template, on the por
 
 ## 2. Protected portions
 
-Under **New protected portion**, Alice picks the label DIFFUSION RESTREINTE, types a text in **Portion text**, never in the document itself, and inserts it: the document only shows a locked placeholder with the portion's marking, and the text goes, encrypted, into the portion's envelope. ONLYOFFICE never receives it. She inserts a second portion the same way.
+Under **New protected portion**, Alice picks the label DIFFUSION RESTREINTE, types a text in **Portion text**, never in the document itself, and inserts it: the document only shows a locked placeholder with the portion's marking, and the text goes, encrypted, into the portion's envelope. The Document Server never receives it. She inserts a second portion the same way.
 
 ![Two protected portions, listed in the panel with their texts](screenshots/walkthrough/02-portions.png)
 
@@ -74,13 +74,13 @@ On the home page, Alice uploads a Word file that a Microsoft 365 tenant labelled
 
 ## 11. A paragraph already written, protected
 
-The report's paragraph on transport turns out to be for French eyes only. Alice selects it, picks DIFFUSION RESTREINTE – SPÉCIAL FRANCE and presses **Protect the selection**, rather than retype its text into a new portion. The panel shows the plain text of the whole paragraphs the selection touches, and warns that it already went through ONLYOFFICE in clear: it is protected from now on only, and copies made before, such as the editor's working files of this session, keep it. Once she confirms, the text goes, encrypted, into a new portion's envelope, and the portion's placeholder takes the paragraph's place. The document label reads DIFFUSION RESTREINTE – DIFFUSION OTAN – CONTIENT DES PORTIONS PLUS RESTRICTIVES. The editor's context menu offers the same action.
+The report's paragraph on transport turns out to be for French eyes only. Alice selects it, picks DIFFUSION RESTREINTE – SPÉCIAL FRANCE and presses **Protect the selection**, rather than retype its text into a new portion. The panel shows the plain text of the whole paragraphs the selection touches, and warns that it already went through the Document Server in clear: it is protected from now on only, and copies made before, such as the editor's working files of this session, keep it. Once she confirms, the text goes, encrypted, into a new portion's envelope, and the portion's placeholder takes the paragraph's place. The document label reads DIFFUSION RESTREINTE – DIFFUSION OTAN – CONTIENT DES PORTIONS PLUS RESTRICTIVES. The editor's context menu offers the same action.
 
 ![The panel's confirmation, with the warning and the paragraph's text](screenshots/walkthrough/11-paragraph-protection.png)
 
 ## 12. A workbook
 
-The same scenario goes on in a workbook. Alice creates one from the `exercise-northwind-logistics.xlsx` template, which opens in ONLYOFFICE's spreadsheet editor with the same labelling panel, and gives it the base label DIFFUSION RESTREINTE. Above and below the editor, the portal's page shows the document label in its colour, the workbook's screen marking, which follows each label the panel computes.
+The same scenario goes on in a workbook. Alice creates one from the `exercise-northwind-logistics.xlsx` template, which opens in the Document Server's spreadsheet editor with the same labelling panel, and gives it the base label DIFFUSION RESTREINTE. Above and below the editor, the portal's page shows the document label in its colour, the workbook's screen marking, which follows each label the panel computes.
 
 ![The spreadsheet editor, with the labelling panel and the document label DIFFUSION RESTREINTE](screenshots/walkthrough/12-workbook-base-label.png)
 
@@ -116,7 +116,7 @@ Alice deletes the second portion: it leaves both panels, and its cells are empty
 
 ## 18. Rows already filled, protected
 
-The last two rows of supplies turn out to be for French eyes only. Alice selects them, cells already filled that a portion's insertion refuses, picks DIFFUSION RESTREINTE – SPÉCIAL FRANCE and presses **Protect the selection**. The panel shows their values as the portion will hold them, rows of tab-separated cells, and warns that they already went through ONLYOFFICE in clear: they are protected from now on only, and copies made before, such as the editor's working files of this session, keep them. Once she confirms, the values go, encrypted, into a new portion's envelope, and the rows become its placeholder: Bob's panel shows "Access denied". The editor's context menu offers the same action, as for a paragraph in [step 11](#11-a-paragraph-already-written-protected). The journal records the protection, never the values.
+The last two rows of supplies turn out to be for French eyes only. Alice selects them, cells already filled that a portion's insertion refuses, picks DIFFUSION RESTREINTE – SPÉCIAL FRANCE and presses **Protect the selection**. The panel shows their values as the portion will hold them, rows of tab-separated cells, and warns that they already went through the Document Server in clear: they are protected from now on only, and copies made before, such as the editor's working files of this session, keep them. Once she confirms, the values go, encrypted, into a new portion's envelope, and the rows become its placeholder: Bob's panel shows "Access denied". The editor's context menu offers the same action, as for a paragraph in [step 11](#11-a-paragraph-already-written-protected). The journal records the protection, never the values.
 
 ![The panel's confirmation, with the warning and the values of the two rows](screenshots/walkthrough/18-workbook-protection.png)
 
