@@ -92,17 +92,53 @@ export async function fetchLabelOfAdatp4774(xml: string): Promise<LabelView | nu
 // The attribute values an envelope carries for a label, which OpenTDF grants
 // to the clearances that allow it.
 export async function fetchLabelAttributes(policy: string, code: string): Promise<string[]> {
-  const body = await postJson(
-    `${RELAY}/policies/${encodeURIComponent(policy)}/labels/attributes`,
-    { code },
-    `The policy service gave no attributes for label ${code}`,
-  );
+  return attributeListOf(await postJson(labelAttributesUrl(policy), { code }, `The policy service gave no attributes for label ${code}`));
+}
+
+// The attribute values an envelope sealed for the label a code designates
+// carries, under the policy the code names; null when the code designates no
+// valid label, as a code a co-author wrote in clear may.
+async function fetchAttributesOfLabelCode(code: string): Promise<string[] | null> {
+  const policy = /^([^:]+):/.exec(code)?.[1];
+  if (policy === undefined) {
+    return null;
+  }
+  const response = await post(labelAttributesUrl(policy), { code });
+  if (response.status === 400 || response.status === 404 || response.status === 422) {
+    return null;
+  }
+  if (!response.ok) {
+    throw new Error(`The policy service gave no attributes for label ${code} (${response.status})`);
+  }
+  return attributeListOf(await response.json());
+}
+
+function labelAttributesUrl(policy: string): string {
+  return `${RELAY}/policies/${encodeURIComponent(policy)}/labels/attributes`;
+}
+
+function attributeListOf(body: unknown): string[] {
   const attributes: unknown = typeof body === 'object' && body !== null && 'attributes' in body ? body.attributes : null;
   if (!Array.isArray(attributes) || !attributes.every((attribute: unknown): attribute is string => typeof attribute === 'string')) {
     throw new Error('Unexpected attributes answer');
   }
   return attributes;
 }
+
+// The policy service as the reading of portions asks it about their labels.
+export interface PolicyService {
+  // The label an ADatP-4774 label designates, null when it designates no
+  // valid label.
+  readLabel(xml: string): Promise<LabelView | null>;
+  // The attribute values an envelope sealed for a label carries, null when
+  // its code designates no valid label.
+  attributesOf(code: string): Promise<string[] | null>;
+}
+
+export const policyService: PolicyService = {
+  readLabel: fetchLabelOfAdatp4774,
+  attributesOf: fetchAttributesOfLabelCode,
+};
 
 // The assertion that carries a portion's label in its envelope, but its
 // binding.

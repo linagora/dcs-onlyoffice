@@ -132,6 +132,8 @@ export function PortionBody({ reading, labelWarning }: { reading: PortionReading
       );
     case 'denied':
       return <Notice>{messages.accessDenied}</Notice>;
+    case 'mislabelled':
+      return <Notice warning>{messages.mislabelled}</Notice>;
     case 'failed':
       return <Notice warning>{messages.couldNotDecrypt(reading.reason)}</Notice>;
     case 'unencrypted':
