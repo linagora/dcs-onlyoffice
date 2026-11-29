@@ -6,9 +6,9 @@ import { field } from './json.ts';
 import { describeError } from './log.ts';
 import { messages } from './messages.ts';
 import { fetchDefaultPolicyLabels, fetchLabelOfAdatp4774, type LabelView } from './policy.ts';
-import { Notice, PortionBody, PortionMarking, shownLabelOf } from './PortionList.tsx';
+import { Notice, PortionBody, PortionMarking } from './PortionList.tsx';
 import { type StoredPortion, storedPortionOf } from './portions.ts';
-import { type PortionReading, PortionReader } from './readings.ts';
+import { type PortionReading, PortionReader, shownLabelOf } from './readings.ts';
 
 // One protected portion of a stored document, read outside the editor on its
 // portion page. The portal took the access decision on the document, and
