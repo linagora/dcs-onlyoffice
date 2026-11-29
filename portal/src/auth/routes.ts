@@ -26,9 +26,9 @@ interface CallbackQuery {
 
 export const SESSION_COOKIE = 'dcs_session';
 
-// The Document Server calls /internal from the Compose network; the proxy
-// refuses these paths from outside. The editor fetches the plugin's files
-// without credentials.
+// The Document Server calls /internal by the portal's internal address, and
+// these routes answer it alone (document-server-routes.ts). The editor
+// fetches the plugin's files without credentials.
 const PUBLIC_PATH_PREFIXES = ['/healthz', '/static/', '/plugin/', '/auth/', '/internal/'];
 
 export function registerAuth(app: FastifyInstance, deps: AuthDependencies): FastifyInstance {
