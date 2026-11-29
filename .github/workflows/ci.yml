@@ -45,7 +45,7 @@ jobs:
     needs: checks
     timeout-minutes: 90
     strategy:
-      # Each Document Server's run goes to its end, whatever the other's.
+      # Each Document Server's run goes to its end, whatever the others'.
       fail-fast: false
       matrix:
         include:
@@ -53,6 +53,9 @@ jobs:
           - document-server: euro-office
             compose-file: docker-compose.yml:docker-compose.euro-office.yml
             # It writes co-editing changes to a database inside its container.
+            database: postgresql
+          - document-server: elixiroffice
+            compose-file: docker-compose.yml:docker-compose.elixiroffice.yml
             database: postgresql
     steps:
       - uses: actions/checkout@v7
