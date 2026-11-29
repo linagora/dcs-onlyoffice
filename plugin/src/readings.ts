@@ -139,6 +139,38 @@ export class PortionReader {
   }
 }
 
+export interface LabelCheck {
+  // The label whose marking the portion shows.
+  shown: LabelView | null;
+  warning: string | null;
+}
+
+// The label whose marking a portion shows, next to it in the panel, in the
+// bubble at the cursor and on its own page, and the warning that goes with it.
+export function shownLabelOf(portion: StoredPortion, reading: PortionReading | null, labels: LabelView[]): LabelCheck {
+  const clearLabel = labels.find((candidate) => candidate.code === portion.labelCode) ?? null;
+  return labelCheck(portion, clearLabel, reading);
+}
+
+// For a reader who opened the envelope, the label bound to it prevails over
+// the label in clear, in the tag and in the part, which a co-author could have
+// changed. A binding the label authority did not sign is pointed out: anyone
+// able to read the portion could have bound another label. Labels not read yet
+// are checked at a later reading.
+function labelCheck(portion: StoredPortion, clearLabel: LabelView | null, reading: PortionReading | null): LabelCheck {
+  if (reading?.status !== 'opened' || reading.boundLabel.status === 'unchecked' || reading.partLabel.status === 'unchecked') {
+    return { shown: clearLabel, warning: null };
+  }
+  if (reading.boundLabel.status === 'invalid') {
+    return { shown: clearLabel, warning: messages.boundLabelUnreadable };
+  }
+  const bound = reading.boundLabel.label;
+  const clearCodes = [portion.labelCode, portion.partLabelCode, reading.partLabel.status === 'read' ? reading.partLabel.label.code : null];
+  const matching = clearCodes.every((code) => code === bound.code);
+  const warnings = [matching ? null : messages.labelMismatch, reading.labelSigned ? null : messages.boundLabelUnsigned].filter((warning) => warning !== null);
+  return { shown: matching ? clearLabel : bound, warning: warnings.length === 0 ? null : warnings.join(' ') };
+}
+
 function keyOf(portionId: string, envelope: string): string {
   return `${portionId}:${envelope}`;
 }

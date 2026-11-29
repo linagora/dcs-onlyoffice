@@ -33,7 +33,7 @@ import {
 } from './policy.ts';
 import { documentIdOf, reportBaseLabelChange, reportExistingContentProtection } from './portal.ts';
 import { PortionDeletionForm, PortionForm, type ProtectionOffer } from './PortionForm.tsx';
-import { PortionList, shownLabelOf } from './PortionList.tsx';
+import { PortionList } from './PortionList.tsx';
 import {
   EDITORS,
   insertPortion,
@@ -45,7 +45,7 @@ import {
   writeDocumentLabel,
   type WriteResult,
 } from './portions.ts';
-import { type PortionReading, PortionReader } from './readings.ts';
+import { type PortionReading, PortionReader, shownLabelOf } from './readings.ts';
 
 // One empty list, so that the portions' readings do not restart on every render.
 const NO_PORTIONS: StoredPortion[] = [];
