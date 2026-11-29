@@ -84,9 +84,25 @@ declare const Asc: { scope: unknown };
 
 const PLUGIN_PAGE = '/plugin/index.html';
 const BUBBLE_PAGE = '/plugin/bubble.html';
+const PLUGIN_ICON = '/plugin/resources/icon.svg';
 
 export function pluginPanel(page: Page): FrameLocator {
   return page.frameLocator('iframe[name="frameEditor"]').frameLocator(`iframe[src*="${PLUGIN_PAGE}"]`);
+}
+
+// Opens the editor's Insert tab and clicks the panel's button there, found by
+// its icon: when the tab is too wide for the window, the toolbar hides the
+// captions of its last buttons, and their names with them. The panel's
+// button on the side of the editor shows the same icon, hence the search
+// within the tab.
+export async function clickPluginToolbarButton(page: Page): Promise<void> {
+  const editor = page.frameLocator('iframe[name="frameEditor"]');
+  await editor.getByText('Insert', { exact: true }).first().click();
+  await editor
+    .getByRole('tabpanel', { name: 'Insert', exact: true })
+    .getByRole('button')
+    .filter({ has: editor.locator(`.icon[style*="${PLUGIN_ICON}"]`) })
+    .click();
 }
 
 // The portion the panel highlights, whose placeholder holds the cursor or

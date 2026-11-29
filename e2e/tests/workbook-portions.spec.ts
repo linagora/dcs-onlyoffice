@@ -3,7 +3,7 @@ import { documentLogEntries } from './support/deployment.ts';
 import { openDocument } from './support/documents.ts';
 import { expect, test } from './support/fixtures.ts';
 import { markedText } from './support/marker.ts';
-import { pluginFrame, pluginPanel, removeUserProtectedRange } from './support/plugin.ts';
+import { clickPluginToolbarButton, pluginFrame, pluginPanel, removeUserProtectedRange } from './support/plugin.ts';
 import { forceSavedXlsx, portionPageAddress, shownPortions } from './support/portions.ts';
 import {
   cellValue,
@@ -133,9 +133,7 @@ test("the spreadsheet editor's context menu and Insert tab offer to insert a pro
   await editor.getByText('Insert protected portion', { exact: true }).click();
   await expect(requested).toHaveText(CELL_INSERTION_HINT);
 
-  await editor.getByText('Insert', { exact: true }).first().click();
-  // The toolbar breaks the caption over two lines.
-  await editor.getByRole('button', { name: /^Protected\s*portion$/ }).click();
+  await clickPluginToolbarButton(page);
   await expect(requested).toHaveText(CELL_INSERTION_HINT);
 });
 
