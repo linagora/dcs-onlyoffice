@@ -1,4 +1,4 @@
-import { type BrowserContext, errors, expect, type Locator, type Page, test } from '@playwright/test';
+import { type BrowserContext, errors, expect, type Locator, type Page, type Request, test } from '@playwright/test';
 import JSZip from 'jszip';
 import { DOMAIN, PORTAL } from './deployment.ts';
 import { bubble } from './plugin.ts';
@@ -58,13 +58,59 @@ export async function openEditorsIn(context: BrowserContext, language: 'en' | 'f
         await (address === null ? route.fallback() : route.continue({ url: address }));
         return;
       }
-      // The browser follows the redirect without routing its target.
-      const response = await route.fetch({ maxRedirects: 0 });
-      const location = response.headers()['location'];
-      const address = location === undefined ? null : editorAddressIn(new URL(location, request.url()).toString(), language);
-      await route.fulfill(address === null ? { response } : { response, headers: { ...response.headers(), location: address } });
+      // The browser follows a redirect without routing its target: the form
+      // goes from its page instead, and the navigation gets the redirect,
+      // with the language when it leads to an editor page. Following it, the
+      // page's request has the portal sign that editor page's configuration
+      // once more, for the same person.
+      const sent = await sendFromPage(request);
+      await route.fulfill(
+        sent.redirectedTo === null
+          ? { status: sent.status, headers: sent.contentType === null ? {} : { 'content-type': sent.contentType }, body: sent.body }
+          : { status: 303, headers: { location: editorAddressIn(sent.redirectedTo, language) ?? sent.redirectedTo } },
+      );
     },
   );
+}
+
+interface SentRequest {
+  status: number;
+  // Where the request's redirects led, when it had any; the body is then left out.
+  redirectedTo: string | null;
+  contentType: string | null;
+  body: Buffer;
+}
+
+// Sends a request that a page made, with its body, from that page: the
+// browser resolves the stack's host names and carries the session cookie,
+// which Playwright's Node-side client does not, and follows the redirects.
+async function sendFromPage(request: Request): Promise<SentRequest> {
+  const result = await request.frame().evaluate(
+    async ({ url, method, contentType, base64 }) => {
+      const response = await fetch(url, {
+        method,
+        credentials: 'same-origin',
+        ...(contentType === null ? {} : { headers: { 'Content-Type': contentType } }),
+        body: Uint8Array.from(atob(base64), (character) => character.charCodeAt(0)),
+      });
+      if (response.redirected) {
+        return { status: response.status, redirectedTo: response.url, contentType: null, base64: '' };
+      }
+      const bytes = new Uint8Array(await response.arrayBuffer());
+      let binary = '';
+      for (let offset = 0; offset < bytes.length; offset += 0x8000) {
+        binary += String.fromCharCode(...bytes.subarray(offset, offset + 0x8000));
+      }
+      return { status: response.status, redirectedTo: null, contentType: response.headers.get('content-type'), base64: btoa(binary) };
+    },
+    {
+      url: request.url(),
+      method: request.method(),
+      contentType: await request.headerValue('content-type'),
+      base64: (request.postDataBuffer() ?? Buffer.alloc(0)).toString('base64'),
+    },
+  );
+  return { status: result.status, redirectedTo: result.redirectedTo, contentType: result.contentType, body: Buffer.from(result.base64, 'base64') };
 }
 
 // An editor page's address in a language; null for any other page, and for
