@@ -180,7 +180,7 @@ const FRENCH: Messages = {
   mislabelled: 'Non affichée. L’étiquette de cette portion ne correspond pas aux règles d’accès de son enveloppe.',
   envelopeDamaged: 'l’enveloppe enregistrée est abîmée',
   accessUndecided: 'le service de clés n’a pas pu décider si vous pouvez la lire',
-  labelUnchecked: 'le service des politiques n’a pas pu vérifier son étiquette',
+  labelUnchecked: 'le service de la politique de sécurité n’a pas pu vérifier son étiquette',
   noOpentdfPlatform: 'la configuration de l’éditeur ne désigne aucune plateforme OpenTDF',
   contextMenuEntry: 'Insérer une portion protégée',
   protectionContextMenuEntry: 'Protéger la sélection',
