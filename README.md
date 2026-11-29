@@ -174,7 +174,7 @@ flowchart LR
 
 Each public service has a host name of its own under `DOMAIN`, `dcs.localhost` by default: `portail.`, `docs.` and `tdf.`, plus `idp.` for the local identity provider. In the `standalone` profile, the local reverse proxy also answers these names inside the Compose network, so that the portal, OpenTDF and the provisioning job reach the identity provider at the address browsers use. In the hosted mode, an existing reverse proxy and an external OpenID Connect provider take the place of the `standalone` profile's services ([docs/hosting.md](docs/hosting.md)).
 
-The policy service, PostgreSQL and the local identity provider publish no port. The portal, ONLYOFFICE Docs and OpenTDF publish one port each on `BIND_ADDRESS`, loopback by default, for the reverse proxy of the hosted mode; the local reverse proxy listens on port 443 of `PROXY_BIND`. Both reverse proxies refuse the portal's `/internal/` path, which only the Document Server may call from the Compose network.
+The policy service, PostgreSQL and the local identity provider publish no port. The portal, ONLYOFFICE Docs and OpenTDF publish one port each on `BIND_ADDRESS`, loopback by default, for the reverse proxy of the hosted mode; the local reverse proxy listens on port 443 of `PROXY_BIND`. Both reverse proxies refuse the portal's `/internal/` path, which only the Document Server may call from the Compose network, and the portal answers it only to requests that name its internal address and come through no proxy.
 
 ### Stack
 
