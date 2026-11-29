@@ -22,12 +22,13 @@ type SigningKey = Parameters<CryptoService['sign']>[1];
 type Manifest = Awaited<ReturnType<ReturnType<OpenTDF['open']>['manifest']>>;
 type EnvelopeAssertion = NonNullable<Manifest['assertions']>[number];
 
-// An opened envelope gives the text and the ADatP-4774 XML of the label bound
-// to it, which the SDK has verified, and whether the label authority signed
-// that binding. A failure is worth retrying (an unreachable service) or not
-// (a damaged envelope).
+// An opened envelope gives the text, its envelope attributes, on which the KAS
+// has just released its key, the ADatP-4774 XML of the label bound to it,
+// which the SDK has verified, and whether the label authority signed that
+// binding. A failure is worth retrying (an unreachable service) or not (a
+// damaged envelope).
 export type OpenedEnvelope =
-  | { status: 'opened'; text: string; boundLabelXml: string | null; labelSigned: boolean }
+  | { status: 'opened'; text: string; attributes: string[]; boundLabelXml: string | null; labelSigned: boolean }
   | { status: 'denied' }
   | { status: 'failed'; reason: string; retry: boolean };
 
@@ -193,8 +194,13 @@ export class EnvelopeClient implements EnvelopeOpener {
         : reading,
     );
     const text = await new Response(stream).text();
-    const verified = labelAssertionOf((await stream.manifest) ?? null);
-    return { status: 'opened', text, boundLabelXml: verified?.statement.value ?? null, labelSigned: binding === 'authority' };
+    const manifest = (await stream.manifest) ?? null;
+    const attributes = manifest === null ? null : envelopeAttributesOf(manifest);
+    if (attributes === null) {
+      return { status: 'failed', reason: messages.envelopeDamaged, retry: false };
+    }
+    const verified = labelAssertionOf(manifest);
+    return { status: 'opened', text, attributes, boundLabelXml: verified?.statement.value ?? null, labelSigned: binding === 'authority' };
   }
 
   // The label authority's key, asked once, and again after a failure.
@@ -221,6 +227,19 @@ export class EnvelopeClient implements EnvelopeOpener {
 // The envelope's portion label assertion, null when it has none.
 function labelAssertionOf(manifest: Manifest | null): EnvelopeAssertion | null {
   return manifest?.assertions?.find((assertion) => assertion.id === LABEL_ASSERTION_ID && assertion.statement.schema === LABEL_NAMESPACE) ?? null;
+}
+
+// The envelope attributes, from the policy the manifest embeds in base64 JSON,
+// which the KAS checks against its binding before releasing the key; null
+// when the policy cannot be read.
+function envelopeAttributesOf(manifest: Manifest): string[] | null {
+  try {
+    const policy: unknown = JSON.parse(atob(manifest.encryptionInformation.policy));
+    const values = listField(field(policy, 'body'), 'dataAttributes').map((value) => field(value, 'attribute'));
+    return values.every((value): value is string => typeof value === 'string') ? values : null;
+  } catch {
+    return null;
+  }
 }
 
 // How the label assertion's binding is signed, as its JWS header says.

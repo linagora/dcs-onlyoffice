@@ -27,8 +27,8 @@ import {
   type LockHolder,
   fetchBaseLabelChoices,
   fetchDefaultPolicyLabels,
-  fetchLabelOfAdatp4774,
   type LabelView,
+  policyService,
 } from './policy.ts';
 import { documentIdOf, reportBaseLabelChange, reportExistingContentProtection } from './portal.ts';
 import { PortionDeletionForm, PortionForm, type ProtectionOffer } from './PortionForm.tsx';
@@ -64,7 +64,7 @@ export function Panel({ pluginReady }: PanelProps): JSX.Element {
     () =>
       envelopes.status === 'loading'
         ? null
-        : new PortionReader(envelopes.status === 'loaded' ? envelopes.value : unavailableOpener(envelopes.reason), fetchLabelOfAdatp4774),
+        : new PortionReader(envelopes.status === 'loaded' ? envelopes.value : unavailableOpener(envelopes.reason), policyService),
     [envelopes],
   );
   const { state: documentState, activePortionId, selectionChanges, rereadProblem, refresh } = useDocumentState(pluginReady);

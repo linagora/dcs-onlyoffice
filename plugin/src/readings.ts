@@ -1,44 +1,53 @@
 import type { EnvelopeOpener, OpenedEnvelope } from './envelopes.ts';
 import { logProblem } from './log.ts';
 import { messages } from './messages.ts';
-import type { LabelView } from './policy.ts';
+import type { LabelView, PolicyService } from './policy.ts';
 import { envelopeBytes, type StoredPortion } from './portions.ts';
 
 // What the panel knows of an ADatP-4774 label once the policy service has read
-// it: the label it designates, none when it designates no valid label, or
-// nothing yet when the service could not be asked.
-export type LabelReading = { status: 'read'; label: LabelView } | { status: 'invalid' } | { status: 'unchecked' };
+// it: the label it designates, or none when it designates no valid label.
+export type LabelReading = { status: 'read'; label: LabelView } | { status: 'invalid' };
 
 // What the panel can show of a portion. An opened portion comes with the label
 // bound to its envelope, whether the label authority signed that binding, and
-// the label in clear in its part.
+// the label in clear in its part. A portion whose label does not give its
+// envelope attributes is refused.
 export type PortionReading =
   | { status: 'opened'; text: string; boundLabel: LabelReading; labelSigned: boolean; partLabel: LabelReading }
   | Exclude<OpenedEnvelope, { status: 'opened' }>
+  | { status: 'mislabelled' }
   | { status: 'unencrypted'; text: string | null }
   | { status: 'unavailable' };
 
-// Reads the label an ADatP-4774 label designates, null when it designates no
-// valid label; fails when the policy service cannot be asked.
-export type LabelReader = (xml: string) => Promise<LabelView | null>;
+type Opened = Extract<OpenedEnvelope, { status: 'opened' }>;
+
+// What the reader keeps of an envelope: how it opened, or the refusal of the
+// label it was shown under.
+type KeptReading = OpenedEnvelope | { status: 'mislabelled' };
 
 // Opens each envelope once while the panel is open. What cannot change is
 // kept, keyed by the envelope itself so that a changed envelope is opened
 // again: a text, a refusal, a damaged envelope. A failure worth retrying is
-// not kept, so a later reading retries it. Labels are read once too, by their
-// XML, except when the policy service could not be asked: a later reading
-// asks again, without opening the envelope again.
+// not kept, so a later reading retries it.
+// Before a text is shown, the label shown with it is checked against its
+// envelope attributes: the bound label when it designates a valid label, the
+// label in clear otherwise. A label that gives other attribute values refuses
+// the portion until its envelope changes. Labels are read once, by their XML,
+// and their attribute values asked once, by their code. When the policy
+// service cannot be asked, the reading is a failure worth retrying: a later
+// reading asks again, without opening the envelope again.
 export class PortionReader {
   #opener: EnvelopeOpener;
-  #readLabel: LabelReader;
-  #kept = new Map<string, OpenedEnvelope>();
+  #policyService: PolicyService;
+  #kept = new Map<string, KeptReading>();
   #opening = new Map<string, Promise<OpenedEnvelope>>();
   #labels = new Map<string, LabelReading>();
+  #attributes = new Map<string, string[] | null>();
   #unreadable: ReadonlySet<string> = new Set();
 
-  constructor(opener: EnvelopeOpener, readLabel: LabelReader) {
+  constructor(opener: EnvelopeOpener, policyService: PolicyService) {
     this.#opener = opener;
-    this.#readLabel = readLabel;
+    this.#policyService = policyService;
   }
 
   async read(portion: StoredPortion): Promise<PortionReading> {
@@ -50,17 +59,16 @@ export class PortionReader {
       return { status: 'unencrypted', text: content.text };
     }
     const key = keyOf(portion.id, content.envelope);
-    const opened = this.#kept.get(key) ?? (await (this.#opening.get(key) ?? this.#open(key, content.envelope)));
-    if (opened.status !== 'opened') {
-      return opened;
+    const kept = this.#kept.get(key) ?? (await (this.#opening.get(key) ?? this.#open(key, content.envelope)));
+    if (kept.status !== 'opened') {
+      return kept;
     }
-    const [boundLabel, partLabel] = await Promise.all([this.#labelOf(opened.boundLabelXml), this.#labelOf(portion.partLabelXml)]);
-    // Opened as a revocation came, or before its bound label could be read.
-    if (boundLabel.status === 'read' && this.#unreadable.has(boundLabel.label.code)) {
-      this.#kept.set(key, { status: 'denied' });
-      return { status: 'denied' };
+    try {
+      return await this.#checked(key, portion, kept);
+    } catch (error: unknown) {
+      logProblem('Checking a portion label', error);
+      return { status: 'failed', reason: messages.labelUnchecked, retry: true };
     }
-    return { status: 'opened', text: opened.text, boundLabel, labelSigned: opened.labelSigned, partLabel };
   }
 
   // Forgets the texts of portions whose bound labels are among `unreadable`,
@@ -69,8 +77,8 @@ export class PortionReader {
   // OpenTDF would refuse them now.
   forget(unreadable: ReadonlySet<string>): void {
     this.#unreadable = unreadable;
-    for (const [key, opened] of this.#kept) {
-      const bound = this.#boundLabelOf(opened);
+    for (const [key, kept] of this.#kept) {
+      const bound = this.#boundLabelOf(kept);
       if (bound?.status === 'read' && unreadable.has(bound.label.code)) {
         this.#kept.set(key, { status: 'denied' });
       }
@@ -79,8 +87,8 @@ export class PortionReader {
 
   // The codes of the labels bound to the texts the panel read.
   boundLabelCodes(): string[] {
-    return [...this.#kept.values()].flatMap((opened) => {
-      const bound = this.#boundLabelOf(opened);
+    return [...this.#kept.values()].flatMap((kept) => {
+      const bound = this.#boundLabelOf(kept);
       return bound?.status === 'read' ? [bound.label.code] : [];
     });
   }
@@ -93,6 +101,23 @@ export class PortionReader {
         this.#kept.delete(key);
       }
     }
+  }
+
+  // The reading of an opened envelope, once the label it would be shown under
+  // is checked against its envelope attributes.
+  async #checked(key: string, portion: StoredPortion, opened: Opened): Promise<PortionReading> {
+    const [boundLabel, partLabel] = await Promise.all([this.#labelOf(opened.boundLabelXml), this.#labelOf(portion.partLabelXml)]);
+    const shownCode = boundLabel.status === 'read' ? boundLabel.label.code : portion.labelCode;
+    if (!givesEnvelopeAttributes(await this.#attributesOf(shownCode), opened.attributes)) {
+      this.#kept.set(key, { status: 'mislabelled' });
+      return { status: 'mislabelled' };
+    }
+    // Opened as a revocation came, or before its bound label could be read.
+    if (boundLabel.status === 'read' && this.#unreadable.has(boundLabel.label.code)) {
+      this.#kept.set(key, { status: 'denied' });
+      return { status: 'denied' };
+    }
+    return { status: 'opened', text: opened.text, boundLabel, labelSigned: opened.labelSigned, partLabel };
   }
 
   async #open(key: string, envelope: string): Promise<OpenedEnvelope> {
@@ -115,8 +140,8 @@ export class PortionReader {
   }
 
   // The reading of the label bound to an opened envelope, null until read.
-  #boundLabelOf(opened: OpenedEnvelope): LabelReading | null {
-    return opened.status === 'opened' && opened.boundLabelXml !== null ? (this.#labels.get(opened.boundLabelXml) ?? null) : null;
+  #boundLabelOf(kept: KeptReading): LabelReading | null {
+    return kept.status === 'opened' && kept.boundLabelXml !== null ? (this.#labels.get(kept.boundLabelXml) ?? null) : null;
   }
 
   async #labelOf(xml: string | null): Promise<LabelReading> {
@@ -127,16 +152,33 @@ export class PortionReader {
     if (known !== undefined) {
       return known;
     }
-    try {
-      const label = await this.#readLabel(xml);
-      const reading: LabelReading = label === null ? { status: 'invalid' } : { status: 'read', label };
-      this.#labels.set(xml, reading);
-      return reading;
-    } catch (error: unknown) {
-      logProblem('Reading a label', error);
-      return { status: 'unchecked' };
-    }
+    const label = await this.#policyService.readLabel(xml);
+    const reading: LabelReading = label === null ? { status: 'invalid' } : { status: 'read', label };
+    this.#labels.set(xml, reading);
+    return reading;
   }
+
+  // The attribute values of the label a code designates, null for none.
+  async #attributesOf(code: string): Promise<string[] | null> {
+    const known = this.#attributes.get(code);
+    if (known !== undefined) {
+      return known;
+    }
+    const attributes = await this.#policyService.attributesOf(code);
+    this.#attributes.set(code, attributes);
+    return attributes;
+  }
+}
+
+// Whether a label's attribute values are the envelope attributes, in any
+// order.
+function givesEnvelopeAttributes(labelAttributes: string[] | null, envelopeAttributes: string[]): boolean {
+  if (labelAttributes === null) {
+    return false;
+  }
+  const given = new Set(labelAttributes);
+  const expected = new Set(envelopeAttributes);
+  return given.size === expected.size && [...given].every((attribute) => expected.has(attribute));
 }
 
 // What a portion shows of its label, next to it in the panel, in the bubble at
@@ -150,11 +192,11 @@ export interface ShownLabel {
 // For a reader who opened the envelope, the label bound to it prevails over
 // the label in clear, in the tag and in the part, which a co-author could have
 // changed. A binding the label authority did not sign is pointed out: anyone
-// able to read the portion could have bound another label. Labels not read yet
-// are checked at a later reading.
+// able to read the portion could have bound another label with the same
+// attribute values.
 export function shownLabelOf(portion: StoredPortion, reading: PortionReading | null, labels: LabelView[]): ShownLabel {
   const clearLabel = labels.find((candidate) => candidate.code === portion.labelCode) ?? null;
-  if (reading?.status !== 'opened' || reading.boundLabel.status === 'unchecked' || reading.partLabel.status === 'unchecked') {
+  if (reading?.status !== 'opened') {
     return { label: clearLabel, warning: null };
   }
   if (reading.boundLabel.status === 'invalid') {

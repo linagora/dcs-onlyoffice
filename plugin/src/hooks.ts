@@ -357,11 +357,9 @@ function sameState(left: DocumentState, right: DocumentState): boolean {
   return JSON.stringify(left) === JSON.stringify(right);
 }
 
-// A failure worth retrying, or a label the policy service could not read yet.
+// A failure worth retrying, among which a label the policy service could not
+// check yet.
 function needsRetry(reading: PortionReading): boolean {
-  if (reading.status === 'opened') {
-    return reading.boundLabel.status === 'unchecked' || reading.partLabel.status === 'unchecked';
-  }
   return reading.status === 'failed' && reading.retry;
 }
 

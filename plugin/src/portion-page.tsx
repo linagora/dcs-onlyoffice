@@ -5,7 +5,7 @@ import { EnvelopeClient } from './envelopes.ts';
 import { field } from './json.ts';
 import { describeError } from './log.ts';
 import { messages } from './messages.ts';
-import { fetchDefaultPolicyLabels, fetchLabelOfAdatp4774, type LabelView } from './policy.ts';
+import { fetchDefaultPolicyLabels, type LabelView, policyService } from './policy.ts';
 import { Notice, PortionBody, PortionMarking } from './PortionList.tsx';
 import { type StoredPortion, storedPortionOf } from './portions.ts';
 import { type PortionReading, PortionReader, shownLabelOf } from './readings.ts';
@@ -47,7 +47,7 @@ async function readPortion({ documentId, portionId, opentdfUrl }: PortionPageSet
     return { status: 'failed', reason: 'unexpected portion answer' };
   }
   const portion = storedPortionOf(portionId, placeholderLabelCode, part);
-  const reader = new PortionReader(new EnvelopeClient(opentdfUrl), fetchLabelOfAdatp4774);
+  const reader = new PortionReader(new EnvelopeClient(opentdfUrl), policyService);
   const [labels, reading] = await Promise.all([fetchDefaultPolicyLabels(), reader.read(portion)]);
   return { status: 'read', portion, reading, labels };
 }
