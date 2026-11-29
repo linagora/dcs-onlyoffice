@@ -5,8 +5,8 @@ import { labelOfXml } from './support/docx.ts';
 import {
   envelopeManifest,
   envelopeWithLabelBoundByAuthority,
+  envelopeWithLabelBoundByOwnKey,
   envelopeWithoutLabelAssertion,
-  envelopeWithRelabelledAssertion,
   labelBindingOf,
 } from './support/envelopes.ts';
 import { expect, test } from './support/fixtures.ts';
@@ -200,9 +200,9 @@ test('an envelope moved under a lower label shows the label bound to it, with a 
     ]);
 });
 
-// Whoever can read a portion holds its envelope's key, not the label
-// authority's: an envelope whose label they bound again, with a key of their
-// own that the binding names, does not open.
+// Anyone able to edit a document can bind a portion's label again with a key
+// of their own: an envelope whose binding names that key does not open, since
+// the SDK would check the binding with it.
 test('an envelope whose label was bound again with a key it names does not open', async ({ page }) => {
   const source = await openNewDocument(page, 'exercise-northwind.docx');
   await insertPortion(page, { marking: SPECIAL_FRANCE, text: markedText('Fictional relabelled paragraph') });
@@ -213,7 +213,7 @@ test('an envelope whose label was bound again with a key it names does not open'
   await openNewDocument(page, 'exercise-northwind.docx');
   const frame = await pluginFrame(page);
   const labelXml = await labelXmlOf(frame, 'DEMO-FR', 'DEMO-FR:2');
-  const envelope = await envelopeWithRelabelledAssertion(part.content, labelXml);
+  const envelope = await envelopeWithLabelBoundByOwnKey(part.content, labelXml, 'naming the key');
   // Only the key is wrong: the binding covers the relabelled assertion.
   expect(await labelBindingOf(envelope, deploymentSetting('BINDING_SIGNING_CERTIFICATE'))).toEqual({
     header: { alg: 'ES256', jwk: expect.any(Object) },
@@ -226,6 +226,29 @@ test('an envelope whose label was bound again with a key it names does not open'
   const panel = pluginPanel(page);
   await expect(panel.getByTestId('portion-notice')).toHaveText(['Could not decrypt (the stored envelope is damaged).']);
   await expect(panel.getByTestId('portion-text')).toHaveCount(0);
+});
+
+// Under a header that names no key, as the label authority's does, the
+// binding is one that no key the label authority publishes verifies: the
+// portion opens with the warning, its label giving the envelope attributes.
+test('an envelope whose label was bound again with a key the label authority does not publish opens with a warning', async ({ page }) => {
+  const secret = markedText('Fictional paragraph bound with an unknown key');
+  const sealed = await documentWithPortion(page, { marking: SPECIAL_FRANCE, text: secret });
+  await openNewDocument(page, 'exercise-northwind.docx');
+  const frame = await pluginFrame(page);
+  const labelXml = await labelXmlOf(frame, 'DEMO-FR', 'DEMO-FR:2/1.1');
+  const envelope = await envelopeWithLabelBoundByOwnKey(sealed.envelope, labelXml, 'naming no key');
+  expect(await labelBindingOf(envelope, deploymentSetting('BINDING_SIGNING_CERTIFICATE'))).toEqual({
+    header: { alg: 'ES256' },
+    signedWith: false,
+    coversAssertion: true,
+  });
+
+  await insertEnvelope(frame, { labelCode: 'DEMO-FR:2/1.1', labelXml, placeholder: `${SPECIAL_FRANCE} – protected portion`, envelope });
+
+  await expect
+    .poll(() => shownPortions(page))
+    .toEqual([{ marking: SPECIAL_FRANCE, text: secret, notice: "The label authority did not sign the label bound to this portion's envelope." }]);
 });
 
 // The label authority signs a bound label without seeing the envelope: a

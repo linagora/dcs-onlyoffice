@@ -74,14 +74,15 @@ export async function labelBindingOf(envelope: string, certificate: string): Pro
 }
 
 // The envelope, as base64 ZTDF, whose label assertion holds another label,
-// bound again as someone able to read the portion could: with a key of their
-// own, which the JWS header names.
-export async function envelopeWithRelabelledAssertion(envelope: string, labelXml: string): Promise<string> {
+// bound again as anyone able to edit the file could: with an ES256 key of
+// their own, which the label authority does not publish, under a JWS header
+// that names that key, or that names no key, as the label authority's does.
+export async function envelopeWithLabelBoundByOwnKey(envelope: string, labelXml: string, header: 'naming the key' | 'naming no key'): Promise<string> {
   return relabelledEnvelope(envelope, labelXml, async (_assertion, payload) => {
     const { privateKey, publicKey } = generateKeyPairSync('ec', { namedCurve: 'P-256' });
-    const header = base64urlJson({ alg: 'ES256', jwk: publicKey.export({ format: 'jwk' }) });
-    const signature = sign('sha256', Buffer.from(`${header}.${payload}`), { key: privateKey, dsaEncoding: 'ieee-p1363' }).toString('base64url');
-    return `${header}.${payload}.${signature}`;
+    const encodedHeader = base64urlJson(header === 'naming the key' ? { alg: 'ES256', jwk: publicKey.export({ format: 'jwk' }) } : { alg: 'ES256' });
+    const signature = sign('sha256', Buffer.from(`${encodedHeader}.${payload}`), { key: privateKey, dsaEncoding: 'ieee-p1363' }).toString('base64url');
+    return `${encodedHeader}.${payload}.${signature}`;
   });
 }
 
