@@ -62,10 +62,11 @@ jobs:
           cache-from: type=gha,scope=${{ matrix.component }}
           cache-to: type=gha,mode=max,scope=${{ matrix.component }}
 
-  # main names the images of the last merge, once all five are published.
-  # Promotions run one at a time, and only while the commit is still the
-  # branch's head: a run that ends late, or that runs again, leaves main to
-  # the newer commit.
+  # main names the images of the head of main, once all five are published.
+  # Promotions run one at a time, and each one moves main to the head,
+  # whichever run it belongs to: a waiting promotion gives way to the next
+  # one to arrive, which may be an older run's, and a run that ends late, or
+  # that runs again, never takes main back to its own commit.
   promote:
     name: Tag the images main
     needs: publish
@@ -75,31 +76,27 @@ jobs:
       group: images-main-tag
       cancel-in-progress: false
     steps:
-      - name: Check that the commit is still the head of main
-        id: head
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          head=$(gh api "repos/$GITHUB_REPOSITORY/commits/main" --jq .sha)
-          if [ "$head" = "$GITHUB_SHA" ]; then
-            echo "current=true" >> "$GITHUB_OUTPUT"
-          else
-            echo "main has moved on to $head: its own run tags its images"
-            echo "current=false" >> "$GITHUB_OUTPUT"
-          fi
-      - if: steps.head.outputs.current == 'true'
-        uses: docker/setup-buildx-action@v4
-      - if: steps.head.outputs.current == 'true'
-        uses: docker/login-action@v4
+      - uses: docker/setup-buildx-action@v4
+      - uses: docker/login-action@v4
         with:
           registry: ghcr.io
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
-      # The components of the publish job.
-      - if: steps.head.outputs.current == 'true'
-        name: Point main at the commit's images
+      - name: Point main at the images of the head of main
+        env:
+          GH_TOKEN: ${{ github.token }}
+          # The components of the publish job.
+          COMPONENTS: onlyoffice portal policy opentdf init
         run: |
-          for component in onlyoffice portal policy opentdf init; do
+          head=$(gh api "repos/$GITHUB_REPOSITORY/commits/main" --jq .sha)
+          tag="sha-${head::7}"
+          for component in $COMPONENTS; do
+            if ! docker buildx imagetools inspect "ghcr.io/$GITHUB_REPOSITORY/$component:$tag" > /dev/null; then
+              echo "$component:$tag is not published: main stays where it is until all the images of $head are"
+              exit 0
+            fi
+          done
+          for component in $COMPONENTS; do
             image="ghcr.io/$GITHUB_REPOSITORY/$component"
-            docker buildx imagetools create --tag "$image:main" "$image:sha-${GITHUB_SHA::7}"
+            docker buildx imagetools create --tag "$image:main" "$image:$tag"
           done
