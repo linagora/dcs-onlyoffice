@@ -3,7 +3,8 @@
 # helm lint --strict with the settings it requires and network policies, for
 # each Document Server, and the Document Server's manifest holds the image,
 # the folders, the startup probe and the memory of the one it names. The
-# folders are those of deploy/docker-compose*.yml, written out here.
+# folders are those of deploy/docker-compose*.yml, written out here; their
+# volumes start with what the image holds there, as Docker's do.
 #
 # Requires helm.
 #
@@ -71,6 +72,8 @@ holds "image: ghcr.io/linagora/dcs-onlyoffice/onlyoffice:sha-0000000" \
   "mountPath: /var/www/onlyoffice/Data" \
   "mountPath: /var/log/onlyoffice" \
   "mountPath: /etc/onlyoffice/documentserver/local-production-linux.json" \
+  "copy /var/www/onlyoffice/Data /seed/data" \
+  "copy /var/log/onlyoffice /seed/logs" \
   "memory: 2Gi"
 starts "pgrep -f 'xargs tail -[F]' > /dev/null && curl -fsS http://localhost/healthcheck | grep -q true"
 
@@ -81,6 +84,8 @@ holds "image: ghcr.io/linagora/dcs-onlyoffice/euro-office:sha-0000000" \
   "mountPath: /var/www/euro-office/Data" \
   "mountPath: /var/log/euro-office" \
   "mountPath: /etc/euro-office/documentserver/local-production-linux.json" \
+  "copy /var/www/euro-office/Data /seed/data" \
+  "copy /var/log/euro-office /seed/logs" \
   "memory: 3Gi"
 lacks /var/www/onlyoffice /var/log/onlyoffice /etc/onlyoffice "memory: 2Gi"
 starts "curl -fsS http://localhost/healthcheck | grep -q true"
