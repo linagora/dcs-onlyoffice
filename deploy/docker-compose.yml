@@ -58,6 +58,7 @@ services:
       OIDC_CLIENT_ID: ${OIDC_CLIENT_ID:?set OIDC_CLIENT_ID in .env}
       OIDC_CLIENT_SECRET: ${OIDC_CLIENT_SECRET:?set OIDC_CLIENT_SECRET in .env}
       OIDC_SCOPES: ${OIDC_SCOPES:-openid profile email}
+      ADMINISTRATORS_GROUP: ${ADMINISTRATORS_GROUP:-dcs-maquette-admin}
       # Trusts the standalone proxy's certificates for server-to-server calls.
       NODE_EXTRA_CA_CERTS: /pki/public/ca.crt
       POLICY_INTERNAL_URL: http://policy:3001
@@ -103,6 +104,7 @@ services:
       ROLLUP_RULE: ${ROLLUP_RULE:-clear-parts}
       PORTION_LOCK_LEASE_SECONDS: ${PORTION_LOCK_LEASE_SECONDS:-300}
       LABEL_MAPPING_FILE: ${LABEL_MAPPING_FILE:-}
+      ADMINISTRATORS_GROUP: ${ADMINISTRATORS_GROUP:-dcs-maquette-admin}
       DIRECTORY_DB_HOST: postgres
       DIRECTORY_DB_NAME: opentdf
       DIRECTORY_DB_USER: dcs_directory
@@ -143,8 +145,8 @@ services:
       POLICY_URL: http://policy:3001
       OPENTDF_URL: http://opentdf:8080
       OIDC_ISSUER: ${OIDC_ISSUER:?set OIDC_ISSUER in .env}
-      # OpenTDF makes this client an administrator (deploy/opentdf/opentdf.yaml).
-      PROVISIONER_CLIENT_ID: dcs-provisioner
+      # OpenTDF makes this client an administrator (deploy/opentdf/start.sh).
+      PROVISIONER_CLIENT_ID: ${PROVISIONER_CLIENT_ID:-dcs-provisioner}
       PROVISIONER_CLIENT_SECRET: ${OPENTDF_PROVISIONER_CLIENT_SECRET:?set OPENTDF_PROVISIONER_CLIENT_SECRET in .env}
       # The address the plugin allows, which new envelopes name for their key.
       KAS_URI: *kas-uri
@@ -225,6 +227,11 @@ services:
       OPENTDF_SERVER_AUTH_ISSUER: ${OIDC_ISSUER:?set OIDC_ISSUER in .env}
       OPENTDF_SERVER_AUTH_AUDIENCE: ${OIDC_AUDIENCE:-https://tdf.${DOMAIN}}
       OPENTDF_SERVER_CORS_ALLOWEDORIGINS: https://portail.${DOMAIN}
+      # The groups and the client that the image's start script gives
+      # OpenTDF's roles (deploy/opentdf/start.sh).
+      ADMINISTRATORS_GROUP: ${ADMINISTRATORS_GROUP:-dcs-maquette-admin}
+      USERS_GROUP: ${USERS_GROUP:-dcs-maquette}
+      PROVISIONER_CLIENT_ID: ${PROVISIONER_CLIENT_ID:-dcs-provisioner}
       # Extra trust anchors for a private CA; the image's public bundle stays.
       SSL_CERT_DIR: /etc/opentdf/ca
     volumes:

@@ -2,7 +2,9 @@
 # clearances from the clearance directory.
 # Environment variables only override keys present in this file: the issuer,
 # audience, allowed origin, database passwords, KAS root key and KAS address
-# below are placeholders that docker-compose.yml overrides.
+# below are placeholders that docker-compose.yml overrides, and the extension
+# of the authorization policy one that the image's start script (start.sh)
+# overrides.
 
 logger:
   level: info
@@ -101,17 +103,9 @@ server:
       groups_claim: groups
       # LemonLDAP::NG access tokens carry client_id, not azp.
       client_id_claim: client_id
-      # Appended to the built-in policy. The group names are those registered
-      # at the corporate SSO. dcs-provisioner is only allowed the client
-      # credentials grant: no person can hold its tokens. The built-in policy
-      # also gives roles to the groups opentdf-admin and opentdf-standard,
-      # which the deny lines take back: only this stack's groups get a role.
-      extension: |
-        g, role:dcs-maquette-admin, role:admin
-        g, role:dcs-maquette, role:standard
-        g, client:dcs-provisioner, role:admin
-        p, role:opentdf-admin, *, *, deny
-        p, role:opentdf-standard, *, *, deny
+      # Appended to the built-in policy: start.sh writes it with the groups
+      # and the provisioning client that the deployment's IdP registers.
+      extension: placeholder
   cors:
     enabled: true
     allowedorigins:
