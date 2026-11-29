@@ -290,7 +290,7 @@ The demo policy is [`deploy/spif/demo-fr.spif.xml`](deploy/spif/demo-fr.spif.xml
 | Command | Scope |
 | --- | --- |
 | `pnpm typecheck` | Type checks of every package |
-| `pnpm test` | Policy service API tests, in process with `node:test`: no stack needed |
+| `pnpm test` | Policy service API tests and tests of the panel's reading of portions, in process with `node:test`: no stack needed |
 | `pnpm e2e` | End-to-end tests with [Playwright](https://playwright.dev) against the running `standalone` stack, on Chromium; the browser-specific checks also run on Firefox |
 | `pnpm --filter @dcs/e2e search-document-server` | After the end-to-end tests: no portion text among the Document Server's working files, where the canaries must be found |
 | `pnpm --filter @dcs/e2e check-internal-route` | The portal's internal route serves a document only to a Document Server token for that document |
@@ -298,14 +298,14 @@ The demo policy is [`deploy/spif/demo-fr.spif.xml`](deploy/spif/demo-fr.spif.xml
 
 Install the browsers once with `pnpm --filter @dcs/e2e exec playwright install chromium firefox`. The end-to-end tests need the `standalone` stack running, on the `DOMAIN` of `deploy/.env`, and no hosts file: under `.localhost`, their browsers resolve the host names by themselves, which the tests thus check; under another domain, the test configuration leads the names to the local reverse proxy.
 
-The CI runs the type checks and the API tests, then starts the `standalone` stack and checks, in order: that provisioning OpenTDF again changes nothing; that OpenTDF connects with a database role that cannot reach the clearance directory; the portal's internal route; the end-to-end tests, on Chromium and Firefox; the Document Server's working files, searched for portion texts; and that the database setup hands the platform's objects over to its role, ignoring what that role plants in its search path.
+The CI runs the type checks, the API tests and the plugin's tests, then starts the `standalone` stack and checks, in order: that provisioning OpenTDF again changes nothing; that OpenTDF connects with a database role that cannot reach the clearance directory; the portal's internal route; the end-to-end tests, on Chromium and Firefox; the Document Server's working files, searched for portion texts; and that the database setup hands the platform's objects over to its role, ignoring what that role plants in its search path.
 
 ## Repository layout
 
 | Path | Content |
 | --- | --- |
 | [`portal/`](portal) | Host portal: sign-in, documents, editor configuration, relays, clearance administration page |
-| [`plugin/`](plugin) | ONLYOFFICE labelling plugin: panel and bubble, and the build of the OpenTDF web SDK it uses |
+| [`plugin/`](plugin) | ONLYOFFICE labelling plugin: panel and bubble, the build of the OpenTDF web SDK it uses, and the tests of its reading of portions |
 | [`policy/`](policy) | Policy service and its API tests, and the OpenTDF provisioning job |
 | [`e2e/`](e2e) | Playwright end-to-end tests, the searches of the Document Server, the README's screenshot captures |
 | [`deploy/`](deploy) | Docker Compose stack, proxies, local IdP, OpenTDF configuration, PostgreSQL setup, demo SPIF, clearances and documents |

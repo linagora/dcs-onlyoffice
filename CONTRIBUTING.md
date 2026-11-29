@@ -33,14 +33,14 @@ Run them before asking for a review. The end-to-end tests and the two scripts af
 
 ```sh
 pnpm typecheck    # every package
-pnpm test         # policy service API tests, no stack needed
+pnpm test         # policy service API tests and the panel's reading of portions, no stack needed
 pnpm e2e          # end-to-end tests against the running stack
 pnpm --filter @dcs/e2e search-document-server   # then: no portion text among ONLYOFFICE's working files
 pnpm --filter @dcs/e2e check-internal-route     # the Document Server's route serves a document to its own token only
 pnpm --filter @dcs/e2e demo                     # the demo replayed, with a video of each person
 ```
 
-The CI runs the type checks, the API tests and the end-to-end tests on Chromium and Firefox, searches the Document Server's working files for portion texts, then replays the demo; it must pass.
+The CI runs the type checks, the API tests, the plugin's tests and the end-to-end tests on Chromium and Firefox, searches the Document Server's working files for portion texts, then replays the demo; it must pass.
 
 - **Browsers.** The end-to-end suite runs on Chromium. Tests of browser-specific behaviour carry the `@cross-browser` tag, and also run on Firefox.
 - **Screenshots.** When a page shown in the README or the demo's walkthrough changes, refresh the screenshots with `pnpm --filter @dcs/e2e captures`, which takes both; the header of [`e2e/captures/captures.spec.ts`](e2e/captures/captures.spec.ts) says which stack it expects. The walkthrough and the replay of the demo play one scenario, [`e2e/demo/scenario.ts`](e2e/demo/scenario.ts): a change to the demo goes there.
@@ -70,7 +70,7 @@ TypeScript is strict. Node.js strips types without transforming code, so only er
 
 ### Tests
 
-- **Two public seams.** Tests check behaviour through the policy service's HTTP API, in process with `node:test`, and through the whole stack in the browser, with Playwright. Internals are not tested directly.
+- **Three public seams.** Tests check behaviour through the policy service's HTTP API, in process with `node:test`; through the panel's reading of portions, the portion reader and the label a reading shows, with `node:test` too and fakes of OpenTDF and of the policy service, the systems it reaches; and through the whole stack in the browser, with Playwright. Internals are not tested directly.
 - **The stack itself.** Besides these seams, end-to-end tests may act on the stack through `docker compose` in `deploy`: to make the clearance directory unreadable to OpenTDF, as an outage would, then restart the policy service, which restores its grants; to restart the policy service with other signing settings than `deploy/.env` gives, as a change of key or a revocation list would, then with those of `deploy/.env` again; to check that the role with which the portal keeps the journal can neither change nor delete an entry; to change a clearance in the clearance directory itself, as a change made outside the administration page; to store a file in the portal's storage, as someone with access to it could; and to read the portal's log, where the portal writes the journal too.
 - **Portion texts.** One check looks further, because keeping portion texts out of ONLYOFFICE is what the project guarantees first: every portion text a test writes carries a marker (`e2e/tests/support/marker.ts`), and after the end-to-end suite a script searches the Document Server's working files for it.
 - **Independent expected values.** Expected values come from the standards, the SPIF or a reference implementation, never recomputed the way the code computes them.
