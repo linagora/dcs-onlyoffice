@@ -1,0 +1,68 @@
+name: Images
+
+# Publishes the stack's images on each merge to main, tagged with the commit
+# that built them, so that a deployment pulls the images of a known commit.
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+# Runs one after the other, so that the main tag follows the last merge.
+concurrency:
+  group: images-${{ github.ref }}
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+  packages: write
+
+jobs:
+  publish:
+    name: Publish ${{ matrix.component }}
+    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - component: onlyoffice
+            context: deploy/onlyoffice
+            file: deploy/onlyoffice/Dockerfile
+          - component: portal
+            context: .
+            file: portal/Dockerfile
+          # Also runs the OpenTDF provisioning job.
+          - component: policy
+            context: .
+            file: policy/Dockerfile
+          - component: opentdf
+            context: deploy/opentdf
+            file: deploy/opentdf/Dockerfile
+          - component: init
+            context: deploy/init
+            file: deploy/init/Dockerfile
+    steps:
+      - uses: actions/checkout@v7
+      - uses: docker/setup-buildx-action@v4
+      - uses: docker/login-action@v4
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - id: meta
+        uses: docker/metadata-action@v6
+        with:
+          images: ghcr.io/${{ github.repository }}/${{ matrix.component }}
+          # sha-<short hash>, and main for the last merge.
+          tags: |
+            type=sha
+            type=raw,value=main,enable={{is_default_branch}}
+      - uses: docker/build-push-action@v7
+        with:
+          context: ${{ matrix.context }}
+          file: ${{ matrix.file }}
+          platforms: linux/amd64
+          push: true
+          tags: ${{ steps.meta.outputs.tags }}
+          labels: ${{ steps.meta.outputs.labels }}
+          cache-from: type=gha,scope=${{ matrix.component }}
+          cache-to: type=gha,mode=max,scope=${{ matrix.component }}
