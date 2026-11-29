@@ -176,7 +176,7 @@ export async function fetchLabelAssertionKey(): Promise<string> {
 }
 
 // The bytes of base64url text without padding, null for any other text.
-export function base64urlBytes(text: string): Uint8Array | null {
+export function base64urlBytes(text: string): Uint8Array<ArrayBuffer> | null {
   if (!/^[A-Za-z0-9_-]*$/.test(text) || text.length % 4 === 1) {
     return null;
   }

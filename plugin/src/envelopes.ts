@@ -22,13 +22,24 @@ type SigningKey = Parameters<CryptoService['sign']>[1];
 type Manifest = Awaited<ReturnType<ReturnType<OpenTDF['open']>['manifest']>>;
 type EnvelopeAssertion = NonNullable<Manifest['assertions']>[number];
 
+// How a label was bound to its envelope: by the label authority, with the key
+// it publishes; under the envelope's own key, as the envelopes sealed before
+// were; or with an ES256 key the label authority does not publish, which
+// leaves the label unverified.
+export type LabelBinding = 'label-authority' | 'envelope-key' | 'unverified';
+
+// The label bound to an opened envelope: its ADatP-4774 XML, and how it was
+// bound.
+export interface BoundLabel {
+  xml: string;
+  binding: LabelBinding;
+}
+
 // An opened envelope gives the text, its envelope attributes, on which the KAS
-// has just released its key, the ADatP-4774 XML of the label bound to it,
-// which the SDK has verified, and whether the label authority signed that
-// binding. A failure is worth retrying (an unreachable service) or not (a
-// damaged envelope).
+// has just released its key, and the label bound to it, if any. A failure is
+// worth retrying (an unreachable service) or not (a damaged envelope).
 export type OpenedEnvelope =
-  | { status: 'opened'; text: string; attributes: string[]; boundLabelXml: string | null; labelSigned: boolean }
+  | { status: 'opened'; text: string; attributes: string[]; boundLabel: BoundLabel | null }
   | { status: 'denied' }
   | { status: 'failed'; reason: string; retry: boolean };
 
@@ -49,15 +60,17 @@ export interface EnvelopeOpener {
 const LABEL_NAMESPACE = 'urn:nato:stanag:4774:confidentialitymetadatalabel:1:0';
 const LABEL_ASSERTION_ID = 'portion-label';
 
-// The JWS headers of a label assertion's binding the panel accepts: the label
-// authority's ES256 signature, which names no key, so that the reader checks
-// it with the authority's key alone; and the HMAC under the envelope's own
-// key, of the envelopes sealed before, which anyone able to read the portion
-// could compute again for another label.
-const AUTHORITY_SIGNED = '{"alg":"ES256"}';
-const CONTENT_KEY_SIGNED = '{"alg":"HS256"}';
+// The JWS headers of a label assertion's binding the panel accepts: an ES256
+// signature that names no key, as the label authority writes it, so that the
+// reader checks it with the label authority's key alone; and the HMAC under
+// the envelope's own key, of the envelopes sealed before, which anyone able to
+// read the portion could compute again for another label. Any other header,
+// one that names a key above all, makes a damaged envelope: the SDK would
+// check the binding with the key the header names (DSPX-1561).
+const ES256_HEADER = '{"alg":"ES256"}';
+const HS256_HEADER = '{"alg":"HS256"}';
 
-type LabelBinding = 'authority' | 'content-key' | 'unaccepted';
+type BindingHeader = 'ES256' | 'HS256' | 'unaccepted';
 
 // A key request that never answers must not hold a portion forever.
 const OPEN_TIMEOUT_MS = 30_000;
@@ -174,24 +187,32 @@ export class EnvelopeClient implements EnvelopeOpener {
     }
   }
 
-  // The SDK checks every assertion's binding while it decrypts: the label's
-  // with the label authority's key when the authority signed it, so that only
-  // the authority can have bound that label to the envelope, and with the
-  // envelope's key for the envelopes sealed before. Each reading has a client
-  // of its own, whose interceptor records only its KAS answers; with DPoP off,
-  // the SDK then generates a request-signing key per reading.
+  // Before asking the KAS for the key, the panel tells the label's binding from
+  // its JWS header, and checks an ES256 binding with the label authority's
+  // key, so that an opening asks the KAS once. The SDK then checks every
+  // assertion's binding while it decrypts: the label's with the label
+  // authority's key when that key verified it, so that only the label
+  // authority can have bound that label to the envelope, and with the
+  // envelope's key for the envelopes sealed before. An ES256 binding that the
+  // label authority's key does not verify is not checked: its label stands
+  // unverified, and the reader decides on it against the envelope attributes.
+  // Each reading has a client of its own, whose interceptor records only its
+  // KAS answers; with DPoP off, the SDK then generates a request-signing key
+  // per reading.
   async #read(envelope: Uint8Array, record: RewrapRecord): Promise<OpenedEnvelope> {
     const client = this.#newClient([relayThroughPortal, recordRewrapAnswers(record)], authorityCheckingCrypto(this.#webCrypto));
     const reading = { source: { type: 'buffer', location: envelope }, allowedKASEndpoints: [this.#kasUrl] } satisfies ReadOptions;
     const label = labelAssertionOf(await client.open(reading).manifest());
-    const binding = label === null ? null : labelBindingOf(label);
-    if (binding === 'unaccepted') {
+    const header = label === null ? null : bindingHeaderOf(label);
+    if (header === 'unaccepted') {
       return { status: 'failed', reason: messages.envelopeDamaged, retry: false };
     }
+    const labelAuthorityKey = label !== null && header === 'ES256' ? await this.#labelAuthorityKeyVerifying(label) : null;
+    const binding: LabelBinding = labelAuthorityKey !== null ? 'label-authority' : header === 'ES256' ? 'unverified' : 'envelope-key';
     const stream = await client.read(
-      binding === 'authority'
-        ? { ...reading, assertionVerificationKeys: { Keys: { [LABEL_ASSERTION_ID]: { alg: 'ES256', key: await this.#labelAuthorityKey() } } } }
-        : reading,
+      labelAuthorityKey === null
+        ? { ...reading, noVerify: binding === 'unverified' }
+        : { ...reading, assertionVerificationKeys: { Keys: { [LABEL_ASSERTION_ID]: { alg: 'ES256', key: labelAuthorityKey } } } },
     );
     const text = await new Response(stream).text();
     const manifest = (await stream.manifest) ?? null;
@@ -199,8 +220,15 @@ export class EnvelopeClient implements EnvelopeOpener {
     if (attributes === null) {
       return { status: 'failed', reason: messages.envelopeDamaged, retry: false };
     }
-    const verified = labelAssertionOf(manifest);
-    return { status: 'opened', text, attributes, boundLabelXml: verified?.statement.value ?? null, labelSigned: binding === 'authority' };
+    const bound = labelAssertionOf(manifest);
+    return { status: 'opened', text, attributes, boundLabel: bound === null ? null : { xml: bound.statement.value, binding } };
+  }
+
+  // The label authority's key, when it verifies the ES256 binding of a label
+  // assertion; null when it does not.
+  async #labelAuthorityKeyVerifying(assertion: EnvelopeAssertion): Promise<string | null> {
+    const key = await this.#labelAuthorityKey();
+    return (await signedWith(assertion.binding.signature, key)) ? key : null;
   }
 
   // The label authority's key, asked once, and again after a failure.
@@ -243,14 +271,32 @@ function envelopeAttributesOf(manifest: Manifest): string[] | null {
 }
 
 // How the label assertion's binding is signed, as its JWS header says.
-function labelBindingOf(assertion: EnvelopeAssertion): LabelBinding {
+function bindingHeaderOf(assertion: EnvelopeAssertion): BindingHeader {
   const [encodedHeader] = assertion.binding.signature.split('.');
   const header = base64urlBytes(encodedHeader ?? '');
   const text = header === null ? null : new TextDecoder().decode(header);
-  if (text === AUTHORITY_SIGNED) {
-    return 'authority';
+  if (text === ES256_HEADER) {
+    return 'ES256';
   }
-  return text === CONTENT_KEY_SIGNED ? 'content-key' : 'unaccepted';
+  return text === HS256_HEADER ? 'HS256' : 'unaccepted';
+}
+
+// Whether the key of a PEM public key made an ES256 binding, a JWS whose
+// signature is R || S (RFC 7518, section 3.4).
+async function signedWith(jws: string, publicKey: string): Promise<boolean> {
+  const [header = '', payload = '', encodedSignature = ''] = jws.split('.');
+  const signature = base64urlBytes(encodedSignature);
+  if (signature === null || signature.length !== 64) {
+    return false;
+  }
+  const key = await crypto.subtle.importKey('spki', derOfPem(publicKey), { name: 'ECDSA', namedCurve: 'P-256' }, false, ['verify']);
+  return crypto.subtle.verify({ name: 'ECDSA', hash: 'SHA-256' }, key, signature, new TextEncoder().encode(`${header}.${payload}`));
+}
+
+// The DER bytes that a PEM block holds.
+function derOfPem(pem: string): Uint8Array<ArrayBuffer> {
+  const binary = atob(pem.replace(/-----[A-Z ]+-----/g, '').replace(/\s/g, ''));
+  return Uint8Array.from(binary, (character) => character.charCodeAt(0));
 }
 
 // The web crypto service, checking ES256 signatures given as JWS carries them,

@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
-import type { EnvelopeOpener, OpenedEnvelope } from '../src/envelopes.ts';
+import type { BoundLabel, EnvelopeOpener, LabelBinding, OpenedEnvelope } from '../src/envelopes.ts';
 import type { LabelView, PolicyService } from '../src/policy.ts';
 import type { StoredPortion } from '../src/portions.ts';
 import { PortionReader, type ShownLabel, shownLabelOf } from '../src/readings.ts';
@@ -105,10 +105,16 @@ function newReader(): { reader: PortionReader; openTdf: FakeOpenTdf; policyServi
 }
 
 // An envelope sealed for a label, whose attribute values it carries, as
-// OpenTDF opens it: with the label bound to it, if any, and whether the label
-// authority signed that binding.
-function opened(sealedFor: DemoLabel, boundLabelXml: string | null, labelSigned: boolean): Extract<OpenedEnvelope, { status: 'opened' }> {
-  return { status: 'opened', text: TEXT, attributes: sealedFor.attributes, boundLabelXml, labelSigned };
+// OpenTDF opens it, with the label bound to it, if any.
+function opened(sealedFor: DemoLabel, boundLabel: BoundLabel | null): Extract<OpenedEnvelope, { status: 'opened' }> {
+  return { status: 'opened', text: TEXT, attributes: sealedFor.attributes, boundLabel };
+}
+
+// A label, given by its ADatP-4774 XML, bound to an envelope: by the label
+// authority, under the envelope's own key, or with a key the label authority
+// does not publish.
+function boundBy(binding: LabelBinding, xml: string): BoundLabel {
+  return { xml, binding };
 }
 
 // A protected portion, whose label in clear is the same in its tag and in its
@@ -144,7 +150,7 @@ describe("the panel's reading of portions", () => {
   });
 
   it('shows the label bound to an envelope, when it is the label in clear, without a warning', async () => {
-    assert.deepEqual(await shownOnceOpened(storedPortion(SPECIAL_FRANCE), opened(SPECIAL_FRANCE, SPECIAL_FRANCE.xml, true)), {
+    assert.deepEqual(await shownOnceOpened(storedPortion(SPECIAL_FRANCE), opened(SPECIAL_FRANCE, boundBy('label-authority', SPECIAL_FRANCE.xml))), {
       label: SPECIAL_FRANCE.view,
       warning: null,
     });
@@ -158,7 +164,7 @@ describe("the panel's reading of portions", () => {
   ];
   for (const [place, portion] of changesInClear) {
     it(`shows the label bound to an envelope, with a warning, when the label in clear differs in ${place}`, async () => {
-      assert.deepEqual(await shownOnceOpened(portion, opened(SPECIAL_FRANCE, SPECIAL_FRANCE.xml, true)), {
+      assert.deepEqual(await shownOnceOpened(portion, opened(SPECIAL_FRANCE, boundBy('label-authority', SPECIAL_FRANCE.xml))), {
         label: SPECIAL_FRANCE.view,
         warning: LABEL_MISMATCH,
       });
@@ -166,28 +172,36 @@ describe("the panel's reading of portions", () => {
   }
 
   it('shows the label in clear, with a warning, when no label is bound to the envelope', async () => {
-    assert.deepEqual(await shownOnceOpened(storedPortion(SPECIAL_FRANCE), opened(SPECIAL_FRANCE, null, false)), {
+    assert.deepEqual(await shownOnceOpened(storedPortion(SPECIAL_FRANCE), opened(SPECIAL_FRANCE, null)), {
       label: SPECIAL_FRANCE.view,
       warning: "The label bound to this portion's envelope cannot be read.",
     });
   });
 
   it('shows the label in clear, with a warning, when the label bound to the envelope designates no valid label', async () => {
-    assert.deepEqual(await shownOnceOpened(storedPortion(SPECIAL_FRANCE), opened(SPECIAL_FRANCE, NO_LABEL_XML, true)), {
+    assert.deepEqual(await shownOnceOpened(storedPortion(SPECIAL_FRANCE), opened(SPECIAL_FRANCE, boundBy('label-authority', NO_LABEL_XML))), {
       label: SPECIAL_FRANCE.view,
       warning: "The label bound to this portion's envelope cannot be read.",
     });
   });
 
-  it('points out a label bound to the envelope that the label authority did not sign', async () => {
-    assert.deepEqual(await shownOnceOpened(storedPortion(SPECIAL_FRANCE), opened(SPECIAL_FRANCE, SPECIAL_FRANCE.xml, false)), {
-      label: SPECIAL_FRANCE.view,
-      warning: "The label authority did not sign the label bound to this portion's envelope: anyone able to read the portion could have changed it.",
+  // Bindings that the label authority did not sign: the HMAC of the envelopes
+  // sealed before, and an ES256 signature no key it publishes verifies.
+  const unsignedBindings: [string, LabelBinding][] = [
+    ["under the envelope's own key", 'envelope-key'],
+    ['with a key the label authority does not publish', 'unverified'],
+  ];
+  for (const [how, binding] of unsignedBindings) {
+    it(`points out a label bound to the envelope ${how}, which the label authority did not sign`, async () => {
+      assert.deepEqual(await shownOnceOpened(storedPortion(SPECIAL_FRANCE), opened(SPECIAL_FRANCE, boundBy(binding, SPECIAL_FRANCE.xml))), {
+        label: SPECIAL_FRANCE.view,
+        warning: "The label authority did not sign the label bound to this portion's envelope.",
+      });
     });
-  });
+  }
 
   it('opens a portion whose envelope carries the attribute values of its label in another order', async () => {
-    const reordered: OpenedEnvelope = { ...opened(SPECIAL_FRANCE, SPECIAL_FRANCE.xml, true), attributes: [...SPECIAL_FRANCE.attributes].reverse() };
+    const reordered: OpenedEnvelope = { ...opened(SPECIAL_FRANCE, boundBy('label-authority', SPECIAL_FRANCE.xml)), attributes: [...SPECIAL_FRANCE.attributes].reverse() };
 
     assert.deepEqual(await shownOnceOpened(storedPortion(SPECIAL_FRANCE), reordered), { label: SPECIAL_FRANCE.view, warning: null });
   });
@@ -195,9 +209,10 @@ describe("the panel's reading of portions", () => {
   // A label lower than the one the envelope was sealed for, which someone
   // unable to open the envelope may have bound to it, or put in clear.
   const lowerLabels: [string, OpenedEnvelope][] = [
-    ['the label the label authority bound to its envelope', opened(SPECIAL_FRANCE, DIFFUSION_RESTREINTE.xml, true)],
-    ["the label bound to its envelope under the envelope's own key", opened(SPECIAL_FRANCE, DIFFUSION_RESTREINTE.xml, false)],
-    ['its label in clear, with no label bound to its envelope', opened(SPECIAL_FRANCE, null, false)],
+    ['the label the label authority bound to its envelope', opened(SPECIAL_FRANCE, boundBy('label-authority', DIFFUSION_RESTREINTE.xml))],
+    ["the label bound to its envelope under the envelope's own key", opened(SPECIAL_FRANCE, boundBy('envelope-key', DIFFUSION_RESTREINTE.xml))],
+    ['the label bound to its envelope with a key the label authority does not publish', opened(SPECIAL_FRANCE, boundBy('unverified', DIFFUSION_RESTREINTE.xml))],
+    ['its label in clear, with no label bound to its envelope', opened(SPECIAL_FRANCE, null)],
   ];
   for (const [label, opening] of lowerLabels) {
     it(`refuses a portion when ${label} gives other attribute values than the envelope's`, async () => {
@@ -210,14 +225,14 @@ describe("the panel's reading of portions", () => {
 
   it('refuses a portion whose label in clear designates no valid label, when no label is bound to its envelope', async () => {
     const { reader, openTdf } = newReader();
-    openTdf.answer(ENVELOPE, opened(SPECIAL_FRANCE, null, false));
+    openTdf.answer(ENVELOPE, opened(SPECIAL_FRANCE, null));
 
     assert.deepEqual(await reader.read({ ...storedPortion(SPECIAL_FRANCE), labelCode: 'DEMO-FR:9' }), { status: 'mislabelled' });
   });
 
   it('hides the text until the policy service can check its label', async () => {
     const { reader, openTdf, policyService } = newReader();
-    openTdf.answer(ENVELOPE, opened(SPECIAL_FRANCE, SPECIAL_FRANCE.xml, true));
+    openTdf.answer(ENVELOPE, opened(SPECIAL_FRANCE, boundBy('label-authority', SPECIAL_FRANCE.xml)));
     const portion = storedPortion(DIFFUSION_RESTREINTE);
 
     policyService.answering = false;
@@ -236,7 +251,7 @@ describe("the panel's reading of portions", () => {
 
   it('asks the policy service about a label once, for portions read at the same time', async () => {
     const { reader, openTdf, policyService } = newReader();
-    openTdf.answer(ENVELOPE, opened(SPECIAL_FRANCE, SPECIAL_FRANCE.xml, true));
+    openTdf.answer(ENVELOPE, opened(SPECIAL_FRANCE, boundBy('label-authority', SPECIAL_FRANCE.xml)));
     const portions = ['portion-1', 'portion-2', 'portion-3'].map((id) => ({ ...storedPortion(SPECIAL_FRANCE), id }));
 
     const readings = await Promise.all(portions.map((portion) => reader.read(portion)));
@@ -250,7 +265,7 @@ describe("the panel's reading of portions", () => {
 
   it('opens an envelope again at the next reading when its opening is worth retrying', async () => {
     const { reader, openTdf } = newReader();
-    openTdf.answer(ENVELOPE, { status: 'failed', reason: 'The key service did not answer', retry: true }, opened(SPECIAL_FRANCE, SPECIAL_FRANCE.xml, true));
+    openTdf.answer(ENVELOPE, { status: 'failed', reason: 'The key service did not answer', retry: true }, opened(SPECIAL_FRANCE, boundBy('label-authority', SPECIAL_FRANCE.xml)));
     const portion = storedPortion(SPECIAL_FRANCE);
 
     const first = await reader.read(portion);
@@ -261,7 +276,7 @@ describe("the panel's reading of portions", () => {
 
   it('keeps a failure that a new opening would not change', async () => {
     const { reader, openTdf } = newReader();
-    openTdf.answer(ENVELOPE, { status: 'failed', reason: 'the stored envelope is damaged', retry: false }, opened(SPECIAL_FRANCE, SPECIAL_FRANCE.xml, true));
+    openTdf.answer(ENVELOPE, { status: 'failed', reason: 'the stored envelope is damaged', retry: false }, opened(SPECIAL_FRANCE, boundBy('label-authority', SPECIAL_FRANCE.xml)));
     const portion = storedPortion(SPECIAL_FRANCE);
 
     const first = await reader.read(portion);
@@ -272,8 +287,8 @@ describe("the panel's reading of portions", () => {
 
   it('keeps a refusal until the envelope changes', async () => {
     const { reader, openTdf } = newReader();
-    openTdf.answer(ENVELOPE, { status: 'denied' }, opened(SPECIAL_FRANCE, SPECIAL_FRANCE.xml, true));
-    openTdf.answer(CHANGED_ENVELOPE, opened(SPECIAL_FRANCE, SPECIAL_FRANCE.xml, true));
+    openTdf.answer(ENVELOPE, { status: 'denied' }, opened(SPECIAL_FRANCE, boundBy('label-authority', SPECIAL_FRANCE.xml)));
+    openTdf.answer(CHANGED_ENVELOPE, opened(SPECIAL_FRANCE, boundBy('label-authority', SPECIAL_FRANCE.xml)));
 
     const first = await reader.read(storedPortion(SPECIAL_FRANCE));
     const second = await reader.read(storedPortion(SPECIAL_FRANCE));
@@ -284,7 +299,7 @@ describe("the panel's reading of portions", () => {
 
   it('keeps a text it opened until the envelope changes', async () => {
     const { reader, openTdf } = newReader();
-    openTdf.answer(ENVELOPE, opened(SPECIAL_FRANCE, SPECIAL_FRANCE.xml, true), { status: 'denied' });
+    openTdf.answer(ENVELOPE, opened(SPECIAL_FRANCE, boundBy('label-authority', SPECIAL_FRANCE.xml)), { status: 'denied' });
     openTdf.answer(CHANGED_ENVELOPE, { status: 'denied' });
 
     const first = await reader.read(storedPortion(SPECIAL_FRANCE));
@@ -296,8 +311,8 @@ describe("the panel's reading of portions", () => {
 
   it('keeps the refusal of a label that does not give the envelope attributes until the envelope changes', async () => {
     const { reader, openTdf } = newReader();
-    openTdf.answer(ENVELOPE, opened(SPECIAL_FRANCE, null, false), opened(SPECIAL_FRANCE, SPECIAL_FRANCE.xml, true));
-    openTdf.answer(CHANGED_ENVELOPE, opened(SPECIAL_FRANCE, SPECIAL_FRANCE.xml, true));
+    openTdf.answer(ENVELOPE, opened(SPECIAL_FRANCE, null), opened(SPECIAL_FRANCE, boundBy('label-authority', SPECIAL_FRANCE.xml)));
+    openTdf.answer(CHANGED_ENVELOPE, opened(SPECIAL_FRANCE, boundBy('label-authority', SPECIAL_FRANCE.xml)));
 
     const lowered = await reader.read(storedPortion(DIFFUSION_RESTREINTE));
     const restored = await reader.read(storedPortion(SPECIAL_FRANCE));
