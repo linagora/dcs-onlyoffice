@@ -16,7 +16,10 @@ import { tracesIn } from '../tests/support/traces.ts';
 // ONLYOFFICE Docs runs no database: it keeps co-editing changes in memory and
 // writes them, with the saved file, in zip archives, which the search opens.
 // Euro-Office, a fork of it, runs PostgreSQL, Redis and RabbitMQ inside its
-// container, and writes the changes to the database.
+// container. It writes the changes to the database, and deletes them once the
+// portal has the saved file; PostgreSQL compresses the longer ones in its
+// files, where the search cannot read them. So CI has the database log every
+// statement that changes data, values included, and the search reads the log.
 const WORKING_FOLDERS = new Map<string, string[]>([
   ['onlyoffice', ['/var/lib/onlyoffice', '/var/www/onlyoffice/Data', '/var/log/onlyoffice', '/tmp']],
   [
@@ -24,6 +27,10 @@ const WORKING_FOLDERS = new Map<string, string[]>([
     ['/var/lib/euro-office', '/var/www/euro-office/Data', '/var/log/euro-office', '/var/lib/postgresql', '/var/log/postgresql', '/var/lib/redis', '/var/lib/rabbitmq', '/tmp'],
   ],
 ]);
+// Among the working folders of a Document Server that runs PostgreSQL, the
+// database's log must hold a canary, as the other folders must: otherwise the
+// search cannot see what reaches the database.
+const DATABASE_LOG_FOLDER = '/var/log/postgresql';
 const COMPOSE_DIRECTORY = new URL('../../deploy/', import.meta.url);
 // The Document Server saves a document 5 s after its last editor leaves.
 const SAVE_DELAY_MS = 15_000;
@@ -66,11 +73,18 @@ try {
     canariesByFolder.set(folder, canaries);
   }
   const canaryCount = [...canariesByFolder.values()].reduce((sum, canaries) => sum + canaries, 0);
+  // Undefined when the Document Server runs no database.
+  const inDatabaseLog = canariesByFolder.get(DATABASE_LOG_FOLDER);
   if (leaks.length > 0) {
     process.stderr.write(`Portion texts reached the Document Server:\n${leaks.join('\n')}\n`);
     process.exitCode = 1;
-  } else if (canaryCount === 0) {
+  } else if (canaryCount - (inDatabaseLog ?? 0) === 0) {
     process.stderr.write('No canary among the working files: run the end-to-end suite first, or the search cannot see what it looks for.\n');
+    process.exitCode = 1;
+  } else if (inDatabaseLog === 0) {
+    process.stderr.write(
+      `No canary in ${DATABASE_LOG_FOLDER}: have the database log the statements that change data before the end-to-end suite, as CI does, or the search cannot see what reaches it.\n`,
+    );
     process.exitCode = 1;
   } else {
     const byFolder = [...canariesByFolder].map(([folder, canaries]) => `${folder} ${canaries}`);
