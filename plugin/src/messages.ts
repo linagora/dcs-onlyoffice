@@ -190,8 +190,9 @@ const FRENCH: Messages = {
 const MESSAGES: Record<Language, Messages> = { en: ENGLISH, fr: FRENCH };
 
 // The editor opens the panel's page with its own language in the `lang`
-// query parameter, for example fr-FR. Any language but French gets English.
-export const language: Language = languageOf(new URLSearchParams(window.location.search).get('lang'));
+// query parameter, for example fr-FR. Any language but French gets English,
+// as outside a browser, where the plugin's tests run.
+export const language: Language = languageOf(typeof window === 'undefined' ? null : new URLSearchParams(window.location.search).get('lang'));
 
 export const messages: Messages = MESSAGES[language];
 
