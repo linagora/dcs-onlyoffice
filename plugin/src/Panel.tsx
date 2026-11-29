@@ -303,7 +303,7 @@ function bubbleContentOf(portion: StoredPortion, reading: PortionReading | null,
   }
   const shown = shownLabelOf(portion, reading, labels);
   return {
-    marking: shown.shown?.marking ?? { text: portion.labelCode, color: null },
+    marking: shown.label?.marking ?? { text: portion.labelCode, color: null },
     text,
     warning: reading.status === 'unencrypted' ? messages.notEncrypted : shown.warning,
   };

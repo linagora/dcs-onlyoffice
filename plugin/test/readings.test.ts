@@ -107,7 +107,7 @@ describe("the panel's reading of portions", () => {
 
     const reading = await reader.read(portion);
 
-    assert.deepEqual(shownLabelOf(portion, reading, POLICY_LABELS), { shown: SPECIAL_FRANCE, warning: null });
+    assert.deepEqual(shownLabelOf(portion, reading, POLICY_LABELS), { label: SPECIAL_FRANCE, warning: null });
   });
 
   it('shows the label bound to an envelope over a label in clear that differs, with a warning', async () => {
@@ -120,7 +120,7 @@ describe("the panel's reading of portions", () => {
     const reading = await reader.read(portion);
 
     assert.deepEqual(shownLabelOf(portion, reading, POLICY_LABELS), {
-      shown: SPECIAL_FRANCE,
+      label: SPECIAL_FRANCE,
       warning: "The label in clear does not match the label bound to this portion's envelope, shown above.",
     });
   });
@@ -135,7 +135,7 @@ describe("the panel's reading of portions", () => {
     const reading = await reader.read(portion);
 
     assert.deepEqual(shownLabelOf(portion, reading, POLICY_LABELS), {
-      shown: SPECIAL_FRANCE,
+      label: SPECIAL_FRANCE,
       warning: "The label bound to this portion's envelope cannot be read.",
     });
   });
@@ -150,7 +150,7 @@ describe("the panel's reading of portions", () => {
     const reading = await reader.read(portion);
 
     assert.deepEqual(shownLabelOf(portion, reading, POLICY_LABELS), {
-      shown: SPECIAL_FRANCE,
+      label: SPECIAL_FRANCE,
       warning: "The label bound to this portion's envelope cannot be read.",
     });
   });
@@ -165,7 +165,7 @@ describe("the panel's reading of portions", () => {
     const reading = await reader.read(portion);
 
     assert.deepEqual(shownLabelOf(portion, reading, POLICY_LABELS), {
-      shown: SPECIAL_FRANCE,
+      label: SPECIAL_FRANCE,
       warning: "The label authority did not sign the label bound to this portion's envelope: anyone able to read the portion could have changed it.",
     });
   });
@@ -186,8 +186,8 @@ describe("the panel's reading of portions", () => {
     assert.deepEqual(
       [unchecked, checked],
       [
-        { shown: DIFFUSION_RESTREINTE, warning: null },
-        { shown: SPECIAL_FRANCE, warning: "The label in clear does not match the label bound to this portion's envelope, shown above." },
+        { label: DIFFUSION_RESTREINTE, warning: null },
+        { label: SPECIAL_FRANCE, warning: "The label in clear does not match the label bound to this portion's envelope, shown above." },
       ],
     );
   });

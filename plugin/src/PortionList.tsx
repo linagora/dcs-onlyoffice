@@ -44,15 +44,15 @@ export function PortionList({
         <ul class="portion-list">
           {portions.map((portion) => {
             const reading = readings.get(portion.id) ?? null;
-            const check = shownLabelOf(portion, reading, labels);
-            const label = check.shown;
+            const shown = shownLabelOf(portion, reading, labels);
+            const label = shown.label;
             const notice = notices.get(portion.id) ?? null;
             const opened = reading?.status === 'opened' ? reading : null;
             const editing = editForm !== null && editForm.portionId === portion.id;
             // A portion whose label in clear differs from its bound label keeps
             // its warning until its labels agree again.
             const editable =
-              onEditRequest !== null && opened !== null && label !== null && check.warning === null && !lockedByOthers.has(portion.id);
+              onEditRequest !== null && opened !== null && label !== null && shown.warning === null && !lockedByOthers.has(portion.id);
             return (
               <li
                 key={portion.id}
@@ -69,7 +69,7 @@ export function PortionList({
                   }}
                 >
                   <PortionMarking label={label} labelCode={portion.labelCode} />
-                  <PortionBody reading={reading} labelWarning={check.warning} />
+                  <PortionBody reading={reading} labelWarning={shown.warning} />
                 </button>
                 {notice !== null && (
                   <p class="portion-notice warning" data-testid="portion-status">
