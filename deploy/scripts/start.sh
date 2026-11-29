@@ -28,7 +28,7 @@ case ",$(setting COMPOSE_PROFILES)," in
     exit 1 ;;
 esac
 
-# ONLYOFFICE Docs takes a few minutes to become healthy on a first start.
+# The Document Server takes a few minutes to become healthy on a first start.
 docker compose up -d --build --wait --wait-timeout 900
 
 DOMAIN=$(setting DOMAIN)
@@ -43,7 +43,7 @@ cat <<END
 The stack is up.
 
   Portal                   https://portail.$DOMAIN
-  ONLYOFFICE Docs          https://docs.$DOMAIN
+  Document Server          https://docs.$DOMAIN
   OpenTDF platform         https://tdf.$DOMAIN
   Local identity provider  https://idp.$DOMAIN
 

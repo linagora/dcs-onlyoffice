@@ -40,10 +40,20 @@ jobs:
           shellcheck deploy/helm/reset.sh
 
   e2e:
-    name: End-to-end tests
+    name: End-to-end tests (${{ matrix.document-server }})
     runs-on: ubuntu-24.04
     needs: checks
     timeout-minutes: 90
+    strategy:
+      # Each Document Server's run goes to its end, whatever the other's.
+      fail-fast: false
+      matrix:
+        include:
+          - document-server: onlyoffice
+          - document-server: euro-office
+            compose-file: docker-compose.yml:docker-compose.euro-office.yml
+            # It writes co-editing changes to a database inside its container.
+            database: postgresql
     steps:
       - uses: actions/checkout@v7
       - uses: pnpm/action-setup@v6
@@ -54,8 +64,25 @@ jobs:
       - run: pnpm install --frozen-lockfile
       - name: Install xmlsec1
         run: sudo apt-get update && sudo apt-get install -y --no-install-recommends xmlsec1
+      # For every later Compose command of the job, all run from deploy.
+      - name: Run the stack on the Document Server's Compose override
+        if: ${{ matrix.compose-file }}
+        run: echo "COMPOSE_FILE=${{ matrix.compose-file }}" >> "$GITHUB_ENV"
       - name: Start the stack in one command, from the fresh checkout
         run: deploy/scripts/start.sh
+      # The database compresses the longer co-editing changes in its files, out
+      # of the search's sight: it logs every statement that changes data, values
+      # included, for the search. In CI only, since the log holds the documents'
+      # text: the step first checks that, as the stack runs it, the database
+      # logs no statement.
+      - name: Log what reaches the Document Server's database
+        if: ${{ matrix.database == 'postgresql' }}
+        working-directory: deploy
+        run: |
+          set -o pipefail
+          docker compose exec -T onlyoffice su postgres -c "psql -X -qAt -c 'SHOW log_statement'" | tee /dev/stderr | grep -qx none
+          docker compose exec -T onlyoffice su postgres -c "psql -X -qAt -v ON_ERROR_STOP=1 -c \"ALTER SYSTEM SET log_statement = 'mod'\" -c 'SELECT pg_reload_conf()'" \
+            | tee /dev/stderr | grep -qx t
       - name: Check that provisioning OpenTDF again changes nothing
         working-directory: deploy
         run: |
@@ -88,7 +115,7 @@ jobs:
       - uses: actions/upload-artifact@v7
         if: ${{ !cancelled() }}
         with:
-          name: demo-videos
+          name: demo-videos-${{ matrix.document-server }}
           path: |
             e2e/test-results/demo/*/alice.webm
             e2e/test-results/demo/*/bob.webm
@@ -134,7 +161,7 @@ jobs:
       - uses: actions/upload-artifact@v7
         if: always()
         with:
-          name: e2e-results
+          name: e2e-results-${{ matrix.document-server }}
           path: |
             e2e/playwright-report
             e2e/test-results
