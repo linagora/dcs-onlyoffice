@@ -15,10 +15,8 @@ const VERTICAL_PADDING = 30;
 // The editor's click event comes before the cursor's move out of a portion.
 const REOPEN_DELAY_MS = 250;
 // The window follows the cursor once it stops moving on screen, as when the
-// document scrolls. The cursor also moves as the window opens: those moves
-// are ignored.
+// document scrolls.
 const SETTLE_MS = 300;
-const OPENING_MOVES_MS = 600;
 // As it ends each of the panel's commands, as when the panel rereads the
 // document every few seconds, the editor places its cursor again and reports
 // a move, a few tens of milliseconds after its answer, even when the cursor
@@ -36,7 +34,6 @@ export class PortionBubble {
   #content: BubbleContent | null = null;
   // Escape closes the window until the next click in the portion.
   #dismissed = false;
-  #openedAt = 0;
   #settling: ReturnType<typeof setTimeout> | null = null;
   // The command answer whose reported move was ignored.
   #ignoredAnswerAt: number | null = null;
@@ -100,8 +97,11 @@ export class PortionBubble {
     this.#close();
   }
 
+  // Even just after the window opened, a move is the cursor's: the editor
+  // reports none as it shows the window or gives the focus back to the
+  // document.
   #followCursor(): void {
-    if (this.#content === null || this.#dismissed || Date.now() - this.#openedAt < OPENING_MOVES_MS) {
+    if (this.#content === null || this.#dismissed) {
       return;
     }
     const answeredAt = lastCommandAnswerAt();
@@ -139,7 +139,6 @@ export class PortionBubble {
     };
     this.#window = opened;
     this.#channel = channel;
-    this.#openedAt = Date.now();
     opened.show({
       url: 'bubble.html',
       description: messages.bubbleTitle,

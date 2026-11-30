@@ -1,4 +1,4 @@
-import type { Page } from '@playwright/test';
+import type { Locator, Page } from '@playwright/test';
 import { DEMO_ACCOUNTS, signedInPage } from './support/accounts.ts';
 import { openDocument, openNewDocument } from './support/documents.ts';
 import { expect, test } from './support/fixtures.ts';
@@ -62,8 +62,10 @@ test('the portion that holds the cursor is shown next to it, to its readers only
   await bob.context().close();
 });
 
-// The panel rereads the document every 3 seconds through an editor command,
-// after which the editor reports a cursor move even when the cursor stays.
+// The bubble opens once, as the cursor enters the portion. The editor reports
+// no move as the window opens, but reports one after each of its commands,
+// even when the cursor stays, and the panel rereads the document every 3
+// seconds through a command.
 test('the bubble stays open while the cursor stays in the portion', async ({ page }) => {
   await openNewDocument(page, 'exercise-northwind.docx');
   const secret = markedText('Fictional paragraph shown without a blink');
@@ -71,36 +73,66 @@ test('the bubble stays open while the cursor stays in the portion', async ({ pag
   const openings = watchBubbleOpenings(page);
   await moveCursorIntoPortion(page);
   await expect(bubble(page).getByTestId('bubble-text')).toHaveText(secret);
-  const opened = openings.length;
-  expect(opened).toBeGreaterThan(0);
 
   // Two rereads of the document.
   await page.waitForTimeout(7_000);
 
-  expect(openings).toHaveLength(opened);
+  expect(openings).toHaveLength(1);
   await expect(bubble(page).getByTestId('bubble-text')).toHaveText(secret);
 });
 
+// The document's cursor: an element the editor draws, and hides in place as
+// it blinks, so that it keeps its position.
+function documentCursor(page: Page): Locator {
+  return page.frameLocator('iframe[name="frameEditor"]').locator('#id_target_cursor');
+}
+
+// How far below the document's cursor the bubble sits, or null while either
+// has no position.
+async function bubbleOffset(page: Page): Promise<number | null> {
+  const bubbleBox = await bubble(page).owner().boundingBox();
+  const cursorBox = await documentCursor(page).boundingBox();
+  return bubbleBox === null || cursorBox === null ? null : bubbleBox.y - cursorBox.y;
+}
+
 // A window stays where it opened: the bubble follows the cursor by opening
-// again where the cursor stops.
+// again where the cursor stops, however long the document pauses between two
+// notches of the wheel, even when it scrolls again just after the bubble
+// opened again.
 test('the bubble follows the cursor as the document scrolls', async ({ page }) => {
   await openNewDocument(page, 'exercise-northwind.docx');
   const secret = markedText('Fictional paragraph followed as the page scrolls');
   await insertPortion(page, { marking: SPECIAL_FRANCE, text: secret });
   await moveCursorIntoPortion(page);
   await expect(bubble(page).getByTestId('bubble-text')).toHaveText(secret);
-  const before = await bubble(page).owner().boundingBox();
-  if (before === null) {
-    throw new Error('The bubble has no position');
+  await expect.poll(() => bubbleOffset(page)).not.toBeNull();
+  const offsetBefore = await bubbleOffset(page);
+  const cursorBefore = await documentCursor(page).boundingBox();
+  if (offsetBefore === null || cursorBefore === null) {
+    throw new Error('The cursor or the bubble has no position');
   }
 
-  // The editor scrolls about 45 pixels for each notch of the wheel.
-  await page.mouse.move(500, 400);
-  for (let notches = 0; notches < 3; notches += 1) {
+  // The wheel turns left of the cursor, off the bubble's path: over the
+  // bubble, it would scroll the bubble's page instead of the document. The
+  // bubble opens again 300 ms after a notch (the plugin's SETTLE_MS): the last
+  // notch comes just after.
+  await page.mouse.move(cursorBefore.x - 40, cursorBefore.y);
+  await page.mouse.wheel(0, 100);
+  for (const pause of [0, 1_000, 400]) {
+    await page.waitForTimeout(pause);
     await page.mouse.wheel(0, 100);
-    await page.waitForTimeout(100);
   }
 
-  await expect.poll(async () => (await bubble(page).owner().boundingBox())?.y ?? Number.POSITIVE_INFINITY).toBeLessThan(before.y - 60);
+  // The editor scrolls about 45 pixels for each notch of the wheel, and draws
+  // its cursor where the last notch left it within a second. A poll retries
+  // while a position is null.
+  await page.waitForTimeout(1_000);
+  await expect.poll(async () => (await documentCursor(page).boundingBox())?.y ?? null).toBeLessThan(cursorBefore.y - 120);
+  await expect
+    .poll(async () => {
+      const offset = await bubbleOffset(page);
+      return offset === null ? null : Math.abs(offset - offsetBefore);
+    })
+    .toBeLessThanOrEqual(1);
   await expect(bubble(page).getByTestId('bubble-text')).toHaveText(secret);
 });
