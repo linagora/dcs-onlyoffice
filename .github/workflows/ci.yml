@@ -38,6 +38,65 @@ jobs:
           deploy/helm/check.sh
           shellcheck deploy/helm/reset.sh deploy/helm/check.sh
 
+  # What the rendering cannot show, such as volumes that start empty on a
+  # cluster where Docker fills them: the chart installs on a throwaway kind
+  # cluster, with the Document Server's image that the change builds, until
+  # the Document Server is ready. The other images are not loaded, so their
+  # pods do not start.
+  chart:
+    name: Chart installation (${{ matrix.document-server }})
+    runs-on: ubuntu-24.04
+    needs: checks
+    timeout-minutes: 45
+    strategy:
+      # Each installation goes to its end, whatever the others'.
+      fail-fast: false
+      matrix:
+        include:
+          - document-server: onlyoffice
+          - document-server: euro-office
+            compose-file: docker-compose.yml:docker-compose.euro-office.yml
+          - document-server: elixiroffice
+            compose-file: docker-compose.yml:docker-compose.elixiroffice.yml
+    env:
+      DOCUMENT_SERVER: ${{ matrix.document-server }}
+    steps:
+      - uses: actions/checkout@v7
+      # As the stack builds it, with the secrets of a fresh deploy/.env.
+      - name: Build the Document Server's image
+        working-directory: deploy
+        env:
+          COMPOSE_FILE: ${{ matrix.compose-file || 'docker-compose.yml' }}
+        run: |
+          scripts/init-env.sh
+          docker compose build onlyoffice
+      - name: Start a kind cluster that holds the image
+        run: |
+          kind create cluster --name dcs --wait 5m
+          kind load docker-image --name dcs "dcs/$DOCUMENT_SERVER:dev"
+      # The tag names no published image: with the pull policy Never, the
+      # kubelet runs the image that kind holds and pulls nothing.
+      - name: Install the chart
+        run: |
+          set -o pipefail
+          kubectl create namespace dcs
+          grep '^ONLYOFFICE_JWT_SECRET=' deploy/.env | kubectl create secret generic dcs-stack --namespace dcs --from-env-file=/dev/stdin
+          helm install dcs deploy/helm/dcs --namespace dcs \
+            --set domain=dcs.test --set existingSecret=dcs-stack --set oidc.issuer=https://idp.dcs.test/ \
+            --set images.tag=sha-0000000 --set images.pullPolicy=Never \
+            --set documentServer.engine="$DOCUMENT_SERVER" --set documentServer.image="dcs/$DOCUMENT_SERVER:dev"
+      # As long as its startup probe waits for it, 60 times 10 seconds, which
+      # is also the Deployment's default progress deadline.
+      - name: Wait until the Document Server is ready
+        run: kubectl --namespace dcs rollout status deployment/onlyoffice --timeout 10m
+      - name: Show the Document Server's pod
+        if: failure()
+        run: |
+          kubectl --namespace dcs get pods
+          kubectl --namespace dcs describe pods --selector app.kubernetes.io/name=onlyoffice
+          kubectl --namespace dcs logs --selector app.kubernetes.io/name=onlyoffice --all-containers --prefix --tail 100
+          kubectl --namespace dcs logs --selector app.kubernetes.io/name=onlyoffice --container onlyoffice --previous --tail 100 || true
+
   e2e:
     name: End-to-end tests (${{ matrix.document-server }})
     runs-on: ubuntu-24.04
