@@ -38,8 +38,8 @@ export interface PortionDeletion {
 }
 
 // Content already in a document that the panel protected as a new portion,
-// with its label and version: that content went through ONLYOFFICE in clear
-// before, as its author was warned.
+// with its label and version: that content went through the Document
+// Server in clear before, as its author was warned.
 export interface ExistingContentProtection {
   documentId: string;
   portion: string;
