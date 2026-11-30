@@ -23,8 +23,8 @@ const SPECIAL_FRANCE_CODE = 'DEMO-FR:2/1.1';
 const WITH_MORE_RESTRICTIVE_PORTIONS = 'DIFFUSION RESTREINTE – CONTIENT DES PORTIONS PLUS RESTRICTIVES';
 // Paragraphs of the template, by their position among its body's elements:
 // its purpose, its schedule, its logistics and its points of contact. Their
-// texts went through ONLYOFFICE in clear, which the tests protect, and which
-// therefore carry no portion marker.
+// texts went through the Document Server in clear, which the tests protect,
+// and which therefore carry no portion marker.
 const PURPOSE = {
   position: 4,
   text: 'This note sets out the coordination arrangements for Exercise NORTHWIND 26, a fictional multinational command post exercise held over five days.',

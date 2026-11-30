@@ -18,8 +18,8 @@ export async function restrictedWorkbook(page: Page): Promise<string> {
 
 // The template's last two rows of supplies, already filled, and their
 // displayed values, rows of tab-separated cells as a copy from the grid gives
-// them: content that went through ONLYOFFICE in clear, which tests protect,
-// and which therefore carries no portion marker.
+// them: content that went through the Document Server in clear, which tests
+// protect, and which therefore carries no portion marker.
 export const SUPPLY_ROWS = {
   reference: 'A7:D8',
   text: '2\tLogistics group\tSpare parts (crates)\t40\n3\tExercise control cell\tWater (litres)\t5000',

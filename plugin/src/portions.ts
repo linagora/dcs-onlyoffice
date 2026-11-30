@@ -288,8 +288,8 @@ export function textOfSelection(content: SelectedContent): string {
 // The selected content is sealed under the label as the text of a new
 // portion, whose placeholder takes its place: nothing reaches the document
 // when it cannot be encrypted, nor when the content changed since the panel
-// read it. The content went through ONLYOFFICE in clear before: the panel
-// warned the author before they confirmed.
+// read it. The content went through the Document Server in clear before:
+// the panel warned the author before they confirmed.
 export async function protectSelection(protection: SelectionToProtect, others: OtherLabels, writer: PortionWriter): Promise<NewPortionWrite> {
   const { label, content } = protection;
   return writeNewPortion({ label, text: textOfSelection(content) }, others, writer, (fields) => ({ kind: 'protection', content, ...fields }));

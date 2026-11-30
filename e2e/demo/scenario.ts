@@ -28,8 +28,8 @@ const SPECIAL_FRANCE = 'DIFFUSION RESTREINTE – SPÉCIAL FRANCE';
 const RELEASABLE_TO_NATO = 'DIFFUSION RESTREINTE – DIFFUSION OTAN';
 const WITH_MORE_RESTRICTIVE_PORTIONS = `${DIFFUSION_RESTREINTE} – CONTIENT DES PORTIONS PLUS RESTRICTIVES`;
 // The uploaded report's paragraph on transport, by its position among the
-// body's elements, and its text: content that went through ONLYOFFICE in
-// clear, which the French officer protects.
+// body's elements, and its text: content that went through the Document
+// Server in clear, which the French officer protects.
 const REPORT_TRANSPORT = { position: 6, text: 'Two fictional convoys a day link the rear base and the command posts.' };
 // The demo SPIF's codes for DIFFUSION RESTREINTE released to NATO, and for
 // SPECIAL FRANCE.

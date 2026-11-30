@@ -198,10 +198,10 @@ interface SelectionProtectionProps extends ProtectionOffer {
 }
 
 // Content already in the document becomes a portion once its author has seen
-// it, with the warning that it went through ONLYOFFICE in clear, and
-// confirmed. The panel reads the selection when the author asks, in the panel
-// or in the editor's context menu, and protects what it read under the label
-// picked above, where the document must still hold it.
+// it, with the warning that it went through the Document Server in clear,
+// and confirmed. The panel reads the selection when the author asks, in the
+// panel or in the editor's context menu, and protects what it read under the
+// label picked above, where the document must still hold it.
 function SelectionProtection({ label, requests, onRead, onProtect }: SelectionProtectionProps): JSX.Element {
   const [content, setContent] = useState<SelectedContent | null>(null);
   const [busy, setBusy] = useState(false);
