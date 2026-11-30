@@ -47,21 +47,26 @@ https://tdf.{{ include "dcs.domain" . }}/kas
       {{- end }}
 {{- end }}
 
-{{/* Node selection and pull secrets, the same for every pod. */}}
+{{/* Node selection and pull secrets of a pod, on the nodes of scheduling.nodeSelector. */}}
 {{- define "dcs.podScheduling" -}}
-{{- with .Values.scheduling.nodeSelector }}
+{{- include "dcs.podSchedulingOn" (dict "root" . "nodeSelector" .Values.scheduling.nodeSelector) }}
+{{- end }}
+
+{{/* The same on other nodes: (dict "root" $ "nodeSelector" <the pod's node selector>). */}}
+{{- define "dcs.podSchedulingOn" -}}
+{{- with .nodeSelector }}
 nodeSelector:
   {{- toYaml . | nindent 2 }}
 {{- end }}
-{{- with .Values.scheduling.tolerations }}
+{{- with .root.Values.scheduling.tolerations }}
 tolerations:
   {{- toYaml . | nindent 2 }}
 {{- end }}
-{{- with .Values.scheduling.affinity }}
+{{- with .root.Values.scheduling.affinity }}
 affinity:
   {{- toYaml . | nindent 2 }}
 {{- end }}
-{{- with .Values.images.pullSecrets }}
+{{- with .root.Values.images.pullSecrets }}
 imagePullSecrets:
   {{- toYaml . | nindent 2 }}
 {{- end }}

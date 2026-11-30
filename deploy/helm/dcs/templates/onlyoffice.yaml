@@ -1,11 +1,16 @@
 {{- $root := . -}}
 {{- $engine := .Values.documentServer.engine -}}
-{{- $engines := list "onlyoffice" "euro-office" -}}
+{{- $engines := list "onlyoffice" "euro-office" "elixiroffice" -}}
 {{- if not (has $engine $engines) -}}
-{{- fail (printf "documentServer.engine must be %s, not %q" (join " or " $engines) (toString $engine)) -}}
+{{- fail (printf "documentServer.engine must be one of %s, not %q" (join ", " $engines) (toString $engine)) -}}
 {{- end -}}
 {{- $image := .Values.documentServer.image | default (include "dcs.image" (dict "root" $root "name" $engine)) -}}
 {{- $health := "curl -fsS http://localhost/healthcheck | grep -q true" -}}
+{{- /* ElixirOffice publishes its images for linux/amd64 only. */ -}}
+{{- $nodeSelector := .Values.scheduling.nodeSelector -}}
+{{- if eq $engine "elixiroffice" -}}
+{{- $nodeSelector = merge (dict "kubernetes.io/arch" "amd64") (.Values.scheduling.nodeSelector | default dict) -}}
+{{- end -}}
 apiVersion: v1
 kind: ConfigMap
 metadata:
@@ -50,7 +55,7 @@ spec:
       annotations:
         checksum/config: {{ .Files.Get "files/local-production-linux.json" | sha256sum }}
     spec:
-      {{- include "dcs.podScheduling" . | nindent 6 }}
+      {{- include "dcs.podSchedulingOn" (dict "root" $root "nodeSelector" $nodeSelector) | nindent 6 }}
       # Docker fills a new volume with what the image holds at its path, which
       # the Compose files rely on, and an emptyDir starts empty: Euro-Office's
       # entrypoint does not create the folders its image holds, such as the
@@ -92,13 +97,19 @@ spec:
             # Default plugins are downloaded from the internet.
             - name: PLUGINS_ENABLED
               value: "false"
+            {{- if eq $engine "elixiroffice" }}
+            # Its image ships the fonts generated, as ElixirOffice's own
+            # deployment expects.
+            - name: GENERATE_FONTS
+              value: "false"
+            {{- end }}
           ports:
             - name: http
               containerPort: 80
           # ONLYOFFICE Docs' entrypoint generates the fonts and restarts the
           # editing services after nginx already answers; its last step tails
           # the logs. The bracket keeps pgrep from matching the probe itself.
-          # Euro-Office's generates the fonts before it hands over to
+          # Euro-Office's and ElixirOffice's end their setup by handing over to
           # supervisord, which only then starts the editing services: once
           # they answer, nothing restarts them.
           startupProbe:
