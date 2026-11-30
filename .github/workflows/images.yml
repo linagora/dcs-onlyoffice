@@ -30,6 +30,13 @@ jobs:
             context: deploy/euro-office
             file: deploy/euro-office/Dockerfile
             target: euro-office
+          # The same for elixiroffice, from the base image that ElixirOffice's
+          # Compose file names.
+          - component: elixiroffice
+            context: deploy/euro-office
+            file: deploy/euro-office/Dockerfile
+            target: elixiroffice
+            base-compose-file: deploy/docker-compose.elixiroffice.yml
           - component: portal
             context: .
             file: portal/Dockerfile
@@ -57,12 +64,23 @@ jobs:
           images: ghcr.io/${{ github.repository }}/${{ matrix.component }}
           # sha-<short hash>; the next job moves main.
           tags: type=sha
+      # The base image that the Compose file builds the component from, which
+      # the end-to-end job runs: a single copy of its digest.
+      - id: base
+        if: matrix.base-compose-file
+        env:
+          FILE: ${{ matrix.base-compose-file }}
+        run: |
+          image=$(yq -e '.services.onlyoffice.build.args.IMAGE' "$FILE")
+          echo "build-args=IMAGE=$image" >> "$GITHUB_OUTPUT"
       - uses: docker/build-push-action@v7
         with:
           context: ${{ matrix.context }}
           file: ${{ matrix.file }}
           # Empty: the Dockerfile's last stage.
           target: ${{ matrix.target }}
+          # Empty: the Dockerfile's own base image.
+          build-args: ${{ steps.base.outputs.build-args }}
           platforms: linux/amd64
           push: true
           tags: ${{ steps.meta.outputs.tags }}
@@ -94,7 +112,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           # The components of the publish job.
-          COMPONENTS: onlyoffice euro-office portal policy opentdf init
+          COMPONENTS: onlyoffice euro-office elixiroffice portal policy opentdf init
         run: |
           head=$(gh api "repos/$GITHUB_REPOSITORY/commits/main" --jq .sha)
           tag="sha-${head::7}"
