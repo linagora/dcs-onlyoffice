@@ -4,6 +4,7 @@
 {{- if not (has $engine $engines) -}}
 {{- fail (printf "documentServer.engine must be %s, not %q" (join " or " $engines) (toString $engine)) -}}
 {{- end -}}
+{{- $image := .Values.documentServer.image | default (include "dcs.image" (dict "root" $root "name" $engine)) -}}
 {{- $health := "curl -fsS http://localhost/healthcheck | grep -q true" -}}
 apiVersion: v1
 kind: ConfigMap
@@ -50,9 +51,32 @@ spec:
         checksum/config: {{ .Files.Get "files/local-production-linux.json" | sha256sum }}
     spec:
       {{- include "dcs.podScheduling" . | nindent 6 }}
+      # Docker fills a new volume with what the image holds at its path, which
+      # the Compose files rely on, and an emptyDir starts empty: Euro-Office's
+      # entrypoint does not create the folders its image holds, such as the
+      # one where nginx writes its error log.
+      initContainers:
+        - name: seed-folders
+          image: {{ $image }}
+          imagePullPolicy: {{ .Values.images.pullPolicy }}
+          command:
+            - sh
+            - -ec
+            - |
+              copy() { [ ! -d "$1" ] || cp -a "$1/." "$2/"; }
+              copy /var/www/{{ $engine }}/Data /seed/data
+              copy /var/log/{{ $engine }} /seed/logs
+          resources:
+            requests: {cpu: 10m, memory: 16Mi}
+            limits: {memory: 64Mi}
+          volumeMounts:
+            - name: data
+              mountPath: /seed/data
+            - name: logs
+              mountPath: /seed/logs
       containers:
         - name: onlyoffice
-          image: {{ .Values.documentServer.image | default (include "dcs.image" (dict "root" $root "name" $engine)) }}
+          image: {{ $image }}
           imagePullPolicy: {{ .Values.images.pullPolicy }}
           env:
             - name: JWT_ENABLED
