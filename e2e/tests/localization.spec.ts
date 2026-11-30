@@ -62,7 +62,7 @@ test('with the spreadsheet editor in French, the panel offers and explains the p
   await protect.click();
   const confirmation = panel.getByTestId('protection-confirmation');
   await expect(confirmation.getByTestId('protection-warning')).toHaveText(
-    'Le contenu sélectionné est déjà passé en clair par ONLYOFFICE : il n’est protégé qu’à partir de maintenant, et les copies faites avant, comme les fichiers de travail de l’éditeur pour cette session, le gardent.',
+    'Le contenu sélectionné est déjà passé en clair par l’éditeur : il n’est protégé qu’à partir de maintenant, et les copies faites avant, comme les fichiers de travail de l’éditeur pour cette session, le gardent.',
   );
   await expect(confirmation.getByText('Choisissez une étiquette ci-dessus pour le protéger.')).toBeVisible();
   await confirmation.getByRole('button', { name: 'Annuler' }).click();

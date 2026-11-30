@@ -48,7 +48,7 @@ const ENGLISH = {
   protectSelectionButton: 'Protect the selection',
   protectionQuestion: 'Protect this content under the label picked above? It becomes the text of a new portion, which takes its place.',
   protectionWarning:
-    "The selected content already went through ONLYOFFICE in clear: it is protected from now on only, and copies made before, such as the editor's working files of this session, keep it.",
+    "The selected content already went through the editor in clear: it is protected from now on only, and copies made before, such as the editor's working files of this session, keep it.",
   protectionLabelMissing: 'Pick a label above to protect it.',
   selectionUnreadable: 'The selection could not be read.',
   cellsEmpty: "The selected cells are empty: type the portion's text and insert it.",
@@ -139,7 +139,7 @@ const FRENCH: Messages = {
   protectSelectionButton: 'Protéger la sélection',
   protectionQuestion: 'Protéger ce contenu sous l’étiquette choisie ci-dessus ? Il devient le texte d’une nouvelle portion, qui prend sa place.',
   protectionWarning:
-    'Le contenu sélectionné est déjà passé en clair par ONLYOFFICE : il n’est protégé qu’à partir de maintenant, et les copies faites avant, comme les fichiers de travail de l’éditeur pour cette session, le gardent.',
+    'Le contenu sélectionné est déjà passé en clair par l’éditeur : il n’est protégé qu’à partir de maintenant, et les copies faites avant, comme les fichiers de travail de l’éditeur pour cette session, le gardent.',
   protectionLabelMissing: 'Choisissez une étiquette ci-dessus pour le protéger.',
   selectionUnreadable: 'La sélection n’a pas pu être lue.',
   cellsEmpty: 'Les cellules sélectionnées sont vides : saisissez le texte de la portion et insérez-la.',

@@ -25,7 +25,7 @@ const WITH_MORE_RESTRICTIVE_PORTIONS = 'DIFFUSION RESTREINTE – CONTIENT DES PO
 // gives DIFFUSION RESTREINTE.
 const WITH_MORE_RESTRICTIVE_PORTIONS_CENTRE = `&C&"-,Bold"&KE8590C${WITH_MORE_RESTRICTIVE_PORTIONS}`;
 const WARNING =
-  "The selected content already went through ONLYOFFICE in clear: it is protected from now on only, and copies made before, such as the editor's working files of this session, keep it.";
+  "The selected content already went through the editor in clear: it is protected from now on only, and copies made before, such as the editor's working files of this session, keep it.";
 const SELECTION_EMPTY = "The selected cells are empty: type the portion's text and insert it.";
 const HOLDS_MERGE_PORTION_OR_TABLE = 'The selected cells hold a merge, a portion, a table or a pivot table: select other cells.';
 

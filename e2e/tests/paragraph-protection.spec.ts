@@ -39,7 +39,7 @@ const LOGISTICS = {
 };
 const CONTACT = 12;
 const WARNING =
-  "The selected content already went through ONLYOFFICE in clear: it is protected from now on only, and copies made before, such as the editor's working files of this session, keep it.";
+  "The selected content already went through the editor in clear: it is protected from now on only, and copies made before, such as the editor's working files of this session, keep it.";
 
 test('the French officer protects a paragraph already written, which becomes a SPECIAL FRANCE portion the allied officer cannot read', async ({
   page,
