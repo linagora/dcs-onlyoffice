@@ -1,14 +1,14 @@
 # Kubernetes
 
-The Helm chart [`deploy/helm/dcs`](../deploy/helm/dcs) runs the [hosted mode](hosting.md) on a Kubernetes cluster: the services of `deploy/docker-compose.yml` without the `standalone` profile, behind the cluster's ingress controller, with an external OpenID Connect provider. Its services keep their Compose names, `portal`, `policy`, `opentdf`, `onlyoffice` and `postgres`, so a namespace holds one release. The chart runs the stack on ONLYOFFICE Docs or on Euro-Office ([Document Server](#document-server)).
+The Helm chart [`deploy/helm/dcs`](../deploy/helm/dcs) runs the [hosted mode](hosting.md) on a Kubernetes cluster: the services of `deploy/docker-compose.yml` without the `standalone` profile, behind the cluster's ingress controller, with an external OpenID Connect provider. Its services keep their Compose names, `portal`, `policy`, `opentdf`, `onlyoffice` and `postgres`, so a namespace holds one release. The chart runs the stack on ONLYOFFICE Docs, Euro-Office or ElixirOffice ([Document Server](#document-server)).
 
 ## Requirements
 
 - **The hosted mode's requirements** on DNS and on the provider: the three host names point to the ingress controller, and the provider registers the portal's client, the provisioning client and the groups ([hosting guide](hosting.md#requirements)).
 - **An ingress controller** that passes websockets, which co-editing needs, and request bodies of up to 100 MiB, as the Compose proxy does for the portal's uploads and the Document Server: ingress-nginx stops them at 1 MiB unless the annotation `nginx.ingress.kubernetes.io/proxy-body-size` raises its limit. Each Ingress takes its certificate from the Secret `<host name>-tls`, which cert-manager can issue through the annotation of `ingress.annotations`; set `ingress.tls` to `false` when the controller holds the certificates.
 - **Two ReadWriteOnce volumes**, from the default storage class or the one the values name: the database's (10 GiB) and the stored documents' (5 GiB).
-- **About 1.5 CPU and 3 GiB of memory** in requests, 2 GiB of them for the Document Server; 4 GiB and 3 GiB with [Euro-Office](#document-server).
-- **The images** that the CI publishes at each merge to `main`, `ghcr.io/linagora/dcs-onlyoffice/<component>:sha-<commit>`, where `<commit>` is the first 7 characters of the merge commit. Install the chart from that same commit: the chart and the images change together.
+- **About 1.5 CPU and 3 GiB of memory** in requests, 2 GiB of them for the Document Server; 4 GiB and 3 GiB with [Euro-Office or ElixirOffice](#document-server).
+- **The images** that the CI publishes for linux/amd64 at each merge to `main`, `ghcr.io/linagora/dcs-onlyoffice/<component>:sha-<commit>`, where `<commit>` is the first 7 characters of the merge commit. Install the chart from that same commit: the chart and the images change together.
 
 ## Secret
 
@@ -54,16 +54,16 @@ The clearance directory starts from the image's `deploy/directory/seeds`, whose 
 
 ## Document Server
 
-The chart runs ONLYOFFICE Docs by default. To run the stack on Euro-Office, one of its forks ([Choose the Document Server](../README.md#choose-the-document-server)), set `documentServer.engine` in the values file:
+The chart runs ONLYOFFICE Docs by default. To run the stack on Euro-Office or ElixirOffice, two of its forks ([Choose the Document Server](../README.md#choose-the-document-server)), set `documentServer.engine` in the values file to `euro-office` or `elixiroffice`, for instance:
 
 ```yaml
 documentServer:
   engine: euro-office
 ```
 
-The release then deploys the commit's `euro-office` image, with Euro-Office's folders and health check, under the same `onlyoffice` Service and Ingress, with the same configuration and secret. Euro-Office runs PostgreSQL, Redis and RabbitMQ inside its container, so the chart requests 3 GiB of memory for it rather than 2 GiB (`documentServer.resources`), and it keeps co-editing changes in that database until the save ([SECURITY.md](../SECURITY.md#known-limitations)).
+The release then deploys the commit's image of that name, with the fork's folders and health check, under the same `onlyoffice` Service and Ingress, with the same configuration and secret. The forks run PostgreSQL, Redis and RabbitMQ inside their container, so the chart requests 3 GiB of memory for them rather than 2 GiB (`documentServer.resources`), and they keep co-editing changes in that database until the save ([SECURITY.md](../SECURITY.md#known-limitations)). ElixirOffice publishes its images for linux/amd64 only: the chart adds `kubernetes.io/arch: amd64` to its pod's node selector, over any architecture that `scheduling.nodeSelector` names, and starts it with the fonts its image ships.
 
-To switch from one Document Server to the other, or back with `engine: onlyoffice`, wait until every editing session has ended, then run `helm upgrade` with the new value. The chart replaces the Document Server's pod rather than rolling it, and the new Document Server starts without the previous one's working files and logs; the stored documents, the journal, the clearances and the keys stay where they are, in the documents' volume, the database and the Secret.
+To switch from one Document Server to another, or back with `engine: onlyoffice`, wait until every editing session has ended, then run `helm upgrade` with the new value. The chart replaces the Document Server's pod rather than rolling it, and the new Document Server starts without the previous one's working files and logs; the stored documents, the journal, the clearances and the keys stay where they are, in the documents' volume, the database and the Secret.
 
 ## What runs
 
