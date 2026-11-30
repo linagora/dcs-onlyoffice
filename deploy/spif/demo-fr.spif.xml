@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <!--
-  Fictitious demonstration policy, built only from public French markings.
-  It is not an official security policy. The OID sits under the 2.25 UUID
+  Fictitious demonstration policy, built only from public French markings,
+  each with an English phrase too. It is not an official security policy. The OID sits under the 2.25 UUID
   arc so that it cannot collide with a real policy.
 -->
 <spif:SPIF xmlns:spif="http://www.xmlspif.org/spif"
@@ -15,9 +15,15 @@
       <spif:markingData xml:lang="fr" phrase="NON PROTÉGÉ">
         <spif:code>pageTopBottom</spif:code>
       </spif:markingData>
+      <spif:markingData xml:lang="en" phrase="NOT PROTECTED">
+        <spif:code>pageTopBottom</spif:code>
+      </spif:markingData>
     </spif:securityClassification>
     <spif:securityClassification name="DIFFUSION RESTREINTE" lacv="2" hierarchy="2" color="#E8590C">
       <spif:markingData xml:lang="fr" phrase="DIFFUSION RESTREINTE">
+        <spif:code>pageTopBottom</spif:code>
+      </spif:markingData>
+      <spif:markingData xml:lang="en" phrase="RESTRICTED">
         <spif:code>pageTopBottom</spif:code>
       </spif:markingData>
     </spif:securityClassification>
@@ -29,6 +35,9 @@
         <!-- A national caveat: never below DIFFUSION RESTREINTE, never releasable. -->
         <spif:tagCategory name="SPECIAL FRANCE" lacv="1">
           <spif:markingData xml:lang="fr" phrase="SPÉCIAL FRANCE">
+            <spif:code>pageTopBottom</spif:code>
+          </spif:markingData>
+          <spif:markingData xml:lang="en" phrase="SPECIAL FRANCE">
             <spif:code>pageTopBottom</spif:code>
           </spif:markingData>
           <spif:excludedClass>NON PROTEGE</spif:excludedClass>
@@ -45,10 +54,14 @@
           <spif:markingData xml:lang="fr" phrase="OTAN">
             <spif:code>pageTopBottom</spif:code>
           </spif:markingData>
+          <spif:markingData xml:lang="en" phrase="NATO">
+            <spif:code>pageTopBottom</spif:code>
+          </spif:markingData>
           <spif:excludedClass>NON PROTEGE</spif:excludedClass>
         </spif:tagCategory>
         <spif:markingQualifier markingCode="pageTopBottom">
-          <spif:qualifier markingQualifier="DIFFUSION " qualifierCode="prefix"/>
+          <spif:qualifier markingQualifier="DIFFUSION " qualifierCode="prefix" xml:lang="fr"/>
+          <spif:qualifier markingQualifier="RELEASABLE TO " qualifierCode="prefix" xml:lang="en"/>
           <spif:qualifier markingQualifier=", " qualifierCode="separator"/>
         </spif:markingQualifier>
       </spif:securityCategoryTag>
@@ -62,11 +75,14 @@
           <spif:markingData xml:lang="fr" phrase="CONTIENT DES PORTIONS PLUS RESTRICTIVES">
             <spif:code>pageTopBottom</spif:code>
           </spif:markingData>
+          <spif:markingData xml:lang="en" phrase="CONTAINS MORE RESTRICTIVE PORTIONS">
+            <spif:code>pageTopBottom</spif:code>
+          </spif:markingData>
         </spif:tagCategory>
       </spif:securityCategoryTag>
     </spif:securityCategoryTagSet>
   </spif:securityCategoryTagSets>
-  <!-- French markings do not print the policy name. -->
+  <!-- The markings do not print the policy name, in either language. -->
   <spif:markingData phrase="">
     <spif:code>replacePolicy</spif:code>
   </spif:markingData>

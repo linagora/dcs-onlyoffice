@@ -1,5 +1,5 @@
 import { requireCategory, requireClassification, requireTagSet, type Label } from './labels.ts';
-import type { MarkingPhrase, SecurityPolicy } from './spif/model.ts';
+import type { MarkingPhrase, MarkingQualifier, QualifierCode, SecurityPolicy } from './spif/model.ts';
 
 export interface Marking {
   text: string;
@@ -26,11 +26,13 @@ export function renderMarking(policy: SecurityPolicy, label: Label, language: st
       .map((category) => phraseFor(category.markings, category.name, language))
       .filter((phrase) => phrase !== '');
     if (values.length > 0) {
-      const { prefix, separator, suffix } = tagSet.qualifiers;
-      parts.push(`${prefix}${values.join(separator ?? '/')}${suffix}`);
+      const prefix = qualifierFor(tagSet.qualifiers, 'prefix', language) ?? '';
+      const separator = qualifierFor(tagSet.qualifiers, 'separator', language) ?? '/';
+      const suffix = qualifierFor(tagSet.qualifiers, 'suffix', language) ?? '';
+      parts.push(`${prefix}${values.join(separator)}${suffix}`);
     }
   }
-  return { text: parts.join(policy.separator), color: classification.color };
+  return { text: parts.join(qualifierFor(policy.qualifiers, 'separator', language) ?? ' '), color: classification.color };
 }
 
 // A phrase in the requested language wins, then a language-neutral phrase, then
@@ -39,14 +41,27 @@ function phraseFor(markings: MarkingPhrase[], name: string, language: string): s
   if (hasCode(markings, 'noNameDisplay')) {
     return '';
   }
-  const localized = markings.find(
-    (marking) => marking.language !== null && marking.language.toLowerCase() === language.toLowerCase(),
-  );
+  const localized = markings.find(inLanguage(language));
   if (localized !== undefined && localized.phrase !== '') {
     return localized.phrase;
   }
   const neutral = markings.find((marking) => marking.language === null && marking.phrase !== '');
   return neutral?.phrase ?? name;
+}
+
+// A qualifier in the requested language wins, then a language-neutral one,
+// then the first one given: unlike a phrase, a qualifier has no name to fall
+// back on, and a marking that drops its prefix says something else. An empty
+// qualifier in a language is kept, so that language can do without one.
+function qualifierFor(qualifiers: MarkingQualifier[], code: QualifierCode, language: string): string | null {
+  const candidates = qualifiers.filter((qualifier) => qualifier.code === code);
+  const chosen =
+    candidates.find(inLanguage(language)) ?? candidates.find((qualifier) => qualifier.language === null) ?? candidates[0];
+  return chosen?.text ?? null;
+}
+
+function inLanguage(language: string): (item: { language: string | null }) => boolean {
+  return (item) => item.language?.toLowerCase() === language.toLowerCase();
 }
 
 function hasCode(markings: MarkingPhrase[], code: string): boolean {

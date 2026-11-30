@@ -64,7 +64,7 @@ portal:
     limits: {memory: 1Gi}
 
 policy:
-  # Language of the markings, as the SPIF provides them.
+  # Language of the markings, as the SPIF provides them: fr or en for the demo SPIF.
   markingLanguage: fr
   rollupRule: clear-parts
   portionLockLeaseSeconds: 300

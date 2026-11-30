@@ -8,7 +8,8 @@ import type {
   CategoryTagSet,
   CategoryType,
   MarkingPhrase,
-  MarkingQualifiers,
+  MarkingQualifier,
+  QualifierCode,
   RequiredCategoryRule,
   RollupIndicator,
   RuleOperation,
@@ -23,6 +24,7 @@ export const EXTENSION_NAMESPACE = 'urn:linagora:dcs:spif:1';
 const XML_NAMESPACE = 'http://www.w3.org/XML/1998/namespace';
 const SUPPORTED_SCHEMA_VERSIONS: readonly string[] = ['2.0', '2.1'];
 const RULE_OPERATIONS: readonly string[] = ['onlyOne', 'oneOrMore', 'all'] satisfies RuleOperation[];
+const QUALIFIER_CODES: readonly string[] = ['prefix', 'separator', 'suffix'] satisfies QualifierCode[];
 
 // The W3C colour names allowed by the SPIF 2.1 schema, which misspells fuchsia.
 const NAMED_COLORS: Readonly<Record<string, string>> = {
@@ -105,7 +107,7 @@ function readPolicy(root: Element, sourceFile: string): SecurityPolicy {
     classifications,
     tagSets,
     policyPhrase: readPolicyPhrase(root),
-    separator: readQualifiers(root).separator ?? ' ',
+    qualifiers: readQualifiers(root),
     sourceFile,
   };
   checkConsistency(policy);
@@ -201,34 +203,37 @@ function readCategoryGroup(element: Element): CategoryGroup {
 function readMarkings(element: Element): MarkingPhrase[] {
   return children(element, 'markingData').map((marking) => ({
     phrase: marking.getAttribute('phrase') ?? '',
-    language: marking.getAttributeNS(XML_NAMESPACE, 'lang') || null,
+    language: languageOf(marking),
     codes: children(marking, 'code').map((code) => (code.textContent ?? '').trim()),
   }));
 }
 
-function readQualifiers(element: Element): MarkingQualifiers {
-  const qualifiers: MarkingQualifiers = { prefix: '', separator: null, suffix: '' };
+function readQualifiers(element: Element): MarkingQualifier[] {
   const markingQualifier = children(element, 'markingQualifier')[0];
   if (markingQualifier === undefined) {
-    return qualifiers;
+    return [];
   }
-  for (const qualifier of children(markingQualifier, 'qualifier')) {
-    const text = qualifier.getAttribute('markingQualifier') ?? '';
-    switch (qualifier.getAttribute('qualifierCode')) {
-      case 'prefix':
-        qualifiers.prefix = text;
-        break;
-      case 'separator':
-        qualifiers.separator = text;
-        break;
-      case 'suffix':
-        qualifiers.suffix = text;
-        break;
-      default:
-        break;
+  return children(markingQualifier, 'qualifier').flatMap((qualifier) => {
+    const code = qualifier.getAttribute('qualifierCode') ?? '';
+    if (!isQualifierCode(code)) {
+      return [];
     }
-  }
-  return qualifiers;
+    return [
+      {
+        code,
+        text: qualifier.getAttribute('markingQualifier') ?? '',
+        language: languageOf(qualifier),
+      },
+    ];
+  });
+}
+
+function isQualifierCode(value: string): value is QualifierCode {
+  return QUALIFIER_CODES.includes(value);
+}
+
+function languageOf(element: Element): string | null {
+  return element.getAttributeNS(XML_NAMESPACE, 'lang') || null;
 }
 
 // SPIF-level markingData with the replacePolicy code replaces the policy name in

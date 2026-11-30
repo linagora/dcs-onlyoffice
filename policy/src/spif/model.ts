@@ -11,10 +11,15 @@ export interface MarkingPhrase {
   codes: string[];
 }
 
-export interface MarkingQualifiers {
-  prefix: string;
-  separator: string | null;
-  suffix: string;
+export type QualifierCode = 'prefix' | 'separator' | 'suffix';
+
+// Text before, between or after the values of a tag set, or between the parts
+// of a whole marking. A qualifier with a language serves the markings in that
+// language only: SPIF 2.1 allows xml:lang on each qualifier.
+export interface MarkingQualifier {
+  code: QualifierCode;
+  text: string;
+  language: string | null;
 }
 
 // A group designates one category of a tag set (lacv) or the whole tag set.
@@ -57,7 +62,7 @@ export interface CategoryTagSet {
   singleSelection: boolean;
   maxSelection: number | null;
   categories: TagCategory[];
-  qualifiers: MarkingQualifiers;
+  qualifiers: MarkingQualifier[];
 }
 
 // Informative category added to a document label when some of its portions
@@ -76,6 +81,6 @@ export interface SecurityPolicy {
   classifications: SecurityClassification[];
   tagSets: CategoryTagSet[];
   policyPhrase: string | null;
-  separator: string;
+  qualifiers: MarkingQualifier[];
   sourceFile: string;
 }
