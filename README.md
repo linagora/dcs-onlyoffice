@@ -285,7 +285,7 @@ The stack reads `deploy/.env`, created from [`deploy/.env.example`](deploy/.env.
 | `USERS_GROUP`, `ADMINISTRATORS_GROUP` | The provider's groups whose members use the platform, which OpenTDF gives its standard role, and administer it (default `dcs-maquette` and `dcs-maquette-admin`, the local IdP's) |
 | `PROVISIONER_CLIENT_ID` | The IdP client of the provisioning job, which OpenTDF makes an administrator (default `dcs-provisioner`, the local IdP's) |
 | `EDITOR_LANGUAGE` | Language of the editor and the labelling panel: `en` (default) or `fr`; `?lang=` in a document's address overrides it for one session |
-| `MARKING_LANGUAGE` | Language of the rendered markings (default `fr`, from the demo SPIF) |
+| `MARKING_LANGUAGE` | Language of the rendered markings: `fr` (default) or `en`, the two languages of the demo SPIF |
 | `ROLLUP_RULE` | Document label rule: `clear-parts` (default) or `high-water-mark` |
 | `CLEARANCE_CHECK_SECONDS` | How often the portal checks the clearances of the people who hold an editing session's configuration, and ends the sessions an expiry, or a change made in the clearance directory itself, excludes them from: 60 by default; `deploy/.env.example` sets 10 for the standalone profile's tests |
 | `PORTION_LOCK_LEASE_SECONDS` | How long an author keeps a portion lock without renewing it: 300 by default; `deploy/.env.example` sets 20 for the standalone profile's tests |

@@ -40,8 +40,9 @@ function compactXml(xml: string): string {
     .trim();
 }
 
-async function listLabels(server: FastifyInstance, policy: string): Promise<LabelView[]> {
-  const response = await server.inject({ method: 'GET', url: `/policies/${policy}/labels` });
+async function listLabels(server: FastifyInstance, policy: string, lang?: string): Promise<LabelView[]> {
+  const query = lang === undefined ? '' : `?lang=${lang}`;
+  const response = await server.inject({ method: 'GET', url: `/policies/${policy}/labels${query}` });
   assert.equal(response.statusCode, 200);
   const body: unknown = response.json();
   assert.ok(Array.isArray(body), 'expected a label list');
@@ -85,6 +86,14 @@ describe('policy API with the demo SPIF', () => {
         'DIFFUSION RESTREINTE – SPÉCIAL FRANCE',
         'DIFFUSION RESTREINTE – DIFFUSION OTAN',
       ],
+    );
+  });
+
+  it('keeps the Releasable To prefix in a language the demo policy lacks', async () => {
+    const labels = await listLabels(server, 'DEMO-FR', 'de');
+    assert.deepEqual(
+      labels.map((label) => label.marking.text),
+      ['NON PROTEGE', 'DIFFUSION RESTREINTE', 'DIFFUSION RESTREINTE – SPECIAL FRANCE', 'DIFFUSION RESTREINTE – DIFFUSION NATO'],
     );
   });
 
@@ -155,6 +164,24 @@ describe('policy API with the demo SPIF', () => {
   it('answers 404 for an unknown policy', async () => {
     const response = await server.inject({ method: 'GET', url: '/policies/UNKNOWN/labels' });
     assert.equal(response.statusCode, 404);
+  });
+});
+
+describe('policy API with the demo SPIF in English', () => {
+  let server: FastifyInstance;
+  before(async () => {
+    server = await buildPolicyServer({ spifDirectory: DEMO_SPIFS, markingLanguage: 'en' });
+  });
+  after(async () => {
+    await server.close();
+  });
+
+  it('lists exactly the labels the demo policy allows, with their English markings', async () => {
+    const labels = await listLabels(server, 'DEMO-FR');
+    assert.deepEqual(
+      labels.map((label) => label.marking.text),
+      ['NOT PROTECTED', 'RESTRICTED', 'RESTRICTED – SPECIAL FRANCE', 'RESTRICTED – RELEASABLE TO NATO'],
+    );
   });
 });
 
@@ -342,6 +369,7 @@ describe('ADatP-4774 reading', () => {
 describe('document label rollup with the demo SPIF', () => {
   let clearParts: FastifyInstance;
   let highWaterMark: FastifyInstance;
+  let clearPartsInEnglish: FastifyInstance;
   before(async () => {
     clearParts = await buildPolicyServer({ spifDirectory: DEMO_SPIFS, markingLanguage: 'fr', now: FIXED_NOW });
     highWaterMark = await buildPolicyServer({
@@ -350,10 +378,12 @@ describe('document label rollup with the demo SPIF', () => {
       now: FIXED_NOW,
       rollupRule: 'high-water-mark',
     });
+    clearPartsInEnglish = await buildPolicyServer({ spifDirectory: DEMO_SPIFS, markingLanguage: 'en', now: FIXED_NOW });
   });
   after(async () => {
     await clearParts.close();
     await highWaterMark.close();
+    await clearPartsInEnglish.close();
   });
 
   async function documentLabel(server: FastifyInstance, base: string, portions: string[]): Promise<{ label: LabelView; moreRestrictivePortions: unknown }> {
@@ -374,6 +404,14 @@ describe('document label rollup with the demo SPIF', () => {
     assert.equal(
       result.label.marking.text,
       'DIFFUSION RESTREINTE – DIFFUSION OTAN – CONTIENT DES PORTIONS PLUS RESTRICTIVES',
+    );
+  });
+
+  it('flags a more restrictive portion in English', async () => {
+    const result = await documentLabel(clearPartsInEnglish, 'DEMO-FR:2/2.1', ['DEMO-FR:2/1.1']);
+    assert.equal(
+      result.label.marking.text,
+      'RESTRICTED – RELEASABLE TO NATO – CONTAINS MORE RESTRICTIVE PORTIONS',
     );
   });
 
