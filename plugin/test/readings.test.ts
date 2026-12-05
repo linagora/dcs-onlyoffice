@@ -73,27 +73,41 @@ class FakeOpenTdf implements EnvelopeOpener {
 }
 
 // The policy service as the panel asks it about labels: it knows the labels
-// of the demo policy above, keeps the questions it is asked, and may not
-// answer.
+// of the demo policy above, keeps the questions it is asked, and may refuse
+// to answer or never answer.
 class FakePolicyService implements PolicyService {
   answering = true;
+  stalling = false;
   readonly questions: string[] = [];
 
   async readLabel(xml: string): Promise<LabelView | null> {
-    this.#answer(`the label of ${xml}`);
+    await this.#answer(`the label of ${xml}`);
     return DEMO_LABELS.find((label) => label.xml === xml)?.view ?? null;
   }
 
   async attributesOf(code: string): Promise<string[] | null> {
-    this.#answer(`the attribute values of ${code}`);
+    await this.#answer(`the attribute values of ${code}`);
     return DEMO_LABELS.find((label) => label.view.code === code)?.attributes ?? null;
   }
 
-  #answer(question: string): void {
+  async #answer(question: string): Promise<void> {
     this.questions.push(question);
+    if (this.stalling) {
+      await new Promise<never>(() => {});
+    }
     if (!this.answering) {
       throw new Error('The policy service did not answer');
     }
+  }
+}
+
+// Lets the reader's pending promises go as far as they can without time
+// passing.
+async function settled(): Promise<void> {
+  for (let turn = 0; turn < 20; turn += 1) {
+    await new Promise((resolve) => {
+      setImmediate(resolve);
+    });
   }
 }
 
@@ -313,6 +327,25 @@ describe("the panel's reading of portions", () => {
         { label: SPECIAL_FRANCE.view, marking: SPECIAL_FRANCE.view.marking, warning: LABEL_MISMATCH },
       ],
     );
+  });
+
+  // A question that the policy service leaves unanswered does not hold the
+  // portion, nor the later readings that need the same answer.
+  it('asks the policy service again about a label it did not answer in time', async (context) => {
+    context.mock.timers.enable({ apis: ['setTimeout'] });
+    const { reader, openTdf, policyService } = newReader();
+    openTdf.answer(ENVELOPE, opened(SPECIAL_FRANCE, boundBy('label-authority', SPECIAL_FRANCE.xml)));
+    const portion = storedPortion(SPECIAL_FRANCE);
+
+    policyService.stalling = true;
+    const unanswered = reader.read(portion);
+    await settled();
+    context.mock.timers.tick(120_000);
+    const first = await unanswered;
+    policyService.stalling = false;
+    const second = await reader.read(portion);
+
+    assert.deepEqual([first, second.status], [{ status: 'failed', reason: 'the policy service could not check its label', retry: true }, 'opened']);
   });
 
   it('asks the policy service about a label once, for portions read at the same time', async () => {

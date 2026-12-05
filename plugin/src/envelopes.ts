@@ -74,6 +74,10 @@ type BindingHeader = 'ES256' | 'HS256' | 'unaccepted';
 
 // A key request that never answers must not hold a portion forever.
 const OPEN_TIMEOUT_MS = 30_000;
+// Nor a request for the label authority's keys, which the panel holds for the
+// next openings: it fails before the opening that made it, so that the next
+// one asks again.
+const LABEL_AUTHORITY_KEYS_TIMEOUT_MS = 20_000;
 
 // The SDK's calls that need a token go to the portal's relay, which adds the
 // access token the portal keeps (ADR 0001); the others, the KAS public key and
@@ -242,7 +246,7 @@ export class EnvelopeClient implements EnvelopeOpener {
   // The label authority's keys, asked of the policy service and held for the
   // next openings.
   #askLabelAuthorityKeys(): Promise<string[]> {
-    const asked = fetchLabelAssertionKeys();
+    const asked = withTimeout(fetchLabelAssertionKeys(), LABEL_AUTHORITY_KEYS_TIMEOUT_MS, 'The policy service gave no key of the label authority in time');
     this.#labelAuthorityKeys = asked;
     // The opening that asked receives the failure; the panel only forgets the
     // keys, so that the next opening asks again.
