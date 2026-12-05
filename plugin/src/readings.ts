@@ -239,11 +239,25 @@ export function shownLabelOf(portion: StoredPortion, reading: PortionReading | n
     return { label: checked, marking: markingOf(checked, reading.checkedLabelCode), warning: messages.boundLabelUnreadable };
   }
   const bound = reading.boundLabel.label;
-  const clearCodes = [portion.labelCode, portion.partLabelCode, reading.partLabel.status === 'read' ? reading.partLabel.label.code : null];
-  const matching = clearCodes.every((code) => code === bound.code);
+  const matching = labelsAgree(portion, reading);
   const warnings = [matching ? null : messages.labelMismatch, reading.labelSigned ? null : messages.boundLabelUnsigned].filter((warning) => warning !== null);
   const label = matching ? clearLabel : bound;
   return { label, marking: markingOf(label, portion.labelCode), warning: warnings.length === 0 ? null : warnings.join(' ') };
+}
+
+// Whether the labels of an opened portion agree: its bound label can be read,
+// and its label in clear, in its tag and in its part, is the same label. Only
+// then may its author change or delete it, so as not to carry over a label in
+// doubt. A binding that the label authority did not sign, such as the HMAC of
+// a portion sealed before it signed bindings, does not stand in the way: a
+// change seals the portion again, under its signature.
+export function labelsAgree(portion: StoredPortion, reading: PortionReading): boolean {
+  if (reading.status !== 'opened' || reading.boundLabel.status !== 'read') {
+    return false;
+  }
+  const bound = reading.boundLabel.label.code;
+  const clearCodes = [portion.labelCode, portion.partLabelCode, reading.partLabel.status === 'read' ? reading.partLabel.label.code : null];
+  return clearCodes.every((code) => code === bound);
 }
 
 // The marking of a label, or its code alone when the policy has no such label.

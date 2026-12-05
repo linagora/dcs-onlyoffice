@@ -250,6 +250,9 @@ test('an envelope whose label was bound again with a key the label authority doe
   await insertEnvelope(frame, { labelCode: 'DEMO-FR:2/1.1', labelXml, placeholder: `${SPECIAL_FRANCE} – protected portion`, envelope });
 
   await expect.poll(() => shownPortions(page)).toEqual([{ marking: SPECIAL_FRANCE, text: secret, notice: UNSIGNED }]);
+  // Its labels agree: its author can still change it, which seals it again
+  // under the label authority's signature.
+  await expect(pluginPanel(page).getByTestId('portion-item').getByRole('button', { name: 'Change', exact: true })).toBeVisible();
 });
 
 // A change of signing key made as the hosting guide says keeps the replaced

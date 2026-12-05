@@ -3,7 +3,7 @@ import type { PortionEditKind, PortionEditRequest } from './hooks.ts';
 import { messages } from './messages.ts';
 import type { LabelView, Marking } from './policy.ts';
 import type { StoredPortion } from './portions.ts';
-import { type PortionReading, shownLabelOf } from './readings.ts';
+import { labelsAgree, type PortionReading, shownLabelOf } from './readings.ts';
 
 export interface PortionListProps {
   portions: StoredPortion[];
@@ -50,9 +50,11 @@ export function PortionList({
             const opened = reading?.status === 'opened' ? reading : null;
             const editing = editForm !== null && editForm.portionId === portion.id;
             // A portion whose label in clear differs from its bound label keeps
-            // its warning until its labels agree again.
+            // its warning until its labels agree again. A binding that the
+            // label authority did not sign only warns: a change seals the
+            // portion again, under its signature.
             const editable =
-              onEditRequest !== null && opened !== null && label !== null && shown.warning === null && !lockedByOthers.has(portion.id);
+              onEditRequest !== null && opened !== null && label !== null && labelsAgree(portion, opened) && !lockedByOthers.has(portion.id);
             return (
               <li
                 key={portion.id}

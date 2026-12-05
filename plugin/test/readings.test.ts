@@ -3,7 +3,7 @@ import { describe, it } from 'node:test';
 import type { BoundLabel, EnvelopeOpener, LabelBinding, OpenedEnvelope } from '../src/envelopes.ts';
 import type { LabelView, PolicyService } from '../src/policy.ts';
 import type { StoredPortion } from '../src/portions.ts';
-import { PortionReader, type ShownLabel, shownLabelOf } from '../src/readings.ts';
+import { labelsAgree, type PortionReading, PortionReader, type ShownLabel, shownLabelOf } from '../src/readings.ts';
 
 // A label of the demo policy, as the policy service describes it, with the
 // attribute values an envelope carries for it and a stand-in for its
@@ -202,6 +202,36 @@ describe("the panel's reading of portions", () => {
         marking: SPECIAL_FRANCE.view.marking,
         warning: "The label authority did not sign the label bound to this portion's envelope.",
       });
+    });
+
+    // A change seals the portion again, its label bound by the label
+    // authority: the author of a portion sealed before, under the envelope's
+    // own key, can still change it.
+    it(`lets an author change a portion whose label is bound to the envelope ${how}, its labels agreeing`, async () => {
+      const { reader, openTdf } = newReader();
+      openTdf.answer(ENVELOPE, opened(SPECIAL_FRANCE, boundBy(binding, SPECIAL_FRANCE.xml)));
+      const portion = storedPortion(SPECIAL_FRANCE);
+
+      assert.equal(labelsAgree(portion, await reader.read(portion)), true);
+    });
+  }
+
+  // Labels in doubt, which the author would carry over into a change.
+  const labelsInDoubt: [string, StoredPortion, OpenedEnvelope][] = [
+    [
+      'whose label in clear differs from its bound label',
+      { ...storedPortion(SPECIAL_FRANCE), labelCode: DIFFUSION_RESTREINTE.view.code },
+      opened(SPECIAL_FRANCE, boundBy('label-authority', SPECIAL_FRANCE.xml)),
+    ],
+    ['whose bound label cannot be read', storedPortion(SPECIAL_FRANCE), opened(SPECIAL_FRANCE, null)],
+  ];
+  for (const [which, portion, opening] of labelsInDoubt) {
+    it(`does not let an author change a portion ${which}`, async () => {
+      const { reader, openTdf } = newReader();
+      openTdf.answer(ENVELOPE, opening);
+      const reading: PortionReading = await reader.read(portion);
+
+      assert.deepEqual([reading.status, labelsAgree(portion, reading)], ['opened', false]);
     });
   }
 
