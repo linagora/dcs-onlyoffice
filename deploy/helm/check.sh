@@ -106,8 +106,8 @@ holds "image: ghcr.io/linagora/dcs-onlyoffice/euro-office:sha-0000000" \
   "mountPath: /etc/euro-office/documentserver/local-production-linux.json" \
   "copy /var/www/euro-office/Data /seed/data" \
   "copy /var/log/euro-office /seed/logs" \
-  "memory: 3Gi"
-lacks /var/www/onlyoffice /var/log/onlyoffice /etc/onlyoffice "memory: 2Gi" kubernetes.io/arch GENERATE_FONTS
+  "memory: 2Gi"
+lacks /var/www/onlyoffice /var/log/onlyoffice /etc/onlyoffice "memory: 3Gi" kubernetes.io/arch GENERATE_FONTS
 starts "curl -fsS http://localhost/healthcheck | grep -q true"
 
 # ElixirOffice (deploy/docker-compose.elixiroffice.yml), built on Euro-Office
@@ -119,9 +119,9 @@ holds "image: ghcr.io/linagora/dcs-onlyoffice/elixiroffice:sha-0000000" \
   "mountPath: /etc/elixiroffice/documentserver/local-production-linux.json" \
   "copy /var/www/elixiroffice/Data /seed/data" \
   "copy /var/log/elixiroffice /seed/logs" \
-  "memory: 3Gi" \
+  "memory: 2Gi" \
   "kubernetes.io/arch: amd64"
-lacks /var/www/onlyoffice /var/log/onlyoffice /etc/onlyoffice /var/www/euro-office /var/log/euro-office /etc/euro-office "memory: 2Gi"
+lacks /var/www/onlyoffice /var/log/onlyoffice /etc/onlyoffice /var/www/euro-office /var/log/euro-office /etc/euro-office "memory: 3Gi"
 sets GENERATE_FONTS '"false"'
 starts "curl -fsS http://localhost/healthcheck | grep -q true"
 

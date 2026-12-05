@@ -98,17 +98,18 @@ documentServer:
   # Empty: <images.registry>/<engine>:<images.tag>, the Document Server with
   # the changes of deploy/onlyoffice/Dockerfile or deploy/euro-office/Dockerfile.
   image: ""
-  # Each Document Server's, under its name. The forks request more memory:
-  # they also run PostgreSQL, Redis and RabbitMQ inside their container.
+  # Each Document Server's, under its name. The forks also run PostgreSQL,
+  # Redis and RabbitMQ inside their container, yet need no more memory than
+  # ONLYOFFICE Docs (docs/kubernetes.md).
   resources:
     onlyoffice:
       requests: {cpu: "1", memory: 2Gi}
       limits: {memory: 6Gi}
     euro-office:
-      requests: {cpu: "1", memory: 3Gi}
+      requests: {cpu: "1", memory: 2Gi}
       limits: {memory: 6Gi}
     elixiroffice:
-      requests: {cpu: "1", memory: 3Gi}
+      requests: {cpu: "1", memory: 2Gi}
       limits: {memory: 6Gi}
 
 postgres:
