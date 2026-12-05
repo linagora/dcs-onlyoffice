@@ -28,12 +28,12 @@ import {
   type LockHolder,
   fetchBaseLabelChoices,
   fetchDefaultPolicyLabels,
-  fetchLabelOfAdatp4774,
   type LabelView,
+  policyService,
 } from './policy.ts';
 import { documentIdOf, reportBaseLabelChange, reportExistingContentProtection } from './portal.ts';
 import { PortionDeletionForm, PortionForm, type ProtectionOffer } from './PortionForm.tsx';
-import { PortionList, shownLabelOf } from './PortionList.tsx';
+import { PortionList } from './PortionList.tsx';
 import {
   EDITORS,
   insertPortion,
@@ -45,7 +45,7 @@ import {
   writeDocumentLabel,
   type WriteResult,
 } from './portions.ts';
-import { type PortionReading, PortionReader } from './readings.ts';
+import { type PortionReading, PortionReader, shownLabelOf } from './readings.ts';
 
 // One empty list, so that the portions' readings do not restart on every render.
 const NO_PORTIONS: StoredPortion[] = [];
@@ -65,7 +65,7 @@ export function Panel({ pluginReady }: PanelProps): JSX.Element {
     () =>
       envelopes.status === 'loading'
         ? null
-        : new PortionReader(envelopes.status === 'loaded' ? envelopes.value : unavailableOpener(envelopes.reason), fetchLabelOfAdatp4774),
+        : new PortionReader(envelopes.status === 'loaded' ? envelopes.value : unavailableOpener(envelopes.reason), policyService),
     [envelopes],
   );
   const { state: documentState, activePortionId, selectionChanges, rereadProblem, refresh } = useDocumentState(pluginReady);
@@ -305,7 +305,7 @@ function bubbleContentOf(portion: StoredPortion, reading: PortionReading | null,
   }
   const shown = shownLabelOf(portion, reading, labels);
   return {
-    marking: shown.shown?.marking ?? { text: portion.labelCode, color: null },
+    marking: shown.marking,
     text,
     warning: reading.status === 'unencrypted' ? messages.notEncrypted : shown.warning,
   };

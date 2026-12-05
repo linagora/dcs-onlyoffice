@@ -92,16 +92,106 @@ export async function fetchLabelOfAdatp4774(xml: string): Promise<LabelView | nu
 // The attribute values an envelope carries for a label, which OpenTDF grants
 // to the clearances that allow it.
 export async function fetchLabelAttributes(policy: string, code: string): Promise<string[]> {
-  const body = await postJson(
-    `${RELAY}/policies/${encodeURIComponent(policy)}/labels/attributes`,
-    { code },
-    `The policy service gave no attributes for label ${code}`,
-  );
+  return attributeListOf(await postJson(labelAttributesUrl(policy), { code }, `The policy service gave no attributes for label ${code}`));
+}
+
+// The attribute values an envelope sealed for the label a code designates
+// carries, under the policy the code names; null when the code designates no
+// valid label, as a code a co-author wrote in clear may.
+async function fetchAttributesOfLabelCode(code: string): Promise<string[] | null> {
+  const policy = /^([^:]+):/.exec(code)?.[1];
+  if (policy === undefined) {
+    return null;
+  }
+  const response = await post(labelAttributesUrl(policy), { code });
+  if (response.status === 400 || response.status === 404 || response.status === 422) {
+    return null;
+  }
+  if (!response.ok) {
+    throw new Error(`The policy service gave no attributes for label ${code} (${response.status})`);
+  }
+  return attributeListOf(await response.json());
+}
+
+function labelAttributesUrl(policy: string): string {
+  return `${RELAY}/policies/${encodeURIComponent(policy)}/labels/attributes`;
+}
+
+function attributeListOf(body: unknown): string[] {
   const attributes: unknown = typeof body === 'object' && body !== null && 'attributes' in body ? body.attributes : null;
   if (!Array.isArray(attributes) || !attributes.every((attribute: unknown): attribute is string => typeof attribute === 'string')) {
     throw new Error('Unexpected attributes answer');
   }
   return attributes;
+}
+
+// The policy service as the reading of portions asks it about their labels.
+export interface PolicyService {
+  // The label an ADatP-4774 label designates, null when it designates no
+  // valid label.
+  readLabel(xml: string): Promise<LabelView | null>;
+  // The attribute values an envelope sealed for a label carries, null when
+  // its code designates no valid label.
+  attributesOf(code: string): Promise<string[] | null>;
+}
+
+export const policyService: PolicyService = {
+  readLabel: fetchLabelOfAdatp4774,
+  attributesOf: fetchAttributesOfLabelCode,
+};
+
+// The assertion that carries a portion's label in its envelope, but its
+// binding.
+export interface LabelAssertionFields {
+  id: string;
+  type: string;
+  scope: string;
+  appliesToState: string;
+  statement: { format: string; schema: string; value: string };
+}
+
+// The label authority's ES256 signature, R || S, of the binding of a label
+// assertion, for the JWS signing input the SDK wrote: the policy service signs
+// labels that name the calling user as originator and that their clearance
+// allows.
+export async function signLabelAssertion(assertion: LabelAssertionFields, signingInput: string): Promise<Uint8Array> {
+  const body = await postJson(`${RELAY}/labels/assertion-signature`, { assertion, signingInput }, 'The policy service refused to sign the label');
+  const signature: unknown = typeof body === 'object' && body !== null && 'signature' in body ? body.signature : null;
+  const bytes = typeof signature === 'string' ? base64urlBytes(signature) : null;
+  if (bytes === null) {
+    throw new Error('Unexpected label signature answer');
+  }
+  return bytes;
+}
+
+// The public keys, as PEM, with which the panel checks the label assertions
+// the policy service signs: its current signing key's first, then those of
+// the previous signing certificates it keeps. Keys of another algorithm,
+// which the panel could not check a binding with, are left out.
+export async function fetchLabelAssertionKeys(): Promise<string[]> {
+  const body = await getJson(`${RELAY}/labels/assertion-keys`);
+  const keys: unknown = typeof body === 'object' && body !== null && 'keys' in body ? body.keys : null;
+  const publicKeys = Array.isArray(keys) ? keys.map(es256PublicKeyOf).filter((publicKey) => publicKey !== null) : [];
+  if (publicKeys.length === 0) {
+    throw new Error('Unexpected label assertion keys answer');
+  }
+  return publicKeys;
+}
+
+// The public key of an ES256 key the policy service publishes, null for
+// anything else.
+function es256PublicKeyOf(key: unknown): string | null {
+  const publicKey: unknown = typeof key === 'object' && key !== null && 'alg' in key && key.alg === 'ES256' && 'publicKey' in key ? key.publicKey : null;
+  return typeof publicKey === 'string' ? publicKey : null;
+}
+
+// The bytes of base64url text without padding, null for any other text.
+export function base64urlBytes(text: string): Uint8Array<ArrayBuffer> | null {
+  if (!/^[A-Za-z0-9_-]*$/.test(text) || text.length % 4 === 1) {
+    return null;
+  }
+  const binary = atob(text.replaceAll('-', '+').replaceAll('_', '/').padEnd(Math.ceil(text.length / 4) * 4, '='));
+  return Uint8Array.from(binary, (character) => character.charCodeAt(0));
 }
 
 export interface DocumentLabel {

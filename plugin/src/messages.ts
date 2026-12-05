@@ -80,8 +80,12 @@ const ENGLISH = {
   notEncrypted: 'Not encrypted: this portion dates from before encryption.',
   labelMismatch: "The label in clear does not match the label bound to this portion's envelope, shown above.",
   boundLabelUnreadable: "The label bound to this portion's envelope cannot be read.",
+  boundLabelUnsigned: "The label authority did not sign the label bound to this portion's envelope.",
+  mislabelled: "Not shown: this portion's label does not match the access rules of its envelope.",
+  refusedLabel: 'Refused label',
   envelopeDamaged: 'the stored envelope is damaged',
   accessUndecided: 'the key service could not decide whether you may read it',
+  labelUnchecked: 'the policy service could not check its label',
   noOpentdfPlatform: 'the editor configuration names no OpenTDF platform',
   // Editor menus
   contextMenuEntry: 'Insert protected portion',
@@ -173,8 +177,12 @@ const FRENCH: Messages = {
   notEncrypted: 'Non chiffrée. Cette portion date d’avant le chiffrement.',
   labelMismatch: 'L’étiquette en clair ne correspond pas à celle liée à l’enveloppe de cette portion, affichée ci-dessus.',
   boundLabelUnreadable: 'L’étiquette liée à l’enveloppe de cette portion est illisible.',
+  boundLabelUnsigned: 'L’autorité des étiquettes n’a pas signé l’étiquette liée à l’enveloppe de cette portion.',
+  mislabelled: 'Non affichée. L’étiquette de cette portion ne correspond pas aux règles d’accès de son enveloppe.',
+  refusedLabel: 'Étiquette refusée',
   envelopeDamaged: 'l’enveloppe enregistrée est abîmée',
   accessUndecided: 'le service de clés n’a pas pu décider si vous pouvez la lire',
+  labelUnchecked: 'le service de la politique de sécurité n’a pas pu vérifier son étiquette',
   noOpentdfPlatform: 'la configuration de l’éditeur ne désigne aucune plateforme OpenTDF',
   contextMenuEntry: 'Insérer une portion protégée',
   protectionContextMenuEntry: 'Protéger la sélection',
@@ -188,8 +196,9 @@ const FRENCH: Messages = {
 const MESSAGES: Record<Language, Messages> = { en: ENGLISH, fr: FRENCH };
 
 // The editor opens the panel's page with its own language in the `lang`
-// query parameter, for example fr-FR. Any language but French gets English.
-export const language: Language = languageOf(new URLSearchParams(window.location.search).get('lang'));
+// query parameter, for example fr-FR. Any language but French gets English,
+// as outside a browser, where the plugin's tests run.
+export const language: Language = languageOf(typeof window === 'undefined' ? null : new URLSearchParams(window.location.search).get('lang'));
 
 export const messages: Messages = MESSAGES[language];
 

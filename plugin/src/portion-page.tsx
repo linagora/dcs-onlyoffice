@@ -5,10 +5,10 @@ import { EnvelopeClient } from './envelopes.ts';
 import { field } from './json.ts';
 import { describeError } from './log.ts';
 import { messages } from './messages.ts';
-import { fetchDefaultPolicyLabels, fetchLabelOfAdatp4774, type LabelView } from './policy.ts';
-import { Notice, PortionBody, PortionMarking, shownLabelOf } from './PortionList.tsx';
+import { fetchDefaultPolicyLabels, type LabelView, policyService } from './policy.ts';
+import { Notice, PortionBody, PortionMarking } from './PortionList.tsx';
 import { type StoredPortion, storedPortionOf } from './portions.ts';
-import { type PortionReading, PortionReader } from './readings.ts';
+import { type PortionReading, PortionReader, shownLabelOf } from './readings.ts';
 
 // One protected portion of a stored document, read outside the editor on its
 // portion page. The portal took the access decision on the document, and
@@ -47,7 +47,7 @@ async function readPortion({ documentId, portionId, opentdfUrl }: PortionPageSet
     return { status: 'failed', reason: 'unexpected portion answer' };
   }
   const portion = storedPortionOf(portionId, placeholderLabelCode, part);
-  const reader = new PortionReader(new EnvelopeClient(opentdfUrl), fetchLabelOfAdatp4774);
+  const reader = new PortionReader(new EnvelopeClient(opentdfUrl), policyService);
   const [labels, reading] = await Promise.all([fetchDefaultPolicyLabels(), reader.read(portion)]);
   return { status: 'read', portion, reading, labels };
 }
@@ -79,11 +79,11 @@ function PortionPage({ settings }: { settings: PortionPageSettings }): JSX.Eleme
         </>
       );
     case 'read': {
-      const check = shownLabelOf(view.portion, view.reading, view.labels);
+      const shown = shownLabelOf(view.portion, view.reading, view.labels);
       return (
         <>
-          <PortionMarking label={check.shown} labelCode={view.portion.labelCode} />
-          <PortionBody reading={view.reading} labelWarning={check.warning} />
+          <PortionMarking marking={shown.marking} />
+          <PortionBody reading={view.reading} labelWarning={shown.warning} />
           {view.reading.status === 'failed' && view.reading.retry && <ReloadHint />}
         </>
       );

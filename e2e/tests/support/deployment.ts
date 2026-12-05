@@ -101,13 +101,15 @@ function startPolicyService(settings: Record<string, string>): void {
   composeWith(settings, 'up', '-d', '--wait', '--no-deps', 'policy');
 }
 
-// A signing key and its certificate, as deploy/.env sets them.
-export type SigningKeySettings = { BINDING_SIGNING_KEY: string; BINDING_SIGNING_CERTIFICATE: string };
+// A signing key, its certificate and the previous signing certificates, as
+// deploy/.env sets them.
+export type SigningKeySettings = { BINDING_SIGNING_KEY: string; BINDING_SIGNING_CERTIFICATE: string; BINDING_PREVIOUS_CERTIFICATES: string };
 
-// The signing key and certificate that a change of key gives, as the hosting
-// guide has one made: init-env.sh, run again on deploy/.env with both
-// emptied, has the demo authority certify a new key. It runs on a copy,
-// which leaves deploy/.env as it is.
+// The settings that a change of key gives, as the hosting guide has one
+// made: init-env.sh, run again on deploy/.env with the signing key emptied,
+// has the demo authority certify a new key, and adds the replaced
+// certificate to the previous signing certificates. It runs on a copy, which
+// leaves deploy/.env as it is.
 export async function newSigningKey(): Promise<SigningKeySettings> {
   if (settingInFile('BINDING_AUTHORITY_KEY') === null) {
     throw new Error('deploy/.env has no demo authority to certify a new key: empty BINDING_SIGNING_KEY and BINDING_SIGNING_CERTIFICATE, then run deploy/scripts/init-env.sh again');
@@ -116,11 +118,15 @@ export async function newSigningKey(): Promise<SigningKeySettings> {
   try {
     await mkdir(path.join(directory, 'scripts'));
     await copyFile(INIT_ENV_SCRIPT, path.join(directory, 'scripts', 'init-env.sh'));
-    const settings = readFileSync(SETTINGS_FILE, 'utf8').replace(/^(BINDING_SIGNING_KEY|BINDING_SIGNING_CERTIFICATE)=.*$/gm, '$1=');
+    const settings = readFileSync(SETTINGS_FILE, 'utf8').replace(/^BINDING_SIGNING_KEY=.*$/m, 'BINDING_SIGNING_KEY=');
     await writeFile(path.join(directory, '.env'), settings, { mode: 0o600 });
     execFileSync('sh', [path.join(directory, 'scripts', 'init-env.sh')], { stdio: 'pipe' });
     const changed = parseEnv(await readFile(path.join(directory, '.env'), 'utf8'));
-    return { BINDING_SIGNING_KEY: changed.BINDING_SIGNING_KEY ?? '', BINDING_SIGNING_CERTIFICATE: changed.BINDING_SIGNING_CERTIFICATE ?? '' };
+    return {
+      BINDING_SIGNING_KEY: changed.BINDING_SIGNING_KEY ?? '',
+      BINDING_SIGNING_CERTIFICATE: changed.BINDING_SIGNING_CERTIFICATE ?? '',
+      BINDING_PREVIOUS_CERTIFICATES: changed.BINDING_PREVIOUS_CERTIFICATES ?? '',
+    };
   } finally {
     await rm(directory, { recursive: true, force: true });
   }

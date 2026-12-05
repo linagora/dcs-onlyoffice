@@ -12,6 +12,9 @@ export interface DesignatedLabel {
   // The policy's OID as a URI, urn:oid:…, when the label gives it.
   policyUri: string | null;
   request: LabelRequest;
+  // The originator's e-mail address, when the label names a single originator
+  // by one.
+  originatorEmail: string | null;
 }
 
 export interface LabelMetadata {
@@ -78,7 +81,13 @@ export function readOriginatorLabel(xml: string): DesignatedLabel | null {
     categories.push({ tagSet, values: values.filter((value): value is string => value !== null) });
   }
   const policyUri = policyIdentifier.getAttribute('URI');
-  return { policy, policyUri: policyUri === '' ? null : policyUri, request: { classification, categories } };
+  const originator = onlyChild(parsed.root, 'OriginatorID');
+  return {
+    policy,
+    policyUri: policyUri === '' ? null : policyUri,
+    request: { classification, categories },
+    originatorEmail: originator?.getAttribute('IDType') === 'rfc822Name' ? textOf(originator) : null,
+  };
 }
 
 const INFORMATION_ELEMENTS: readonly string[] = ['PolicyIdentifier', 'Classification', 'Category'];

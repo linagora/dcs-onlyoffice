@@ -87,6 +87,7 @@ spec:
             {{- include "dcs.secretEnv" (dict "root" $root "env" "BINDING_SIGNING_KEY") | nindent 12 }}
             {{- include "dcs.secretEnv" (dict "root" $root "env" "BINDING_SIGNING_CERTIFICATE") | nindent 12 }}
             {{- include "dcs.secretEnv" (dict "root" $root "env" "BINDING_TRUST_ANCHORS" "optional" true) | nindent 12 }}
+            {{- include "dcs.secretEnv" (dict "root" $root "env" "BINDING_PREVIOUS_CERTIFICATES" "optional" true) | nindent 12 }}
             - name: BINDING_REVOCATION_LISTS
               value: {{ .Values.policy.revocationLists | quote }}
             - name: ADMINISTRATORS_GROUP

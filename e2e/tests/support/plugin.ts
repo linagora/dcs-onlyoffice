@@ -263,13 +263,14 @@ export async function insertUnencryptedPortion(frame: Frame, portion: Unencrypte
 // Writes a portion with an existing envelope, as a co-author able to edit
 // the file could, under a label that is not the one bound to it, or as the
 // panel did before placeholders linked to their portions' pages: its
-// placeholder holds no link.
-export async function insertEnvelope(frame: Frame, portion: EnvelopePortion): Promise<void> {
-  await writePortion(frame, portion, 'ztdf', portion.envelope);
+// placeholder holds no link. Gives the id of the portion written.
+export async function insertEnvelope(frame: Frame, portion: EnvelopePortion): Promise<string> {
+  return writePortion(frame, portion, 'ztdf', portion.envelope);
 }
 
-// Writes a portion bypassing the panel.
-async function writePortion(frame: Frame, portion: WrittenPortion, encoding: StoredEncoding, content: string): Promise<void> {
+// Writes a portion bypassing the panel, and gives its id.
+async function writePortion(frame: Frame, portion: WrittenPortion, encoding: StoredEncoding, content: string): Promise<string> {
+  const id = crypto.randomUUID();
   await whilePanelCommandsHeld(frame, async () =>
     frame.evaluate(
       async (scope) =>
@@ -302,7 +303,55 @@ async function writePortion(frame: Frame, portion: WrittenPortion, encoding: Sto
             },
           );
         }),
-      portionScope(portion, encoding, content),
+      portionScope(id, portion, encoding, content),
+    ),
+  );
+  return id;
+}
+
+// Gives a portion's placeholder another label in clear in its tag, bypassing
+// the panel, as any editor could; its part and its envelope stay as they were.
+export async function relabelPortionTag(frame: Frame, portionId: string, labelCode: string): Promise<void> {
+  await whilePanelCommandsHeld(frame, async () =>
+    frame.evaluate(
+      async (scope) =>
+        new Promise<void>((resolve, reject) => {
+          const runtime = window.Asc;
+          const callCommand = window.dcsWorkingCallCommand;
+          if (runtime === undefined || callCommand === undefined) {
+            reject(new Error('The plugin runtime has no callCommand'));
+            return;
+          }
+          runtime.scope = scope;
+          callCommand.call(
+            runtime.plugin,
+            () => {
+              // Runs in the editor's sandbox, with Api and Asc.scope only.
+              const { id, label } = Asc.scope as { id: string; label: string }; // SAFETY: the scope set just above
+              for (const control of Api.GetDocument().GetAllContentControls()) {
+                let tag: unknown = null;
+                try {
+                  tag = JSON.parse(control.GetTag());
+                } catch {
+                  // Not a portion's placeholder.
+                }
+                if (typeof tag === 'object' && tag !== null && 'id' in tag && tag.id === id) {
+                  // The editor changes a locked placeholder's tag once unlocked.
+                  control.SetLock('unlocked');
+                  control.SetTag(JSON.stringify({ ...tag, label }));
+                  control.SetLock('sdtContentLocked');
+                }
+              }
+              return true;
+            },
+            false,
+            true,
+            () => {
+              resolve();
+            },
+          );
+        }),
+      { id: portionId, label: labelCode },
     ),
   );
 }
@@ -691,8 +740,7 @@ async function whilePanelCommandsHeld(frame: Frame, write: () => Promise<void>):
   }
 }
 
-function portionScope(portion: WrittenPortion, encoding: StoredEncoding, content: string): { tag: string; placeholder: string; xml: string } {
-  const id = crypto.randomUUID();
+function portionScope(id: string, portion: WrittenPortion, encoding: StoredEncoding, content: string): { tag: string; placeholder: string; xml: string } {
   return {
     tag: JSON.stringify({ v: 1, id, label: portion.labelCode }),
     placeholder: portion.placeholder,
@@ -708,6 +756,30 @@ export function portionPartXml(part: { id: string; labelCode: string; labelXml: 
     `<dcs:content encoding="${part.encoding}">${part.content}</dcs:content>` +
     '</dcs:portion>'
   );
+}
+
+// The label authority's signature, base64url, of the binding of a label
+// assertion, given all but its binding, for a JWS signing input, as the
+// policy service gives it to the signed-in person through the portal's relay:
+// when the label names them as originator and their clearance allows it.
+export async function labelAuthoritySignature(frame: Frame, assertion: object, signingInput: string): Promise<string> {
+  const signature = await frame.evaluate(
+    async (request) => {
+      const response = await fetch('/api/policy/labels/assertion-signature', {
+        method: 'POST',
+        credentials: 'same-origin',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(request),
+      });
+      const body: unknown = await response.json();
+      return typeof body === 'object' && body !== null && 'signature' in body && typeof body.signature === 'string' ? body.signature : null;
+    },
+    { assertion, signingInput },
+  );
+  if (signature === null) {
+    throw new Error('The label authority did not sign the binding');
+  }
+  return signature;
 }
 
 // The ADatP-4774 XML of a label, as the plugin gets it from the policy

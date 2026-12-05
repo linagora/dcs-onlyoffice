@@ -26,6 +26,10 @@ _Avoid_: caveat, mention
 The human-readable rendering of a label, in the language the security policy provides.
 _Avoid_: label text, banner
 
+**Originator**:
+The person a label names as having set it: for a bound label, the person who had the label authority bind it, normally the author who sealed the portion.
+_Avoid_: owner, signer
+
 **Sensitivity label**:
 A Microsoft Purview label defined in one Microsoft 365 tenant, which Office shows and applies that tenant's rules to. It has no categories of its own and nothing for protected portions.
 _Avoid_: Purview label, MIP label, AIP label
@@ -80,8 +84,12 @@ How many times a protected portion's text or label has changed since it was inse
 _Avoid_: revision, history
 
 **Bound label**:
-The portion label as the envelope carries it, bound to the envelope. For a reader who can open the envelope, it prevails over the label in clear, which anyone able to edit the file could change.
+The portion label as the envelope carries it, bound to the envelope by the label authority's signature; envelopes sealed before the label authority signed bindings carry an HMAC under the envelope's own key instead. Readers are warned of a binding that the label authority did not sign, such as an HMAC or a signature with a key of someone's own. For a reader who can open the envelope, it prevails over the label in clear, which anyone able to edit the file could change, provided it gives the envelope attributes: otherwise the portion is refused.
 _Avoid_: assertion label, inner label
+
+**Label authority**:
+The policy service, as the signer of labels' bindings: a document label's binding to the package parts, and each bound label's binding to its envelope, which it signs for an originator who names themselves in the label and whose clearance allows it.
+_Avoid_: label signer, trusted labeller, authority (alone, which names a certificate authority)
 
 **Base label**:
 The label an author gives to the document's unprotected content. It decides who may open the document; anyone may raise it, but only an administrator whose clearance allows it may lower it. A document without one counts as the least restrictive label.
@@ -113,6 +121,10 @@ _Avoid_: audit trail, history, log (for the concept)
 **Envelope**:
 The encrypted form of a protected portion's text: a ZTDF object that also carries the portion label, bound to it.
 _Avoid_: ciphertext, blob, TDF (for the concept)
+
+**Envelope attributes**:
+The attribute values an envelope carries, given by its portion label when it was sealed, informative categories aside, against which OpenTDF decides at each opening who gets the envelope's key. Nobody can change them without that key.
+_Avoid_: data attributes, envelope policy, KAS policy
 
 **Unencrypted portion**:
 A protected portion created before encryption existed, whose text sits in clear in the file; it can still be read, but no longer created.
