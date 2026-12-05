@@ -385,10 +385,12 @@ async function portionIdOf(page: Page, text: string): Promise<string> {
   return id;
 }
 
-// The demo SPIF's phrases in a marking language that it gives them in.
+// The demo SPIF's phrases in a marking language that it gives them in,
+// whatever its case, as the policy service matches it.
 function markingPhrases(language: string): (typeof MARKING_PHRASES)[keyof typeof MARKING_PHRASES] {
-  if (language !== 'fr' && language !== 'en') {
+  const tag = language.toLowerCase();
+  if (tag !== 'fr' && tag !== 'en') {
     throw new Error(`The demo SPIF gives its markings in fr and en, not in ${language}: set MARKING_LANGUAGE to the stack's`);
   }
-  return MARKING_PHRASES[language];
+  return MARKING_PHRASES[tag];
 }
