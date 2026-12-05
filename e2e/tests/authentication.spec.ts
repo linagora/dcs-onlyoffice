@@ -1,5 +1,6 @@
 import { expect, test } from '@playwright/test';
 import { DEMO_ACCOUNTS, fillIdpLoginForm, signIn } from './support/accounts.ts';
+import { withSignInSettings } from './support/deployment.ts';
 import { editorPageConfig, waitForEditorReady, watchEditorLoads } from './support/documents.ts';
 
 test('an anonymous visitor signs in at the IdP and lands on the page they asked for', async ({ page }) => {
@@ -19,6 +20,15 @@ test('a signed-in user opens a document under their own name', async ({ page }) 
 
   const { editorConfig } = await editorPageConfig(page);
   expect(editorConfig.user).toEqual({ id: 'alice', name: 'Alice Martin' });
+});
+
+// Some providers do not decode the client ID and secret that HTTP Basic
+// carries form-encoded, as RFC 6749 asks: the portal can send them in the
+// request body instead. The local IdP then refuses any other method.
+test('the portal signs in at a provider that takes the client secret in the request body', async ({ page }) => {
+  await withSignInSettings({ OIDC_TOKEN_ENDPOINT_AUTH_METHOD: 'client_secret_post' }, async () => {
+    await signIn(page, DEMO_ACCOUNTS.alice);
+  });
 });
 
 test('signing out ends both the portal session and the IdP session', async ({ page }) => {

@@ -101,6 +101,24 @@ function startPolicyService(settings: Record<string, string>): void {
   composeWith(settings, 'up', '-d', '--wait', '--no-deps', 'policy');
 }
 
+// Restarts the local IdP and the portal with sign-in settings other than
+// those of deploy/.env, such as another authentication method at the token
+// endpoint, which both read, while `during` runs; then with those of
+// deploy/.env again. A run interrupted meanwhile leaves both with the other
+// settings until compose starts them again.
+export async function withSignInSettings(settings: Record<string, string>, during: () => Promise<void>): Promise<void> {
+  startSignInServices(settings);
+  try {
+    await during();
+  } finally {
+    startSignInServices({});
+  }
+}
+
+function startSignInServices(settings: Record<string, string>): void {
+  composeWith(settings, 'up', '-d', '--wait', '--no-deps', 'idp', 'portal');
+}
+
 // A signing key, its certificate and the previous signing certificates, as
 // deploy/.env sets them.
 export type SigningKeySettings = { BINDING_SIGNING_KEY: string; BINDING_SIGNING_CERTIFICATE: string; BINDING_PREVIOUS_CERTIFICATES: string };
