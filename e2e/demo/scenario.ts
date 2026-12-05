@@ -8,7 +8,6 @@ import { envelopeWithLabelBoundByAuthority } from '../tests/support/envelopes.ts
 import type { MarkedText } from '../tests/support/marker.ts';
 import { bubble, insertEnvelope, labelAuthoritySignature, labelXmlOf, pluginFrame, pluginPanel, selectParagraphs } from '../tests/support/plugin.ts';
 import {
-  documentWithPortion,
   insertPortion,
   leaveAndWaitForSave,
   portionPageAddress,
@@ -111,15 +110,17 @@ export async function playDemo(people: DemoPeople, options: DemoOptions): Promis
 }
 
 // Step 22 for a demo played by hand, once the stack is reset: the French
-// officer seals a paragraph at SPECIAL FRANCE in a document of her own, and
-// the allied officer copies its envelope under a lower label, as the step
-// tells. Gives the id of the allied officer's document, which her panel
-// refuses.
+// officer seals a paragraph at SPECIAL FRANCE in a DIFFUSION RESTREINTE
+// document of her own, and the allied officer copies its envelope under a
+// lower label, as the step tells. Gives the id of the allied officer's
+// document, which her panel refuses.
 export async function prepareForgedLabel({ alice, bob }: DemoPeople, text: (words: string) => MarkedText): Promise<string> {
-  const sealed = await documentWithPortion(alice, {
+  const aliceDocumentId = await newRestrictedDocument(alice);
+  await insertPortion(alice, {
     marking: SPECIAL_FRANCE,
     text: text('Fictional paragraph: the special forces reach the landing zone at dawn on day 3.'),
   });
+  const sealed = await savedPortion(alice, aliceDocumentId);
   const documentId = await forgedLabelDocument(bob, sealed.envelope);
   await expectForgedLabelRefused(alice, documentId);
   return documentId;
@@ -299,11 +300,12 @@ async function playForgedLabelPart({ alice, bob }: DemoPeople, raised: RaisedPor
   });
 }
 
-// A new document of the allied officer's that holds a copy of an envelope,
-// as base64 ZTDF, under a DIFFUSION RESTREINTE label that the label authority
-// bound to it for him, and the same label in clear; its id, once stored.
+// A new DIFFUSION RESTREINTE document of the allied officer's that holds a
+// copy of an envelope, as base64 ZTDF, under a DIFFUSION RESTREINTE label that
+// the label authority bound to it for him, and the same label in clear; its
+// id, once stored.
 async function forgedLabelDocument(bob: Page, envelope: string): Promise<string> {
-  const documentId = await openNewDocument(bob, TEXT_TEMPLATE);
+  const documentId = await newRestrictedDocument(bob);
   const frame = await pluginFrame(bob);
   const labelXml = await labelXmlOf(frame, 'DEMO-FR', DIFFUSION_RESTREINTE_CODE);
   const forged = await envelopeWithLabelBoundByAuthority(envelope, labelXml, (assertion, signingInput) =>
@@ -316,6 +318,17 @@ async function forgedLabelDocument(bob: Page, envelope: string): Promise<string>
     envelope: forged,
   });
   await savedPortion(bob, documentId);
+  return documentId;
+}
+
+// A new text document of an officer's, under the base label DIFFUSION
+// RESTREINTE, which both officers' clearances allow: an officer without it
+// sees the document's marking in the list, not its name; its id.
+async function newRestrictedDocument(page: Page): Promise<string> {
+  const documentId = await openNewDocument(page, TEXT_TEMPLATE);
+  const panel = pluginPanel(page);
+  await panel.getByLabel('Base label').selectOption({ label: DIFFUSION_RESTREINTE });
+  await expect(panel.getByTestId('document-label-marking')).toHaveText(DIFFUSION_RESTREINTE);
   return documentId;
 }
 
