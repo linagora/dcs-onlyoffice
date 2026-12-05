@@ -110,6 +110,8 @@ spec:
             - name: OIDC_CLIENT_ID
               value: {{ .Values.oidc.clientId | quote }}
             {{- include "dcs.secretEnv" (dict "root" $root "env" "OIDC_CLIENT_SECRET") | nindent 12 }}
+            - name: OIDC_TOKEN_ENDPOINT_AUTH_METHOD
+              value: {{ .Values.oidc.tokenEndpointAuthMethod | quote }}
             - name: OIDC_SCOPES
               value: {{ .Values.oidc.scopes | quote }}
             - name: POLICY_INTERNAL_URL

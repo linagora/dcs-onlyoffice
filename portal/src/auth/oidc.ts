@@ -2,10 +2,25 @@ import { decodeJwt, errors } from 'jose';
 import * as client from 'openid-client';
 import type { SessionTokens, UserIdentity } from './sessions.ts';
 
+// How the portal authenticates at the provider's token endpoint, under the
+// names of OpenID Connect's client metadata.
+export type TokenEndpointAuthMethod = 'client_secret_basic' | 'client_secret_post';
+
+export const TOKEN_ENDPOINT_AUTH_METHODS: readonly TokenEndpointAuthMethod[] = ['client_secret_basic', 'client_secret_post'];
+
+export function isTokenEndpointAuthMethod(value: unknown): value is TokenEndpointAuthMethod {
+  const methods: readonly unknown[] = TOKEN_ENDPOINT_AUTH_METHODS;
+  return methods.includes(value);
+}
+
 export interface OidcSettings {
   issuer: string;
   clientId: string;
   clientSecret: string;
+  // HTTP Basic carries the client ID and secret form-encoded, as RFC 6749
+  // asks, which some providers do not decode: those take them in the request
+  // body instead.
+  tokenEndpointAuthMethod: TokenEndpointAuthMethod;
   scopes: string;
   redirectUri: string;
   postLogoutRedirectUri: string;
@@ -109,7 +124,7 @@ export class OidcClient {
         new URL(this.#settings.issuer),
         this.#settings.clientId,
         undefined,
-        client.ClientSecretBasic(this.#settings.clientSecret),
+        clientAuthentication(this.#settings.tokenEndpointAuthMethod, this.#settings.clientSecret),
       );
       discovery.catch(() => {
         this.#configuration = null;
@@ -117,6 +132,15 @@ export class OidcClient {
       this.#configuration = discovery;
     }
     return this.#configuration;
+  }
+}
+
+function clientAuthentication(method: TokenEndpointAuthMethod, clientSecret: string): client.ClientAuth {
+  switch (method) {
+    case 'client_secret_basic':
+      return client.ClientSecretBasic(clientSecret);
+    case 'client_secret_post':
+      return client.ClientSecretPost(clientSecret);
   }
 }
 

@@ -9,6 +9,7 @@ In hosted mode, the stack runs on a Docker host behind an existing reverse proxy
 - **Network**: the reverse proxy reaches the Docker host on three ports (6140, 6141 and 6142 by default). Prefer a private network: the stack publishes these ports on one address only.
 - **OpenID Connect client**, registered at the provider:
   - confidential client, authorization code flow with PKCE (S256);
+  - authentication at the token endpoint with HTTP Basic, `client_secret_basic`, or with the secret in the request body, `client_secret_post`, which `OIDC_TOKEN_ENDPOINT_AUTH_METHOD` then sets. HTTP Basic carries the client id and secret form-encoded, as RFC 6749 asks: a hyphen becomes `%2D`. LemonLDAP::NG 2.21.2 does not decode them, logs `No registered Relying Party found with client_id dcs%2Dmaquette` and refuses the sign-in; 2.23.4 does. With such a provider, use `client_secret_post`, or a client id and secret of letters and digits only;
   - redirect URI `https://portail.<DOMAIN>/auth/callback`, post-logout redirect URI `https://portail.<DOMAIN>/`;
   - scopes `openid profile email groups`;
   - access tokens as JWT signed RS256 by a key that has a key id, because the OpenTDF platform validates them itself and cannot use opaque tokens;
@@ -39,6 +40,7 @@ Create `deploy/.env` with `deploy/scripts/init-env.sh`, which generates the secr
 | `PORTAL_PORT`, `DOCS_PORT`, `TDF_PORT` | the published ports, if the defaults are taken |
 | `OIDC_ISSUER` | the issuer exactly as the provider's discovery document spells it |
 | `OIDC_CLIENT_ID`, `OIDC_CLIENT_SECRET` | the registered client |
+| `OIDC_TOKEN_ENDPOINT_AUTH_METHOD` | `client_secret_post` when the provider does not decode the client id and secret that HTTP Basic carries form-encoded, as RFC 6749 asks; leave it unset otherwise |
 | `OIDC_SCOPES` | `openid profile email groups` |
 | `OIDC_AUDIENCE` | only when access tokens do not carry `https://tdf.<DOMAIN>` in their audience |
 | `USERS_GROUP`, `ADMINISTRATORS_GROUP` | the provider's groups of the platform's users and administrators, when they are not `dcs-maquette` and `dcs-maquette-admin` |

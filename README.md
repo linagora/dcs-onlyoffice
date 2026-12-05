@@ -281,6 +281,7 @@ The stack reads `deploy/.env`, created from [`deploy/.env.example`](deploy/.env.
 | `COMPOSE_PROFILES` | `standalone` for the local proxy and IdP, empty for the hosted mode |
 | `COMPOSE_FILE` | The Document Server: unset for ONLYOFFICE Docs, or the Compose files of a fork ([Choose the Document Server](#choose-the-document-server)) |
 | `OIDC_ISSUER`, `OIDC_CLIENT_ID`, `OIDC_CLIENT_SECRET`, `OIDC_SCOPES` | OpenID Connect provider and client |
+| `OIDC_TOKEN_ENDPOINT_AUTH_METHOD` | How the portal authenticates at the provider's token endpoint: `client_secret_basic` (default) or `client_secret_post`, for a provider that does not decode the client id and secret that HTTP Basic carries form-encoded ([hosting guide](docs/hosting.md#configuration)) |
 | `OIDC_AUDIENCE` | Audience OpenTDF expects in access tokens (default `https://tdf.<DOMAIN>`) |
 | `USERS_GROUP`, `ADMINISTRATORS_GROUP` | The provider's groups whose members use the platform, which OpenTDF gives its standard role, and administer it (default `dcs-maquette` and `dcs-maquette-admin`, the local IdP's) |
 | `PROVISIONER_CLIENT_ID` | The IdP client of the provisioning job, which OpenTDF makes an administrator (default `dcs-provisioner`, the local IdP's) |
