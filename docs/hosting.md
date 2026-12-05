@@ -167,3 +167,5 @@ Then sign in with an account of the provider, open a demo document and check tha
 The replay opens its editors in English, as `?lang=en` does, whatever `EDITOR_LANGUAGE`: its checks read the editor's English texts.
 
 Its upload of [step 10](walkthrough.md#10-an-upload) keeps the label the file carries, which only the example label mapping pairs with a label of the demo policy: on a stack without it, the portal refuses the upload and the replay stops there. Replay on a stack whose `LABEL_MAPPING_FILE` is `/spif/demo-fr.label-mapping.json`, as `deploy/.env.example` sets it; after changing it, run `docker compose up -d policy`, which recreates the policy service with it.
+
+For a demo played by hand, once the stack is reset, `pnpm --filter @dcs/e2e forged-label`, with the same settings, prepares [step 22](walkthrough.md#22-a-forged-label): it seals a paragraph at SPÉCIAL FRANCE in a DIFFUSION RESTREINTE document of Alice's, copies its envelope into a DIFFUSION RESTREINTE document of Bob's under that label, checks that Alice's panel refuses it, and prints the address of Bob's document.

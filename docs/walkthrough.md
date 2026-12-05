@@ -1,6 +1,6 @@
 # Demo walkthrough
 
-The demo scenario, step by step, on the standalone stack and its fictional accounts: in a text document, then, from step 12, in a workbook, and last, in step 21, on a portion page. Alice Martin, a French officer and an administrator, is cleared for every label of the demo security policy; Bob Walker, an allied officer, for every label but DIFFUSION RESTREINTE – SPÉCIAL FRANCE. The documents, their portions and every text below are fictional.
+The demo scenario, step by step, on the standalone stack and its fictional accounts: in a text document, then, from step 12, in a workbook, in step 21 on a portion page, and last, in step 22, with a forged label. Alice Martin, a French officer and an administrator, is cleared for every label of the demo security policy; Bob Walker, an allied officer, for every label but DIFFUSION RESTREINTE – SPÉCIAL FRANCE. The documents, their portions and every text below are fictional.
 
 `pnpm --filter @dcs/e2e demo` replays the same scenario and records a video of each person's browser, `alice.webm` and `bob.webm`, under `e2e/test-results/demo`; the CI replays it after the end-to-end suite on each Document Server and keeps the videos for 14 days, as an artefact of each run named after the Document Server, such as `demo-videos-onlyoffice`. [Hosted mode](hosting.md#demo-replay) says how to replay it on a hosted stack. On a stack under another domain than `.localhost`, the machine must resolve its host names too, for instance in `/etc/hosts`: the replay sends the forms that open an editor again through Playwright's own client, which does not use the browsers' resolution rules. The pictures below come from the same scenario, taken with `pnpm --filter @dcs/e2e captures` on a fresh stack.
 
@@ -137,6 +137,10 @@ Each placeholder links to its portion's page on the portal, in the stored file a
 ![The portion page, where Alice reads the paragraph raised to SPÉCIAL FRANCE](screenshots/walkthrough/21-portion-page.png)
 
 ![The same portion page, which shows "Access denied" to Bob](screenshots/walkthrough/21-portion-page-refused.png)
+
+## 22. A forged label
+
+The label authority binds a label to an envelope without seeing the envelope: for anyone the label names as its originator and whose clearance allows it ([ADR 0010](adr/0010-readers-check-the-bound-label-against-the-envelope-attributes.md)). The replay has Bob, who may open the text document but not read its paragraph raised to SPÉCIAL FRANCE, copy that paragraph's envelope from the stored file into a new DIFFUSION RESTREINTE document of his own, under that label, which his clearance allows and which the label authority binds to the envelope for him. Alice opens Bob's document: her panel marks the portion "Refused label" and shows neither its text nor that label, which does not give the envelope attributes, on which OpenTDF released her the envelope's key. Nobody can copy an envelope this way in the editor: for a demo played by hand, `pnpm --filter @dcs/e2e forged-label` prepares the step on a stack just reset, with the replay's settings, and prints the address of Bob's document for Alice to open. Alice's DIFFUSION RESTREINTE document, whose paragraph it seals at SPÉCIAL FRANCE, stays in the list too. The journal shows the base label Bob gives his document, not his portion: he writes it bypassing the panel, and a save records what changed in the base label and in the portions the file already held, not new ones. This step has no picture.
 
 ## The journal
 

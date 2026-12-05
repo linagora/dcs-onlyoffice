@@ -4,9 +4,18 @@ import { BOB, BOB_TERMS, saveTerms, yesterday } from '../tests/support/clearance
 import { MARKING_LANGUAGE } from '../tests/support/deployment.ts';
 import { dismissEditorTip, editorDisconnection, moveCursorToStart, openDocument, openedDocumentId, openNewDocument } from '../tests/support/documents.ts';
 import { DOCX_TYPE, pageMarkingTexts } from '../tests/support/docx.ts';
+import { envelopeWithLabelBoundByAuthority } from '../tests/support/envelopes.ts';
 import type { MarkedText } from '../tests/support/marker.ts';
-import { bubble, pluginFrame, pluginPanel, selectParagraphs } from '../tests/support/plugin.ts';
-import { insertPortion, leaveAndWaitForSave, portionPageAddress, storedDocx, storedFile } from '../tests/support/portions.ts';
+import { bubble, insertEnvelope, labelAuthoritySignature, labelXmlOf, pluginFrame, pluginPanel, selectParagraphs } from '../tests/support/plugin.ts';
+import {
+  insertPortion,
+  leaveAndWaitForSave,
+  portionPageAddress,
+  savedPortion,
+  shownPortions,
+  storedDocx,
+  storedFile,
+} from '../tests/support/portions.ts';
 import { demoAuthorityCertificate, verifyBindingSignature } from '../tests/support/signature.ts';
 import { fillUploadForm } from '../tests/support/uploads.ts';
 import {
@@ -55,6 +64,13 @@ const REPORT_TRANSPORT = { position: 6, text: 'Two fictional convoys a day link 
 // SPECIAL FRANCE.
 const RELEASABLE_TO_NATO_CODE = 'DEMO-FR:2/2.1';
 const SPECIAL_FRANCE_CODE = 'DEMO-FR:2/1.1';
+// The demo SPIF's code for DIFFUSION RESTREINTE, the lower label of step 22.
+const DIFFUSION_RESTREINTE_CODE = 'DEMO-FR:2';
+// What the panel shows, in the editor's English, of a portion whose label
+// does not give its envelope attributes.
+const REFUSED_LABEL = 'Refused label';
+const MISLABELLED = "Not shown: this portion's label does not match the access rules of its envelope.";
+const TEXT_TEMPLATE = 'exercise-northwind.docx';
 const WORKBOOK_TEMPLATE = 'exercise-northwind-logistics.xlsx';
 // Empty cells of the workbook template's sheet, where the portions go, wide
 // and high enough for a placeholder to show its whole marking.
@@ -84,12 +100,30 @@ export interface DemoOptions {
 }
 
 // The demo scenario, step by step, as docs/walkthrough.md tells it: in a text
-// document, then in a workbook, and last on a portion page. It checks each
-// step's outcome, so that a broken demo fails.
+// document, then in a workbook, on a portion page, and last with a forged
+// label. It checks each step's outcome, so that a broken demo fails.
 export async function playDemo(people: DemoPeople, options: DemoOptions): Promise<void> {
   const raised = await playTextDocumentPart(people, options);
   await playWorkbookPart(people, options);
   await playPortionPagePart(people, options, raised);
+  await playForgedLabelPart(people, raised);
+}
+
+// Step 22 for a demo played by hand, once the stack is reset: the French
+// officer seals a paragraph at SPECIAL FRANCE in a DIFFUSION RESTREINTE
+// document of her own, and the allied officer copies its envelope under a
+// lower label, as the step tells. Gives the id of the allied officer's
+// document, which her panel refuses.
+export async function prepareForgedLabel({ alice, bob }: DemoPeople, text: (words: string) => MarkedText): Promise<string> {
+  const aliceDocumentId = await newRestrictedDocument(alice);
+  await insertPortion(alice, {
+    marking: SPECIAL_FRANCE,
+    text: text('Fictional paragraph: the special forces reach the landing zone at dawn on day 3.'),
+  });
+  const sealed = await savedPortion(alice, aliceDocumentId);
+  const documentId = await forgedLabelDocument(bob, sealed.envelope);
+  await expectForgedLabelRefused(alice, documentId);
+  return documentId;
 }
 
 // The text document's portion raised to SPECIAL FRANCE, with its text.
@@ -111,7 +145,7 @@ async function playTextDocumentPart({ alice, bob }: DemoPeople, options: DemoOpt
   const changed = options.text('Fictional paragraph, changed: the liaison officers join the control cell on day 2.');
 
   const documentId = await test.step('1. The French officer gives a new document its base label', async () => {
-    const id = await openNewDocument(alice, 'exercise-northwind.docx');
+    const id = await openNewDocument(alice, TEXT_TEMPLATE);
     await dismissEditorTip(alice, 15_000);
     await alicePanel.getByLabel('Base label').selectOption({ label: DIFFUSION_RESTREINTE });
     await expect(alicePanel.getByTestId('document-label-marking')).toHaveText(DIFFUSION_RESTREINTE);
@@ -247,6 +281,62 @@ async function playPortionPagePart({ alice, bob }: DemoPeople, options: DemoOpti
     await expect(bob.getByTestId('portion-notice')).toHaveText('Access denied');
     await options.capture(bob, '21-portion-page-refused');
   });
+}
+
+// Step 22: the allied officer, who may open the text document but not read
+// its paragraph raised to SPECIAL FRANCE, copies that paragraph's envelope
+// from the stored file into a document of his own, under DIFFUSION
+// RESTREINTE, a label that the label authority binds to the envelope for
+// him, as it binds any label his clearance allows, without seeing the
+// envelope. The French officer's panel refuses the portion: its label does
+// not give the envelope attributes, on which OpenTDF released her its key.
+async function playForgedLabelPart({ alice, bob }: DemoPeople, raised: RaisedPortion): Promise<void> {
+  await test.step("22. The allied officer copies the SPECIAL FRANCE paragraph under a lower label that the label authority signs, which the French officer's panel refuses", async () => {
+    const part = (await storedDocx(bob, raised.documentId)).portionParts.find((candidate) => candidate.id === raised.portionId);
+    if (part === undefined) {
+      throw new Error(`The stored text document holds no portion ${raised.portionId}`);
+    }
+    await expectForgedLabelRefused(alice, await forgedLabelDocument(bob, part.content));
+  });
+}
+
+// A new DIFFUSION RESTREINTE document of the allied officer's that holds a
+// copy of an envelope, as base64 ZTDF, under a DIFFUSION RESTREINTE label that
+// the label authority bound to it for him, and the same label in clear; its
+// id, once stored.
+async function forgedLabelDocument(bob: Page, envelope: string): Promise<string> {
+  const documentId = await newRestrictedDocument(bob);
+  const frame = await pluginFrame(bob);
+  const labelXml = await labelXmlOf(frame, 'DEMO-FR', DIFFUSION_RESTREINTE_CODE);
+  const forged = await envelopeWithLabelBoundByAuthority(envelope, labelXml, (assertion, signingInput) =>
+    labelAuthoritySignature(frame, assertion, signingInput),
+  );
+  await insertEnvelope(frame, {
+    labelCode: DIFFUSION_RESTREINTE_CODE,
+    labelXml,
+    placeholder: `${DIFFUSION_RESTREINTE} – protected portion`,
+    envelope: forged,
+  });
+  await savedPortion(bob, documentId);
+  return documentId;
+}
+
+// A new text document of an officer's, under the base label DIFFUSION
+// RESTREINTE, which both officers' clearances allow: an officer without it
+// sees the document's marking in the list, not its name; its id.
+async function newRestrictedDocument(page: Page): Promise<string> {
+  const documentId = await openNewDocument(page, TEXT_TEMPLATE);
+  const panel = pluginPanel(page);
+  await panel.getByLabel('Base label').selectOption({ label: DIFFUSION_RESTREINTE });
+  await expect(panel.getByTestId('document-label-marking')).toHaveText(DIFFUSION_RESTREINTE);
+  return documentId;
+}
+
+// The French officer opens a document with a forged label: her panel shows
+// the portion as refused, without its text nor the label.
+async function expectForgedLabelRefused(alice: Page, documentId: string): Promise<void> {
+  await openDocument(alice, documentId);
+  await expect.poll(() => shownPortions(alice)).toEqual([{ marking: REFUSED_LABEL, text: null, notice: MISLABELLED }]);
 }
 
 // Steps 12 to 20, in a workbook: the text document's steps from the base
