@@ -79,6 +79,22 @@ class FakePolicyService implements PolicyService {
   answering = true;
   stalling = false;
   readonly questions: string[] = [];
+  readonly #held = new Map<string, Promise<void>>();
+
+  // Holds back the answer to a question until the function it returns is
+  // called.
+  hold(question: string): () => void {
+    let release = (): void => {};
+    this.#held.set(
+      question,
+      new Promise<void>((resolve) => {
+        release = resolve;
+      }),
+    );
+    return () => {
+      release();
+    };
+  }
 
   async readLabel(xml: string): Promise<LabelView | null> {
     await this.#answer(`the label of ${xml}`);
@@ -95,6 +111,7 @@ class FakePolicyService implements PolicyService {
     if (this.stalling) {
       await new Promise<never>(() => {});
     }
+    await this.#held.get(question);
     if (!this.answering) {
       throw new Error('The policy service did not answer');
     }
@@ -418,5 +435,20 @@ describe("the panel's reading of portions", () => {
     const changed = await reader.read(storedPortion(SPECIAL_FRANCE, CHANGED_ENVELOPE));
 
     assert.deepEqual([lowered.status, restored.status, changed.status], ['mislabelled', 'mislabelled', 'opened']);
+  });
+
+  // A co-author lowers the label in clear, then sets it back, while the
+  // policy service has yet to answer about the label it had.
+  it('keeps the refusal of a lower label given while the same envelope was being checked under its own', async () => {
+    const { reader, openTdf, policyService } = newReader();
+    openTdf.answer(ENVELOPE, opened(SPECIAL_FRANCE, null));
+    const release = policyService.hold(`the attribute values of ${SPECIAL_FRANCE.view.code}`);
+
+    const restored = reader.read(storedPortion(SPECIAL_FRANCE));
+    await settled();
+    const lowered = await reader.read(storedPortion(DIFFUSION_RESTREINTE));
+    release();
+
+    assert.deepEqual([lowered.status, (await restored).status], ['mislabelled', 'mislabelled']);
   });
 });

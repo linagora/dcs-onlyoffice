@@ -118,6 +118,13 @@ export class PortionReader {
       this.#kept.set(key, { status: 'mislabelled' });
       return { status: 'mislabelled' };
     }
+    // A reading of the same envelope may have refused it meanwhile, under a
+    // label in clear that a co-author lowered as this check ran, or a
+    // revocation denied it: that stands until the envelope changes.
+    const kept = this.#kept.get(key);
+    if (kept !== undefined && kept.status !== 'opened') {
+      return kept;
+    }
     // Opened as a revocation came, or before its bound label could be read.
     if (boundLabel.status === 'read' && this.#unreadable.has(boundLabel.label.code)) {
       this.#kept.set(key, { status: 'denied' });
