@@ -25,6 +25,28 @@ RUN apps="$(find /var/www -mindepth 2 -maxdepth 2 -type d -name documentserver)/
   && ! grep -rqF --include=app.js "$EARLY" "$apps" \
   && [ "$(grep -rlF --include=app.js "$DEFERRED" "$apps")" = "$bundles" ]
 
+# The editors list a side menu's buttons anew as they set the menu up, from
+# their own buttons only, which drops the buttons of plugins already there.
+# The spreadsheet editor does so once its styles have loaded, which can come
+# after the stack's plugin has opened its panel in the right menu, and shows
+# its cell settings in the panel's place: the panel asks for its place back,
+# but the editor finds no button for it, and leaves it hidden. The editors here
+# keep the plugins' buttons, with ONLYOFFICE's fix, which ONLYOFFICE Docs 9.4
+# has, https://github.com/ONLYOFFICE/web-apps/commit/aed5b1aa, and which
+# Euro-Office's development branch has too. nginx serves these files
+# uncompressed. The change goes once releases of Euro-Office and ElixirOffice
+# include the fix.
+ARG DROPS='setButtons:function(btns){this.buttons=[],btns.forEach(_.bind(function(button){button&&button.cmpEl.is(":visible")&&this.buttons.push(button)},this))}'
+ARG KEEPS='setButtons:function(btns){var prevButtons=this.buttons||[];this.buttons=[],btns.forEach(_.bind(function(button){button&&button.cmpEl.is(":visible")&&this.buttons.push(button)},this)),prevButtons.forEach(_.bind(function(button){button&&"plugin"==button.options.type&&this.buttons.push(button)},this))}'
+RUN apps="$(find /var/www -mindepth 2 -maxdepth 2 -type d -name documentserver)/web-apps/apps" \
+  && bundles="$(grep -rlF --include=app.js "$DROPS" "$apps")" \
+  && echo "$bundles" | grep -q '/spreadsheeteditor/main/app\.js$' \
+  && for bundle in $bundles; do \
+    [ ! -e "$bundle.gz" ] && perl -pi -e 's/\Q$ENV{DROPS}\E/$ENV{KEEPS}/g' "$bundle" || exit 1; \
+  done \
+  && ! grep -rqF --include=app.js "$DROPS" "$apps" \
+  && [ "$(grep -rlF --include=app.js "$KEEPS" "$apps")" = "$bundles" ]
+
 # ElixirOffice's text editor closes its right panel for anyone who has never
 # opened or closed it, and a plugin docked on the right, as the stack's is,
 # opens inside that panel: the plugin runs, but nobody sees it. The editor here
