@@ -14,9 +14,9 @@ domain: ""
 # DIRECTORY_DB_PASSWORD, DIRECTORY_READER_PASSWORD, JOURNAL_DB_PASSWORD,
 # DIRECTORY_ADMINISTRATION_SECRET, BINDING_SIGNATURE_SECRET,
 # BINDING_SIGNING_KEY, BINDING_SIGNING_CERTIFICATE and, optionally,
-# BINDING_TRUST_ANCHORS (docs/kubernetes.md). Never change OPENTDF_KAS_ROOT_KEY
-# once the stack has started, nor OPENTDF_DB_PASSWORD, which PostgreSQL keeps
-# from its first start.
+# BINDING_TRUST_ANCHORS and BINDING_PREVIOUS_CERTIFICATES (docs/kubernetes.md).
+# Never change OPENTDF_KAS_ROOT_KEY once the stack has started, nor
+# OPENTDF_DB_PASSWORD, which PostgreSQL keeps from its first start.
 existingSecret: ""
 
 images:
