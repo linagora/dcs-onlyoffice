@@ -8,6 +8,7 @@ import { envelopeWithLabelBoundByAuthority } from '../tests/support/envelopes.ts
 import type { MarkedText } from '../tests/support/marker.ts';
 import { bubble, insertEnvelope, labelAuthoritySignature, labelXmlOf, pluginFrame, pluginPanel, selectParagraphs } from '../tests/support/plugin.ts';
 import {
+  documentWithPortion,
   insertPortion,
   leaveAndWaitForSave,
   portionPageAddress,
@@ -107,6 +108,21 @@ export async function playDemo(people: DemoPeople, options: DemoOptions): Promis
   await playWorkbookPart(people, options);
   await playPortionPagePart(people, options, raised);
   await playForgedLabelPart(people, raised);
+}
+
+// Step 22 for a demo played by hand, once the stack is reset: the French
+// officer seals a paragraph at SPECIAL FRANCE in a document of her own, and
+// the allied officer copies its envelope under a lower label, as the step
+// tells. Gives the id of the allied officer's document, which her panel
+// refuses.
+export async function prepareForgedLabel({ alice, bob }: DemoPeople, text: (words: string) => MarkedText): Promise<string> {
+  const sealed = await documentWithPortion(alice, {
+    marking: SPECIAL_FRANCE,
+    text: text('Fictional paragraph: the special forces reach the landing zone at dawn on day 3.'),
+  });
+  const documentId = await forgedLabelDocument(bob, sealed.envelope);
+  await expectForgedLabelRefused(alice, documentId);
+  return documentId;
 }
 
 // The text document's portion raised to SPECIAL FRANCE, with its text.
