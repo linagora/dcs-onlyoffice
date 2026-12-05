@@ -155,6 +155,7 @@ Then sign in with an account of the provider, open a demo document and check tha
 - `DOMAIN`: the stack's domain;
 - `REMOTE_STACK=true`, for a stack on another machine, whose host names the DNS resolves; otherwise the browsers lead them to this machine;
 - `BINDING_TRUST_ANCHORS`: the stack's, as `deploy/.env` holds them, to check the signed bindings;
+- `MARKING_LANGUAGE`: the stack's, `fr` or `en`, in which the replay picks and checks the markings; `fr` when it is not set;
 - `DEMO_MAIL_DOMAIN`: the domain of the personas' addresses at the provider, when it is not `dcs.test`;
 - `DEMO_PASSWORD_ALICE` and `DEMO_PASSWORD_BOB`: their passwords at the provider, when these are not their logins;
 - `SIGN_IN_MODULE`: for a provider whose sign-in page differs from the local IdP's, the absolute path of a module that exports `signInAtProvider(page, account)`. The replay calls it once the portal has led the browser's `page` to the provider, to sign `account.login` in with `account.password`; the portal then greets the persona by name.
