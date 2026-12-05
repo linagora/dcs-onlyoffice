@@ -265,9 +265,10 @@ export class EnvelopeClient implements EnvelopeOpener {
   }
 }
 
-// The envelope's portion label assertion, null when it has none.
+// The envelope's portion label assertion, null when it has none. Anyone able
+// to edit the file can write the manifest: an assertion may lack a statement.
 function labelAssertionOf(manifest: Manifest | null): EnvelopeAssertion | null {
-  return manifest?.assertions?.find((assertion) => assertion.id === LABEL_ASSERTION_ID && assertion.statement.schema === LABEL_NAMESPACE) ?? null;
+  return manifest?.assertions?.find((assertion) => assertion.id === LABEL_ASSERTION_ID && assertion.statement?.schema === LABEL_NAMESPACE) ?? null;
 }
 
 // The envelope attributes, from the policy the manifest embeds in base64 JSON,
@@ -283,9 +284,15 @@ function envelopeAttributesOf(manifest: Manifest): string[] | null {
   }
 }
 
-// How the label assertion's binding is signed, as its JWS header says.
+// How the label assertion's binding is signed, as its JWS header says. A
+// binding without a signature is no more accepted than one that a header
+// names a key for: the envelope is damaged.
 function bindingHeaderOf(assertion: EnvelopeAssertion): BindingHeader {
-  const [encodedHeader] = assertion.binding.signature.split('.');
+  const signature: unknown = assertion.binding?.signature;
+  if (typeof signature !== 'string') {
+    return 'unaccepted';
+  }
+  const [encodedHeader] = signature.split('.');
   const header = base64urlBytes(encodedHeader ?? '');
   const text = header === null ? null : new TextDecoder().decode(header);
   if (text === ES256_HEADER) {
