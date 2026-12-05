@@ -9,11 +9,12 @@ import { envelopeBytes, type StoredPortion } from './portions.ts';
 export type LabelReading = { status: 'read'; label: LabelView } | { status: 'invalid' };
 
 // What the panel can show of a portion. An opened portion comes with the label
-// bound to its envelope, whether the label authority signed that binding, and
-// the label in clear in its part. A portion whose label does not give its
-// envelope attributes is refused.
+// bound to its envelope, whether the label authority signed that binding, the
+// label in clear in its part, and the code of the label checked against its
+// envelope attributes. A portion whose label does not give its envelope
+// attributes is refused.
 export type PortionReading =
-  | { status: 'opened'; text: string; boundLabel: LabelReading; labelSigned: boolean; partLabel: LabelReading }
+  | { status: 'opened'; text: string; boundLabel: LabelReading; labelSigned: boolean; partLabel: LabelReading; checkedLabelCode: string }
   | Exclude<OpenedEnvelope, { status: 'opened' }>
   | { status: 'mislabelled' }
   | { status: 'unencrypted'; text: string | null }
@@ -121,7 +122,14 @@ export class PortionReader {
       this.#kept.set(key, { status: 'denied' });
       return { status: 'denied' };
     }
-    return { status: 'opened', text: opened.text, boundLabel, labelSigned: opened.boundLabel?.binding === 'label-authority', partLabel };
+    return {
+      status: 'opened',
+      text: opened.text,
+      boundLabel,
+      labelSigned: opened.boundLabel?.binding === 'label-authority',
+      partLabel,
+      checkedLabelCode: shownCode,
+    };
   }
 
   async #open(key: string, envelope: string): Promise<OpenedEnvelope> {
@@ -223,8 +231,12 @@ export function shownLabelOf(portion: StoredPortion, reading: PortionReading | n
   if (reading?.status !== 'opened') {
     return { label: clearLabel, marking: markingOf(clearLabel, portion.labelCode), warning: null };
   }
+  // Without a readable bound label, the label in clear that the text was
+  // checked under: a co-author may have changed it since, and the next
+  // reading checks the new one.
   if (reading.boundLabel.status === 'invalid') {
-    return { label: clearLabel, marking: markingOf(clearLabel, portion.labelCode), warning: messages.boundLabelUnreadable };
+    const checked = labels.find((candidate) => candidate.code === reading.checkedLabelCode) ?? null;
+    return { label: checked, marking: markingOf(checked, reading.checkedLabelCode), warning: messages.boundLabelUnreadable };
   }
   const bound = reading.boundLabel.label;
   const clearCodes = [portion.labelCode, portion.partLabelCode, reading.partLabel.status === 'read' ? reading.partLabel.label.code : null];

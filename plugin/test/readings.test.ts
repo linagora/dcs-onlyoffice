@@ -251,6 +251,21 @@ describe("the panel's reading of portions", () => {
     });
   });
 
+  // The panel shows a portion's last reading until the next one is done: its
+  // text never shows under a label in clear that a co-author changed since.
+  it('shows the label in clear that a text was checked under, with no label bound to its envelope, until the next reading', async () => {
+    const { reader, openTdf } = newReader();
+    openTdf.answer(ENVELOPE, opened(SPECIAL_FRANCE, null));
+    const reading = await reader.read(storedPortion(SPECIAL_FRANCE));
+    const lowered: StoredPortion = { ...storedPortion(SPECIAL_FRANCE), labelCode: DIFFUSION_RESTREINTE.view.code };
+
+    assert.deepEqual(shownLabelOf(lowered, reading, POLICY_LABELS), {
+      label: SPECIAL_FRANCE.view,
+      marking: SPECIAL_FRANCE.view.marking,
+      warning: "The label bound to this portion's envelope cannot be read.",
+    });
+  });
+
   it('hides the text until the policy service can check its label', async () => {
     const { reader, openTdf, policyService } = newReader();
     openTdf.answer(ENVELOPE, opened(SPECIAL_FRANCE, boundBy('label-authority', SPECIAL_FRANCE.xml)));
