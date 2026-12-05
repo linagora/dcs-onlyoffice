@@ -7,6 +7,32 @@ import type { HeaderFooterName } from './xlsx.ts';
 const WORKBOOK_TEMPLATE = 'exercise-northwind-logistics.xlsx';
 const DIFFUSION_RESTREINTE = 'DIFFUSION RESTREINTE';
 
+// Runs in the spreadsheet editor the end of its side menu's setup, which it
+// runs once its styles have loaded, possibly after the panel has opened: as for
+// a browser that remembers the menu open, it shows its cell settings in place
+// of what the menu shows, then lists the menu's buttons anew. A test cannot
+// delay the load at that very point, hence the editor's own steps, those of
+// RightMenu's createDelayedElements, in its application, SSE.
+export async function finishSideMenuSetUp(page: Page): Promise<void> {
+  await editorFrame(page).evaluate(() => {
+    // SAFETY: the spreadsheet editor's Backbone application, which its app.js
+    // names SSE, and the members of its RightMenu controller and view that the
+    // setup uses.
+    const application = Reflect.get(window, 'SSE') as {
+      getController: (name: 'RightMenu') => {
+        _openRightMenu: boolean;
+        onChangeProtectSheet: () => void;
+        rightmenu: { setButtons: () => void; setMoreButton: () => void };
+      };
+    };
+    const rightMenu = application.getController('RightMenu');
+    rightMenu._openRightMenu = true;
+    rightMenu.onChangeProtectSheet();
+    rightMenu.rightmenu.setButtons();
+    rightMenu.rightmenu.setMoreButton();
+  });
+}
+
 // A new DIFFUSION RESTREINTE workbook from the demo template, open in the
 // page's editor; its id.
 export async function restrictedWorkbook(page: Page): Promise<string> {
