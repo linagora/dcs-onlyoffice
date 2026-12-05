@@ -1,6 +1,7 @@
 import { readFile } from 'node:fs/promises';
 import { expect, type Locator, type Page, test } from '@playwright/test';
 import { BOB, BOB_TERMS, saveTerms, yesterday } from '../tests/support/clearances.ts';
+import { MARKING_LANGUAGE } from '../tests/support/deployment.ts';
 import { dismissEditorTip, editorDisconnection, moveCursorToStart, openDocument, openedDocumentId, openNewDocument } from '../tests/support/documents.ts';
 import { DOCX_TYPE, pageMarkingTexts } from '../tests/support/docx.ts';
 import type { MarkedText } from '../tests/support/marker.ts';
@@ -23,10 +24,29 @@ import { everySheetShows, inspectXlsx } from '../tests/support/xlsx.ts';
 // The Word file of the demo generator that the example Microsoft 365 tenant
 // labelled DIFFUSION RESTREINTE released to NATO.
 const LABELLED_WORD_FILE = new URL('../../deploy/demo/uploads/fictional-report-labelled-in-microsoft-365.docx', import.meta.url);
-const DIFFUSION_RESTREINTE = 'DIFFUSION RESTREINTE';
-const SPECIAL_FRANCE = 'DIFFUSION RESTREINTE – SPÉCIAL FRANCE';
-const RELEASABLE_TO_NATO = 'DIFFUSION RESTREINTE – DIFFUSION OTAN';
-const WITH_MORE_RESTRICTIVE_PORTIONS = `${DIFFUSION_RESTREINTE} – CONTIENT DES PORTIONS PLUS RESTRICTIVES`;
+// The phrases of the demo SPIF's markings that the scenario picks and checks,
+// in the two languages the SPIF gives them in.
+const MARKING_PHRASES = {
+  fr: {
+    restricted: 'DIFFUSION RESTREINTE',
+    specialFrance: 'SPÉCIAL FRANCE',
+    releasableToNato: 'DIFFUSION OTAN',
+    moreRestrictivePortions: 'CONTIENT DES PORTIONS PLUS RESTRICTIVES',
+  },
+  en: {
+    restricted: 'RESTRICTED',
+    specialFrance: 'SPECIAL FRANCE',
+    releasableToNato: 'RELEASABLE TO NATO',
+    moreRestrictivePortions: 'CONTAINS MORE RESTRICTIVE PORTIONS',
+  },
+} as const;
+const PHRASES = markingPhrases(MARKING_LANGUAGE);
+// The markings of the labels the scenario uses, in the stack's marking
+// language: the constants keep the demo labels' names.
+const DIFFUSION_RESTREINTE = PHRASES.restricted;
+const SPECIAL_FRANCE = `${DIFFUSION_RESTREINTE} – ${PHRASES.specialFrance}`;
+const RELEASABLE_TO_NATO = `${DIFFUSION_RESTREINTE} – ${PHRASES.releasableToNato}`;
+const WITH_MORE_RESTRICTIVE_PORTIONS = `${DIFFUSION_RESTREINTE} – ${PHRASES.moreRestrictivePortions}`;
 // The uploaded report's paragraph on transport, by its position among the
 // body's elements, and its text: content that went through the Document
 // Server in clear, which the French officer protects.
@@ -206,7 +226,7 @@ async function playTextDocumentPart({ alice, bob }: DemoPeople, options: DemoOpt
     await options.capture(alice, '11-paragraph-protection');
     await confirmation.getByRole('button', { name: 'Protect the selection' }).click();
     await expect(alicePanel.getByTestId('portion-text')).toHaveText([REPORT_TRANSPORT.text]);
-    await expect(alicePanel.getByTestId('document-label-marking')).toHaveText(`${RELEASABLE_TO_NATO} – CONTIENT DES PORTIONS PLUS RESTRICTIVES`);
+    await expect(alicePanel.getByTestId('document-label-marking')).toHaveText(`${RELEASABLE_TO_NATO} – ${PHRASES.moreRestrictivePortions}`);
   });
 
   return { documentId, portionId: firstId, text: changed };
@@ -363,4 +383,12 @@ async function portionIdOf(page: Page, text: string): Promise<string> {
     throw new Error(`No portion of the panel holds ${text}`);
   }
   return id;
+}
+
+// The demo SPIF's phrases in a marking language that it gives them in.
+function markingPhrases(language: string): (typeof MARKING_PHRASES)[keyof typeof MARKING_PHRASES] {
+  if (language !== 'fr' && language !== 'en') {
+    throw new Error(`The demo SPIF gives its markings in fr and en, not in ${language}: set MARKING_LANGUAGE to the stack's`);
+  }
+  return MARKING_PHRASES[language];
 }

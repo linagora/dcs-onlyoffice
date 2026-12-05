@@ -18,6 +18,10 @@ export const DOMAIN: string = settingOf('DOMAIN') ?? 'dcs.localhost';
 // The portal's public address.
 export const PORTAL: string = `https://portail.${DOMAIN}`;
 
+// The language the stack renders markings in, as the policy service reads
+// it, else the policy service's default.
+export const MARKING_LANGUAGE: string = settingOf('MARKING_LANGUAGE') ?? 'fr';
+
 // Whether the stack runs on another machine, under host names that the DNS
 // resolves, as a hosted stack that the demo replays on may: REMOTE_STACK=true
 // in the environment.
