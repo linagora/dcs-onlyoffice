@@ -20,11 +20,15 @@ KID="dcs-$(openssl x509 -in "$CONF_DIR/oidc-sig.crt" -noout -fingerprint -sha256
   | sed 's/.*=//; s/://g' | cut -c1-16 | tr 'A-F' 'a-f')"
 
 rm -f "$CONF_DIR"/lmConf-*.json "$CONF_DIR/lmConf.lock"
+# The portal's client authenticates at the token endpoint with the method
+# that the portal uses, which the IdP then requires.
 sed "s/__DOMAIN__/${SSODOMAIN}/g" "$SEED" \
   | jq --rawfile key "$CONF_DIR/oidc-sig.key" --rawfile crt "$CONF_DIR/oidc-sig.crt" \
        --arg kid "$KID" --arg llngkey "$(cat "$CONF_DIR/llng.key")" \
+       --arg method "${DCS_OIDC_TOKEN_ENDPOINT_AUTH_METHOD:-client_secret_basic}" \
        '.oidcServicePrivateKeySig = $key | .oidcServicePublicKeySig = $crt
-        | .oidcServiceKeyIdSig = $kid | .key = $llngkey' \
+        | .oidcServiceKeyIdSig = $kid | .key = $llngkey
+        | .oidcRPMetaDataOptions["dcs-maquette"].oidcRPMetaDataOptionsAuthMethod = $method' \
   > "$CONF_DIR/lmConf-1.json"
 chown www-data:www-data "$CONF_DIR/lmConf-1.json"
 chmod 0640 "$CONF_DIR/lmConf-1.json"

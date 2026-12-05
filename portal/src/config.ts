@@ -1,5 +1,5 @@
 import path from 'node:path';
-import type { OidcSettings } from './auth/oidc.ts';
+import { isTokenEndpointAuthMethod, type OidcSettings, TOKEN_ENDPOINT_AUTH_METHODS, type TokenEndpointAuthMethod } from './auth/oidc.ts';
 import { EDITOR_LANGUAGES, type EditorLanguage, isEditorLanguage } from './editor-config.ts';
 import type { JournalDatabaseSettings } from './journal.ts';
 
@@ -60,6 +60,7 @@ export function loadConfig(env: NodeJS.ProcessEnv): PortalConfig {
       issuer: requireEnv(env, 'OIDC_ISSUER'),
       clientId: requireEnv(env, 'OIDC_CLIENT_ID'),
       clientSecret: requireEnv(env, 'OIDC_CLIENT_SECRET'),
+      tokenEndpointAuthMethod: readTokenEndpointAuthMethod(env),
       scopes: env.OIDC_SCOPES ?? 'openid profile email',
       redirectUri: `${portalPublicUrl}/auth/callback`,
       postLogoutRedirectUri: `${portalPublicUrl}/`,
@@ -89,6 +90,15 @@ function readClearanceCheckSeconds(env: NodeJS.ProcessEnv): number {
     throw new Error('CLEARANCE_CHECK_SECONDS must be a positive number of seconds');
   }
   return seconds;
+}
+
+// Unset or empty, HTTP Basic, which every provider must accept.
+function readTokenEndpointAuthMethod(env: NodeJS.ProcessEnv): TokenEndpointAuthMethod {
+  const method = env.OIDC_TOKEN_ENDPOINT_AUTH_METHOD || 'client_secret_basic';
+  if (!isTokenEndpointAuthMethod(method)) {
+    throw new Error(`OIDC_TOKEN_ENDPOINT_AUTH_METHOD must be one of ${TOKEN_ENDPOINT_AUTH_METHODS.join(', ')}`);
+  }
+  return method;
 }
 
 // Unset or empty, the group the standalone IdP registers, as the policy
