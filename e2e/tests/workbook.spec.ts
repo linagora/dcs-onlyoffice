@@ -9,7 +9,7 @@ import { expect, test } from './support/fixtures.ts';
 import { commentOnCells, pluginFrame, pluginPanel } from './support/plugin.ts';
 import { forceSavedXlsx, storedFile } from './support/portions.ts';
 import { changedSinceSigning, demoAuthorityCertificate, verifyBindingSignature } from './support/signature.ts';
-import { cellSettings, cellSettingsButton, waitForWorkbookLoaded } from './support/workbooks.ts';
+import { cellSettings, cellSettingsButton, finishSideMenuSetUp, waitForWorkbookLoaded } from './support/workbooks.ts';
 import { inspectXlsx, XLSX_TYPE } from './support/xlsx.ts';
 
 const WORKBOOK_TEMPLATE = 'exercise-northwind-logistics.xlsx';
@@ -116,6 +116,17 @@ test('an author who opens a workbook again finds the panel shown once the workbo
 
   await openDocument(page, documentId);
   await waitForWorkbookLoaded(page);
+
+  await expect(pluginPanel(page).getByLabel('Base label')).toBeVisible();
+  await expect(cellSettings(page)).toBeHidden();
+});
+
+test('the panel takes its place back when the editor finishes setting up its side menu after the panel has opened', async ({ page }) => {
+  await openNewDocument(page, WORKBOOK_TEMPLATE);
+  await waitForWorkbookLoaded(page);
+  await expect(pluginPanel(page).getByLabel('Base label')).toBeVisible();
+
+  await finishSideMenuSetUp(page);
 
   await expect(pluginPanel(page).getByLabel('Base label')).toBeVisible();
   await expect(cellSettings(page)).toBeHidden();
