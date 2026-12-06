@@ -87,6 +87,10 @@ const ENGLISH = {
   accessUndecided: 'the key service could not decide whether you may read it',
   labelUnchecked: 'the policy service could not check its label',
   noOpentdfPlatform: 'the editor configuration names no OpenTDF platform',
+  // Opening a sealed copy, which the portal's home page does to upload it
+  copyNamesAnotherKas: "the sealed copy names a key service other than the platform's",
+  copyLabelAssertions: 'the sealed copy does not hold exactly one document label',
+  copyLabelUnreadable: 'the label bound to the sealed copy designates no label of the security policy',
   // Editor menus
   contextMenuEntry: 'Insert protected portion',
   protectionContextMenuEntry: 'Protect the selection',
@@ -184,6 +188,9 @@ const FRENCH: Messages = {
   accessUndecided: 'le service de clés n’a pas pu décider si vous pouvez la lire',
   labelUnchecked: 'le service de la politique de sécurité n’a pas pu vérifier son étiquette',
   noOpentdfPlatform: 'la configuration de l’éditeur ne désigne aucune plateforme OpenTDF',
+  copyNamesAnotherKas: 'la copie scellée désigne un autre service de clés que celui de la plateforme',
+  copyLabelAssertions: 'la copie scellée ne contient pas exactement une étiquette de document',
+  copyLabelUnreadable: 'l’étiquette liée à la copie scellée ne désigne aucune étiquette de la politique de sécurité',
   contextMenuEntry: 'Insérer une portion protégée',
   protectionContextMenuEntry: 'Protéger la sélection',
   toolbarButton: 'Portion protégée',
