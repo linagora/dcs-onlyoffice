@@ -49,7 +49,9 @@ const BOTH_CELLS = `${FIRST_HALF}\t${SECOND_HALF}`;
 // The panel looks in the document every three seconds.
 const TWO_REREADS_MS = 7_000;
 
-function copyInClear(marking: string): string {
+// What the panel warns of a copy in clear in the cells of a row, of a portion
+// with this marking, in the plugin's English.
+function copyInClearInCells(marking: string): string {
   return `A row of a sheet holds text of a ${marking} portion in clear, where anyone who opens the document can read it.`;
 }
 
@@ -71,7 +73,7 @@ test('the halves of a portion typed into two cells of a row raise a warning, Sho
   await typeIntoCell(page, 'F12', FIRST_HALF);
   await typeIntoCell(page, 'G12', SECOND_HALF);
   await expect(warnings).toHaveCount(1);
-  await expect(panel.getByTestId('copy-in-clear-message')).toHaveText(copyInClear(SPECIAL_FRANCE));
+  await expect(panel.getByTestId('copy-in-clear-message')).toHaveText(copyInClearInCells(SPECIAL_FRANCE));
   // The journal knows the copy by its portion and its row, the first sheet's.
   await expect
     .poll(() => documentLogEntries(since, COPY_FOUND, documentId))
