@@ -105,7 +105,9 @@ export function readBodyParagraphsCommand(): BodyParagraphsReading | null {
     !holds(paragraph.Paragraph.Content, 'CommentId') &&
     !holds(paragraph.Paragraph.Content, 'Footnote') &&
     !holdsLockedControl(paragraph);
-  // `inBody` is whether the elements are those of the body itself.
+  // `inBody` is false for the paragraphs of a table's cell or of a content
+  // control, which the protection refuses whatever they hold, and which the
+  // panel looks into all the same, for copies.
   const readElements = (content: ApiElements, inBody: boolean): void => {
     for (let position = 0; position < content.GetElementsCount(); position += 1) {
       const element = content.GetElement(position);
