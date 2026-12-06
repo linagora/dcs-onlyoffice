@@ -56,7 +56,7 @@ It claims no conformance to ACP-240, or to any other profile of ZTDF. A ZTDF obj
 
 The key words MUST, MUST NOT, REQUIRED, SHALL, SHALL NOT, SHOULD, SHOULD NOT, RECOMMENDED, NOT RECOMMENDED, MAY and OPTIONAL in this document are to be interpreted as described in BCP 14, [RFC 2119] and [RFC 8174], when, and only when, they appear in all capitals, as shown here.
 
-Everything is normative except what is marked "Example (informative)" or "Note (informative)", Section 2 and the annexes. The examples come from files that the platform's stack wrote, except the sealed copy of Section 11.2, which Annex A describes; line breaks and indentation were added to them for reading, and `...` stands for key material, digests, signatures and certificates, or for repeated content.
+Everything is normative except what is marked "Example (informative)" or "Note (informative)", Section 2 and the annexes. The examples come from files that the platform wrote (Annex A); line breaks and indentation were added to them for reading, and `...` stands for key material, digests, signatures and certificates, or for repeated content.
 
 Each requirement is addressed to a role of Section 1.7. Where a sentence describes what the reference implementation does and asks no more of another implementation, it says so.
 
@@ -840,7 +840,7 @@ A sealed copy is a ZTDF object as Section 7.1 describes, and its manifest follow
 - The policy carries the attribute values of the document label (Section 3.4), informative categories aside: they are the envelope attributes of the copy. With the rule `clear-parts`, they are those of the base label.
 - There is exactly one assertion, the document label assertion (Section 11.3).
 
-*Example (informative): the manifest of a sealed copy of the document of Section 10.3, abridged where it is the same as Section 7.5.*
+*Example (informative): the manifest of a sealed copy of a text document whose document label is DIFFUSION RESTREINTE with the category MORE RESTRICTIVE PORTIONS; the category is informative and gives no attribute. Annex A says where the copy comes from.*
 
 ```json
 {
@@ -850,10 +850,27 @@ A sealed copy is a ZTDF object as Section 7.1 describes, and its manifest follow
   },
   "encryptionInformation": {
     "type": "split",
-    "keyAccess": [ { "type": "hybrid-wrapped", "url": "https://tdf.dcs.localhost/kas", "protocol": "kas", "...": "...", "kid": "hybrid-1" } ],
-    "method": { "algorithm": "AES-256-GCM", "isStreamable": true, "iv": "..." },
-    "integrityInformation": { "...": "..." },
-    "policy": "..."
+    "keyAccess": [
+      {
+        "type": "hybrid-wrapped",
+        "url": "https://tdf.dcs.localhost/kas",
+        "protocol": "kas",
+        "wrappedKey": "...",
+        "encryptedMetadata": "...",
+        "policyBinding": { "alg": "HS256", "hash": "..." },
+        "schemaVersion": "1.0",
+        "kid": "hybrid-1"
+      }
+    ],
+    "method": { "algorithm": "AES-256-GCM", "isStreamable": true, "iv": "RfJEgKTcL9HsEHoo" },
+    "integrityInformation": {
+      "rootSignature": { "alg": "HS256", "sig": "..." },
+      "segmentHashAlg": "GMAC",
+      "segments": [ { "hash": "...", "segmentSize": 30485, "encryptedSegmentSize": 30513 } ],
+      "segmentSizeDefault": 1048576,
+      "encryptedSegmentSizeDefault": 1048604
+    },
+    "policy": "eyJ1dWlkIjoiNWQyOTMwNTYtOTJmYy00YmRkLTk1ODItNDMzYmIyMDkyMzQxIiwiYm9keSI6eyJkYXRhQXR0cmlidXRlcyI6W3siYXR0cmlidXRlIjoiaHR0cHM6Ly9kZW1vLWZyLmRjcy5saW5hZ29yYS5jb20vYXR0ci9jbGFzc2lmaWNhdGlvbi92YWx1ZS9kaWZmdXNpb24tcmVzdHJlaW50ZSJ9XSwiZGlzc2VtIjpbXX19"
   },
   "assertions": [
     {
@@ -864,7 +881,7 @@ A sealed copy is a ZTDF object as Section 7.1 describes, and its manifest follow
       "statement": {
         "format": "xml-structured",
         "schema": "urn:nato:stanag:4774:confidentialitymetadatalabel:1:0",
-        "value": "<slab:originatorConfidentialityLabel xmlns:slab=\"urn:nato:stanag:4774:confidentialitymetadatalabel:1:0\" ReviewDateTime=\"2031-12-06T00:00:00Z\">...</slab:originatorConfidentialityLabel>"
+        "value": "<slab:originatorConfidentialityLabel xmlns:slab=\"urn:nato:stanag:4774:confidentialitymetadatalabel:1:0\" ReviewDateTime=\"2031-12-06T00:00:00Z\"><slab:ConfidentialityInformation><slab:PolicyIdentifier URI=\"urn:oid:2.25.166231019600111174217682845337071458325\">DEMO-FR</slab:PolicyIdentifier><slab:Classification>DIFFUSION RESTREINTE</slab:Classification><slab:Category Type=\"INFORMATIVE\" TagName=\"Composition\" URI=\"urn:oid:2.25.166231019600111174217682845337071458325.3\"><slab:GenericValue>MORE RESTRICTIVE PORTIONS</slab:GenericValue></slab:Category></slab:ConfidentialityInformation><slab:CreationDateTime>2026-12-06T14:04:24Z</slab:CreationDateTime></slab:originatorConfidentialityLabel>"
       },
       "binding": { "method": "jws", "signature": "eyJhbGciOiJFUzI1NiJ9.<payload>.<signature>" }
     }
@@ -873,10 +890,12 @@ A sealed copy is a ZTDF object as Section 7.1 describes, and its manifest follow
 }
 ```
 
-*Example (informative): the policy of that copy, once decoded: the document label has the category MORE RESTRICTIVE PORTIONS, which is informative and gives no attribute.*
+*Note (informative).* The copy holds one segment, shorter than the default segment size (`segmentSizeDefault`), so the segment gives its `segmentSize` and `encryptedSegmentSize`, which the SDK leaves out for a segment of the default size (Section 7.3).
+
+*Example (informative): the policy of that copy, once decoded: the classification gives its one attribute.*
 
 ```json
-{"uuid":"7f6e4383-8c55-418f-8606-4c3231b46e30","body":{"dataAttributes":[{"attribute":"https://demo-fr.dcs.linagora.com/attr/classification/value/non-protege"}],"dissem":[]}}
+{"uuid":"5d293056-92fc-4bdd-9582-433bb2092341","body":{"dataAttributes":[{"attribute":"https://demo-fr.dcs.linagora.com/attr/classification/value/diffusion-restreinte"}],"dissem":[]}}
 ```
 
 ### 11.3 The document label assertion
@@ -948,7 +967,7 @@ A sealed copy reader opens a sealed copy for the person who brings it, and goes 
 
 *(Informative.)* The portion part, placeholder, workbook placeholder, envelope manifest, document part and signed binding of the examples come from a DOCX and an XLSX that the platform's stack wrote in its continuous integration, with fictional accounts, a fictional security policy (`DEMO-FR`) and fictional documents. Key material, digests, signatures and certificates are replaced by `...`; the envelope's text is not shown.
 
-The sealed copy of Section 11.2 was made with the portal's code that seals a copy and the policy service's code that signs it, run together outside the stack, on that DOCX signed again by the policy service for the same document, with a stand-in for the platform's well-known configuration that gives the base key, `kid` and KAS address of the stack. No file of this kind came out of the continuous integration at the time of writing. The label of its assertion is that of the binding of the file, signed again.
+The sealed copy of Section 11.2 was exported by a deployment of the Helm chart of the reference implementation ([`deploy/helm/dcs`](../../deploy/helm/dcs)) at commit `4ba7390`, from a text document of the walkthrough, under the same fictional security policy. The address of its KAS was replaced by `tdf.dcs.localhost`, which the other examples show. The initialization vector, the sizes, the label and the policy are as the copy holds them; key material, digests and signatures are replaced by `...` as above.
 
 ## Annex B. Differences from the OpenTDF text
 
