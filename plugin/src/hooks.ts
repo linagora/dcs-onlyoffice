@@ -369,34 +369,42 @@ const NO_COPIES: readonly CopyInClear[] = [];
 // `editor` is null while the panel does not look for copies in clear.
 export function useCopiesInClear(editor: EditorType | null, watched: readonly WatchedText[]): CopiesInClearView {
   const [copies, setCopies] = useState<readonly CopyInClear[]>(NO_COPIES);
+  // The watched texts come anew at each reread of the portions: the search
+  // compares with the latest, and does not start again for them, which would
+  // ask the editor for its whole content once more each time.
+  const latestWatched = useRef(watched);
+  latestWatched.current = watched;
+  // A reading that the editor is slow to answer is not asked again, even by a
+  // search started since, so that readings never pile up among the panel's
+  // other commands.
+  const reading = useRef(false);
+  const watching = watched.length > 0;
 
   const keep = useCallback((found: CopyInClear[]): void => {
     setCopies((previous) => (sameCopies(previous, found) ? previous : found));
   }, []);
 
   useEffect(() => {
-    if (editor === null || EDITORS[editor].readBodyParagraphs === null || watched.length === 0) {
+    if (editor === null || EDITORS[editor].readBodyParagraphs === null || !watching) {
       setCopies(NO_COPIES);
       return;
     }
     let cancelled = false;
-    // A reading that the editor is slow to answer is not asked again.
-    let reading = false;
     const look = async (): Promise<void> => {
-      if (reading) {
+      if (reading.current) {
         return;
       }
-      reading = true;
+      reading.current = true;
       try {
         const body = await readBodyParagraphs(editor, null);
         if (body === null) {
           throw new Error('The editor gave no usable answer');
         }
         if (!cancelled) {
-          keep(findCopiesInClear(body.paragraphs, watched));
+          keep(findCopiesInClear(body.paragraphs, latestWatched.current));
         }
       } finally {
-        reading = false;
+        reading.current = false;
       }
     };
     const lookInBackground = (): void => {
@@ -410,7 +418,7 @@ export function useCopiesInClear(editor: EditorType | null, watched: readonly Wa
       cancelled = true;
       clearInterval(timer);
     };
-  }, [editor, watched, keep]);
+  }, [editor, watching, keep]);
 
   // The paragraph is looked for again by its handle as it is selected, and
   // what that reading holds goes to the copies: a paragraph that is gone
