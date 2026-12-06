@@ -90,15 +90,18 @@ export interface UploadOptions {
 
 // The portal passes each uploaded file to the policy service twice. First it
 // reads the label the file carries, with where it comes from and whether its
-// binding signature matched, so that the portal decides the base label.
-// Then the policy service writes the platform's parts into it as the panel
-// writes them: the base label part, and the binding of the document label
-// computed from that base label and the portion labels in clear, which
-// references the parts the package holds. It also removes the Sensitivity
-// Label Information part, which Office could read instead of the label the
-// platform writes (ADR 0005). The portal then has the binding signed, as at
-// a save. Both routes refuse what can become neither a text document nor a
-// workbook. The body parser comes from acceptPackages.
+// binding signature matched, so that the portal decides the base label. It
+// also gives the document label that the file's binding holds, informative
+// categories included, which the portal compares with the label a sealed copy
+// bound to the file inside it. Then the policy service writes the platform's
+// parts into it as the panel writes them: the base label part, and the
+// binding of the document label computed from that base label and the
+// portion labels in clear, which references the parts the package holds. It
+// also removes the Sensitivity Label Information part, which Office could
+// read instead of the label the platform writes (ADR 0005). The portal then
+// has the binding signed, as at a save. Both routes refuse what can become
+// neither a text document nor a workbook. The body parser comes from
+// acceptPackages.
 export function registerUploads(app: FastifyInstance, options: UploadOptions): void {
   app.post('/uploads/read', async (request, reply) => {
     const received = packageBody(request, options.secret);
@@ -113,8 +116,10 @@ export function registerUploads(app: FastifyInstance, options: UploadOptions): v
     if (carried !== null && !carried.ok) {
       return refuse(reply, carried.refusal);
     }
+    const bound = boundLabelOf(uploaded.labels, options);
     return {
       label: carried === null ? null : { code: carried.code, source: carried.source },
+      documentLabel: bound?.ok === true ? bound.code : null,
       signature: await signatureStatus(uploaded.zip, uploaded.labels, options),
     };
   });
@@ -181,14 +186,21 @@ async function carriedLabel(zip: JSZip, labels: PackageLabels, options: UploadOp
     const read = options.readLabelCode(labels.baseCode);
     return read.ok ? { ...read, source: 'base-label' } : read;
   }
-  const [binding] = labels.bindings;
-  const xml = binding === undefined ? null : bindingLabelXml(binding);
-  if (xml !== null) {
-    const read = options.readLabelXml(xml);
-    return read.ok ? { ok: true, code: options.baseLabelOf(read.code), source: 'binding' } : read;
+  const bound = boundLabelOf(labels, options);
+  if (bound !== null) {
+    return bound.ok ? { ok: true, code: options.baseLabelOf(bound.code), source: 'binding' } : bound;
   }
   const mapped = options.labelMapping === null ? null : await labelOfSensitivityLabel(options.labelMapping, zip);
   return mapped === null ? null : { ok: true, code: mapped, source: 'sensitivity-label' };
+}
+
+// The document label that the file's binding holds, informative categories
+// included, whatever label the file carries otherwise; null when it holds no
+// binding, or a binding without a label.
+function boundLabelOf(labels: PackageLabels, options: UploadOptions): ReadLabel | null {
+  const [binding] = labels.bindings;
+  const xml = binding === undefined ? null : bindingLabelXml(binding);
+  return xml === null ? null : options.readLabelXml(xml);
 }
 
 // Whether an uploaded file's binding signature holds with a certificate the
@@ -202,9 +214,7 @@ async function signatureStatus(zip: JSZip, labels: PackageLabels, options: Uploa
   if (verdict.status !== 'valid') {
     return verdict.status === 'altered' ? 'not-matched' : 'absent';
   }
-  const [binding] = labels.bindings;
-  const xml = binding === undefined ? null : bindingLabelXml(binding);
-  const signed = xml === null ? null : options.readLabelXml(xml);
+  const signed = boundLabelOf(labels, options);
   const computed = options.documentLabelOf(labels.baseCode, labels.portionCodes);
   return signed?.ok === true && computed.ok && signed.code === computed.code ? 'matched' : 'not-matched';
 }

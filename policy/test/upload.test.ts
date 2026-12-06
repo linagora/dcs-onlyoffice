@@ -485,19 +485,28 @@ describe('uploads', () => {
       assert.ok(xlsx !== null);
       const { stored } = await signedAndStored(xlsx, XLSX_TYPE);
 
-      assert.deepEqual(await read(stored, XLSX_TYPE), { statusCode: 200, json: { label: { code: 'DEMO-FR:2/2.1', source: 'base-label' }, signature: 'matched' } });
+      assert.deepEqual(await read(stored, XLSX_TYPE), {
+        statusCode: 200,
+        json: { label: { code: 'DEMO-FR:2/2.1', source: 'base-label' }, documentLabel: 'DEMO-FR:2/2.1', signature: 'matched' },
+      });
     });
 
     it('reads the document label of a binding another tool wrote into a workbook', async () => {
       const xlsx = await minimalXlsx([], [bindingOf(originatorLabel('DEMO-FR', DEMO_POLICY_URI, 'DIFFUSION RESTREINTE'))]);
 
-      assert.deepEqual(await read(xlsx, XLSX_TYPE), { statusCode: 200, json: { label: { code: DIFFUSION_RESTREINTE, source: 'binding' }, signature: 'absent' } });
+      assert.deepEqual(await read(xlsx, XLSX_TYPE), {
+        statusCode: 200,
+        json: { label: { code: DIFFUSION_RESTREINTE, source: 'binding' }, documentLabel: DIFFUSION_RESTREINTE, signature: 'absent' },
+      });
     });
 
     it("reads the mapped tenant's label from a workbook's custom properties", async () => {
       const xlsx = await withLabelMetadata(await minimalXlsx(), { properties: wordLabelProperties(SENSITIVITY_LABELS.diffusionRestreinte, DEMO_TENANT, 2), labelList: null });
 
-      assert.deepEqual(await read(xlsx, XLSX_TYPE), { statusCode: 200, json: { label: { code: DIFFUSION_RESTREINTE, source: 'sensitivity-label' }, signature: 'absent' } });
+      assert.deepEqual(await read(xlsx, XLSX_TYPE), {
+        statusCode: 200,
+        json: { label: { code: DIFFUSION_RESTREINTE, source: 'sensitivity-label' }, documentLabel: null, signature: 'absent' },
+      });
     });
 
     it("keeps a workbook's portions, whose labels count in its document label", async () => {
@@ -518,7 +527,10 @@ describe('uploads', () => {
         properties: wordLabelProperties(SENSITIVITY_LABELS.diffusionRestreinte, DEMO_TENANT, 2),
         labelList: wordLabelElement(SENSITIVITY_LABELS.diffusionRestreinte, DEMO_TENANT),
       });
-      assert.deepEqual(await read(xlsx, XLSX_TYPE), { statusCode: 200, json: { label: { code: DIFFUSION_RESTREINTE, source: 'sensitivity-label' }, signature: 'absent' } });
+      assert.deepEqual(await read(xlsx, XLSX_TYPE), {
+        statusCode: 200,
+        json: { label: { code: DIFFUSION_RESTREINTE, source: 'sensitivity-label' }, documentLabel: null, signature: 'absent' },
+      });
 
       const { statusCode, xlsx: preparedXlsx } = await preparedWorkbook(xlsx, base(DIFFUSION_RESTREINTE));
 
@@ -577,19 +589,25 @@ describe('uploads', () => {
       assert.ok(docx !== null);
       const { stored } = await signedAndStored(docx);
 
-      assert.deepEqual(await read(stored), { statusCode: 200, json: { label: { code: 'DEMO-FR:2/2.1', source: 'base-label' }, signature: 'matched' } });
+      assert.deepEqual(await read(stored), {
+        statusCode: 200,
+        json: { label: { code: 'DEMO-FR:2/2.1', source: 'base-label' }, documentLabel: 'DEMO-FR:2/2.1', signature: 'matched' },
+      });
     });
 
-    it('reads the document label of a binding another tool wrote, without its informative categories', async () => {
+    it('reads the document label of a binding another tool wrote: the label it carries has no informative category, the document label keeps them', async () => {
       const releasableToNato = '<slab:Category Type="PERMISSIVE" TagName="Releasable To"><slab:GenericValue>NATO</slab:GenericValue></slab:Category>';
       const composition = '<slab:Category Type="INFORMATIVE" TagName="Composition"><slab:GenericValue>MORE RESTRICTIVE PORTIONS</slab:GenericValue></slab:Category>';
       const docx = await minimalDocx([], [bindingOf(originatorLabel('DEMO-FR', DEMO_POLICY_URI, 'DIFFUSION RESTREINTE', releasableToNato + composition))]);
 
-      assert.deepEqual(await read(docx), { statusCode: 200, json: { label: { code: 'DEMO-FR:2/2.1', source: 'binding' }, signature: 'absent' } });
+      assert.deepEqual(await read(docx), {
+        statusCode: 200,
+        json: { label: { code: 'DEMO-FR:2/2.1', source: 'binding' }, documentLabel: 'DEMO-FR:2/2.1/3.1', signature: 'absent' },
+      });
     });
 
     it('reads no label from a file that carries none', async () => {
-      assert.deepEqual(await read(await minimalDocx()), { statusCode: 200, json: { label: null, signature: 'absent' } });
+      assert.deepEqual(await read(await minimalDocx()), { statusCode: 200, json: { label: null, documentLabel: null, signature: 'absent' } });
     });
 
     it('says that the binding signature no longer matches a file changed after signing', async () => {
@@ -600,7 +618,7 @@ describe('uploads', () => {
 
       const { json } = await read(await zip.generateAsync({ type: 'uint8array' }));
 
-      assert.deepEqual(json, { label: { code: DIFFUSION_RESTREINTE, source: 'base-label' }, signature: 'not-matched' });
+      assert.deepEqual(json, { label: { code: DIFFUSION_RESTREINTE, source: 'base-label' }, documentLabel: DIFFUSION_RESTREINTE, signature: 'not-matched' });
     });
 
     for (const [kind, customXml, reason] of [
@@ -627,7 +645,14 @@ describe('uploads', () => {
     it('reads the document label of a binding in a Custom XML part of any name', async () => {
       const docx = await withRelatedCustomXml(await minimalDocx(), 'customXml/labels.xml', bindingOf(originatorLabel('DEMO-FR', DEMO_POLICY_URI, 'DIFFUSION RESTREINTE')));
 
-      assert.deepEqual((await read(docx)).json, { label: { code: DIFFUSION_RESTREINTE, source: 'binding' }, signature: 'absent' });
+      assert.deepEqual((await read(docx)).json, { label: { code: DIFFUSION_RESTREINTE, source: 'binding' }, documentLabel: DIFFUSION_RESTREINTE, signature: 'absent' });
+    });
+
+    it('gives no document label for a binding whose label designates none, however the base label part reads', async () => {
+      const unknownLabel = bindingOf(originatorLabel('DEMO-FR', DEMO_POLICY_URI, 'TRES SECRET'));
+      const docx = await minimalDocx([], [`<dcs:document xmlns:dcs="${DOCUMENT_NAMESPACE}" base="DEMO-FR:2" label="DEMO-FR:2"/>`, unknownLabel]);
+
+      assert.deepEqual((await read(docx)).json, { label: { code: DIFFUSION_RESTREINTE, source: 'base-label' }, documentLabel: null, signature: 'absent' });
     });
 
     it('says that the binding signature no longer matches a base label changed after signing', async () => {
@@ -640,7 +665,8 @@ describe('uploads', () => {
 
       const { json } = await read(await zip.generateAsync({ type: 'uint8array' }));
 
-      assert.deepEqual(json, { label: { code: 'DEMO-FR:1', source: 'base-label' }, signature: 'not-matched' });
+      // The binding still holds the document label that was signed.
+      assert.deepEqual(json, { label: { code: 'DEMO-FR:1', source: 'base-label' }, documentLabel: DIFFUSION_RESTREINTE, signature: 'not-matched' });
     });
   });
 
@@ -669,7 +695,7 @@ describe('uploads', () => {
       const docx = await withByteOrderMarks(await withLabelMetadata(await minimalDocx(), metadata));
       const xlsx = await withByteOrderMarks(await withLabelMetadata(await minimalXlsx(), metadata));
 
-      const readLabel = { label: { code: DIFFUSION_RESTREINTE, source: 'sensitivity-label' }, signature: 'absent' };
+      const readLabel = { label: { code: DIFFUSION_RESTREINTE, source: 'sensitivity-label' }, documentLabel: null, signature: 'absent' };
       assert.deepEqual(await read(docx), { statusCode: 200, json: readLabel });
       assert.deepEqual(await read(xlsx, XLSX_TYPE), { statusCode: 200, json: readLabel });
       const { docx: preparedDocx } = await prepared(docx, base(DIFFUSION_RESTREINTE));
@@ -683,7 +709,7 @@ describe('uploads', () => {
       // to the stored file, whose signature no longer matches it.
       assert.deepEqual(await read(await withByteOrderMarks(signedDocx.stored)), {
         statusCode: 200,
-        json: { label: { code: DIFFUSION_RESTREINTE, source: 'base-label' }, signature: 'not-matched' },
+        json: { label: { code: DIFFUSION_RESTREINTE, source: 'base-label' }, documentLabel: DIFFUSION_RESTREINTE, signature: 'not-matched' },
       });
     });
 
@@ -694,19 +720,19 @@ describe('uploads', () => {
         labelList: wordLabelElement(SENSITIVITY_LABELS.nato.toUpperCase(), DEMO_TENANT.toUpperCase()),
       });
 
-      assert.deepEqual(json, { label: { code: 'DEMO-FR:2/2.1', source: 'sensitivity-label' }, signature: 'absent' });
+      assert.deepEqual(json, { label: { code: 'DEMO-FR:2/2.1', source: 'sensitivity-label' }, documentLabel: null, signature: 'absent' });
     });
 
     it('reads the mapped tenant\'s label from custom properties alone', async () => {
       const json = await readWith({ properties: wordLabelProperties(SENSITIVITY_LABELS.diffusionRestreinte, DEMO_TENANT, 2), labelList: null });
 
-      assert.deepEqual(json, { label: { code: DIFFUSION_RESTREINTE, source: 'sensitivity-label' }, signature: 'absent' });
+      assert.deepEqual(json, { label: { code: DIFFUSION_RESTREINTE, source: 'sensitivity-label' }, documentLabel: null, signature: 'absent' });
     });
 
     it('reads the mapped tenant\'s label from custom properties when the part has no element for the tenant', async () => {
       const json = await readWith({ properties: wordLabelProperties(SENSITIVITY_LABELS.diffusionRestreinte, DEMO_TENANT, 2), labelList: wordLabelElement(randomUUID(), OTHER_TENANT) });
 
-      assert.deepEqual(json, { label: { code: DIFFUSION_RESTREINTE, source: 'sensitivity-label' }, signature: 'absent' });
+      assert.deepEqual(json, { label: { code: DIFFUSION_RESTREINTE, source: 'sensitivity-label' }, documentLabel: null, signature: 'absent' });
     });
 
     for (const [kind, metadata] of [
@@ -718,7 +744,7 @@ describe('uploads', () => {
       ['another tenant\'s sensitivity label', { properties: wordLabelProperties(SENSITIVITY_LABELS.nato, OTHER_TENANT, 2), labelList: wordLabelElement(SENSITIVITY_LABELS.nato, OTHER_TENANT) }],
     ] as const) {
       it(`reads no label from ${kind}`, async () => {
-        assert.deepEqual(await readWith(metadata), { label: null, signature: 'absent' });
+        assert.deepEqual(await readWith(metadata), { label: null, documentLabel: null, signature: 'absent' });
       });
     }
 
@@ -728,7 +754,7 @@ describe('uploads', () => {
         labelList: null,
       });
 
-      assert.deepEqual((await read(docx)).json, { label: { code: 'DEMO-FR:1', source: 'base-label' }, signature: 'absent' });
+      assert.deepEqual((await read(docx)).json, { label: { code: 'DEMO-FR:1', source: 'base-label' }, documentLabel: null, signature: 'absent' });
     });
 
     it('reads no sensitivity label without a label mapping', async () => {
@@ -740,7 +766,7 @@ describe('uploads', () => {
         const docx = await withLabelMetadata(await minimalDocx(), { properties: wordLabelProperties(SENSITIVITY_LABELS.nato, DEMO_TENANT, 2), labelList: null });
         const response = await unmapped.inject({ method: 'POST', url: '/uploads/read', headers: { 'content-type': DOCX_TYPE, authorization: `Bearer ${SECRET}` }, payload: Buffer.from(docx) });
 
-        assert.deepEqual(response.json(), { label: null, signature: 'absent' });
+        assert.deepEqual(response.json(), { label: null, documentLabel: null, signature: 'absent' });
       } finally {
         await unmapped.close();
       }
@@ -767,9 +793,13 @@ describe('uploads', () => {
           return (await several.inject({ method: 'POST', url: '/uploads/read', headers: { 'content-type': DOCX_TYPE, authorization: `Bearer ${SECRET}` }, payload: Buffer.from(docx) })).json();
         };
 
-        assert.deepEqual(await readUnder(wordLabelProperties(paired, DEMO_TENANT, 2)), { label: null, signature: 'absent' });
-        assert.deepEqual(await readUnder(wordLabelProperties(paired, DEMO_TENANT, 2) + wordLabelProperties(single, DEMO_TENANT, 9)), { label: null, signature: 'absent' });
-        assert.deepEqual(await readUnder(wordLabelProperties(single, DEMO_TENANT, 2)), { label: { code: 'DEMO-FR:2/2.1', source: 'sensitivity-label' }, signature: 'absent' });
+        assert.deepEqual(await readUnder(wordLabelProperties(paired, DEMO_TENANT, 2)), { label: null, documentLabel: null, signature: 'absent' });
+        assert.deepEqual(await readUnder(wordLabelProperties(paired, DEMO_TENANT, 2) + wordLabelProperties(single, DEMO_TENANT, 9)), { label: null, documentLabel: null, signature: 'absent' });
+        assert.deepEqual(await readUnder(wordLabelProperties(single, DEMO_TENANT, 2)), {
+          label: { code: 'DEMO-FR:2/2.1', source: 'sensitivity-label' },
+          documentLabel: null,
+          signature: 'absent',
+        });
       } finally {
         await several.close();
       }

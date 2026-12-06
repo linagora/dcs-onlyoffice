@@ -48,7 +48,7 @@ Create `deploy/.env` with `deploy/scripts/init-env.sh`, which generates the secr
 | `OPENTDF_PROVISIONER_CLIENT_SECRET` | the provisioning client's secret |
 | `CLEARANCE_CHECK_SECONDS` | remove the example's 10, meant for tests: the portal then checks the clearances of the people who hold an editing session's configuration every minute |
 | `PORTION_LOCK_LEASE_SECONDS` | remove the example's 20, meant for tests: an author then keeps a portion lock 5 minutes without renewing it |
-| `SEALED_COPY_EXPORT` | `false` when the deployment does not let a document leave the platform as a sealed copy: the portal then hides **Export sealed copy** from the document list, and its address answers 404; `true` otherwise, as in the example |
+| `SEALED_COPY_EXPORT` | `false` when the deployment does not let a document leave the platform as a sealed copy: the portal then hides **Export sealed copy** from the document list, and its address answers 404; `true` otherwise, as in the example. The upload form takes sealed copies either way |
 | `COPY_GUARD` | `false` when people may copy the text of a protected portion out of the labelling panel, the window at the cursor and the portion pages, which the portal then stops refusing, and when the panel need not warn of a copy in clear in a text document, which it then stops looking for; `true` otherwise, as in the example |
 | `LABEL_MAPPING_FILE` | empty, until you have the label mapping of a real Microsoft 365 tenant: the example names a fictional one |
 | `COMPOSE_FILE` | unset for ONLYOFFICE Docs, or a fork's Compose files: see [Document Server](#document-server) |
