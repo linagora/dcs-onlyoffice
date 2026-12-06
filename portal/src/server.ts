@@ -424,12 +424,37 @@ function readExistingContentProtection(body: unknown): { portion: string; after:
   return typeof portion === 'string' && after !== null ? { portion, after } : null;
 }
 
+// A report of a copy in clear holds identifiers and nothing else, whatever a
+// client sends, since the journal never holds a document's text: each field
+// has the shape of what the panel puts in it, and a length too short to carry
+// a sentence. The portion is named by the UUID the panel gave it, the label by
+// its code as the policy service writes it, the policy's name, the
+// classification's number and the numbers of the categories ("DEMO-FR:2/1.1"),
+// and the paragraph by the editor's identifier for it, the number of the
+// editing session and a counter ("1_713").
+const PORTION_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+const LABEL_CODE = /^[A-Za-z0-9][A-Za-z0-9._-]{0,31}:\d{1,4}(?:\/\d{1,9}\.\d{1,4}(?:\+\d{1,4})*)*$/;
+const LABEL_CODE_MAXIMUM_LENGTH = 200;
+const PARAGRAPH_ID = /^[A-Za-z0-9]{1,16}_\d{1,12}$/;
+
 function readCopyInClear(body: unknown): { portion: string; label: string; paragraph: string } | null {
   if (typeof body !== 'object' || body === null || !('portion' in body) || !('label' in body) || !('paragraph' in body)) {
     return null;
   }
   const { portion, label, paragraph } = body;
-  return typeof portion === 'string' && typeof label === 'string' && typeof paragraph === 'string' ? { portion, label, paragraph } : null;
+  if (
+    typeof portion !== 'string' ||
+    !PORTION_ID.test(portion) ||
+    typeof label !== 'string' ||
+    label.length > LABEL_CODE_MAXIMUM_LENGTH ||
+    !LABEL_CODE.test(label) ||
+    typeof paragraph !== 'string' ||
+    !PARAGRAPH_ID.test(paragraph)
+  ) {
+    return null;
+  }
+  // Only these three fields go on: what else a client adds is dropped.
+  return { portion, label, paragraph };
 }
 
 function readPortionState(value: unknown): PortionState | null {

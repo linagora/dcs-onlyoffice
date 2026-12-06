@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto';
 import { DEMO_ACCOUNTS, signedInPage } from './support/accounts.ts';
 import { documentLogEntries, portalLog } from './support/deployment.ts';
 import { browserFetch, moveCursorToStart, openDocument, openNewDocument } from './support/documents.ts';
@@ -22,6 +23,11 @@ const MOVEMENT_ORDER = 'Fictional movement order for the northern convoy crossin
 
 // What the journal calls the entry that a panel's report of a copy writes.
 const COPY_FOUND = 'Copy in clear found by the panel';
+
+// What a panel reports for a copy: the portion's identifier, the code of its
+// label, and the editor's identifier of the paragraph, which is the number of
+// the editing session and a counter.
+const REPORTED_COPY = { portion: randomUUID(), label: SPECIAL_FRANCE_CODE, paragraph: '1_713' };
 
 // The panel looks in the document every three seconds.
 const TWO_REREADS_MS = 7_000;
@@ -98,11 +104,37 @@ test('removing the copy and typing it again writes a second entry', async ({ pag
 test('the portal refuses a report of a copy that names no portion, label and paragraph, and writes no entry for it', async ({ page }) => {
   const since = new Date();
   const documentId = await openNewDocument(page, 'exercise-northwind.docx');
+  const { portion, label } = REPORTED_COPY;
 
-  for (const report of [{}, { portion: 'fictional-portion', label: SPECIAL_FRANCE_CODE }, { portion: 'fictional-portion', label: SPECIAL_FRANCE_CODE, paragraph: 12 }]) {
+  for (const report of [{}, { portion, label }, { portion, label, paragraph: 12 }]) {
     expect((await browserFetch(page, `/documents/${documentId}/copy-in-clear`, 'POST', report)).status).toBe(400);
   }
   expect(documentLogEntries(since, COPY_FOUND, documentId)).toEqual([]);
+});
+
+test('the portal refuses a report of a copy that holds text in any of its fields, and writes no entry for it', async ({ page }) => {
+  const since = new Date();
+  const documentId = await openNewDocument(page, 'exercise-northwind.docx');
+  const text = markedText(MOVEMENT_ORDER);
+
+  for (const field of ['portion', 'label', 'paragraph'] as const) {
+    expect((await browserFetch(page, `/documents/${documentId}/copy-in-clear`, 'POST', { ...REPORTED_COPY, [field]: text })).status).toBe(400);
+  }
+  // A label of the right shape, but far longer than any code of the policy.
+  const longLabel = `${SPECIAL_FRANCE_CODE}${'/1.1'.repeat(100)}`;
+  expect((await browserFetch(page, `/documents/${documentId}/copy-in-clear`, 'POST', { ...REPORTED_COPY, label: longLabel })).status).toBe(400);
+  expect(documentLogEntries(since, COPY_FOUND, documentId)).toEqual([]);
+  expect(portalLog(since)).not.toContain(text);
+});
+
+test('the portal writes the three identifiers of a report of a copy and none of the text a client adds', async ({ page }) => {
+  const since = new Date();
+  const documentId = await openNewDocument(page, 'exercise-northwind.docx');
+  const text = markedText(MOVEMENT_ORDER);
+
+  expect((await browserFetch(page, `/documents/${documentId}/copy-in-clear`, 'POST', { ...REPORTED_COPY, text, paragraphText: text })).status).toBe(204);
+  expect(documentLogEntries(since, COPY_FOUND, documentId)).toEqual([expect.objectContaining({ ...REPORTED_COPY, user: 'alice' })]);
+  expect(portalLog(since)).not.toContain(text);
 });
 
 test('two co-editing panels that read the portion write one entry each', async ({ page, browser }) => {
