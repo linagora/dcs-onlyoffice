@@ -95,7 +95,7 @@ _Avoid_: label signer, trusted labeller, authority (alone, which names a certifi
 The label an author gives to the document's unprotected content. It decides who may open the document; anyone may raise it, but only an administrator whose clearance allows it may lower it. A document without one counts as the least restrictive label.
 
 **Upload**:
-A DOCX or an XLSX brought into the portal from outside. Its base label is the label the file carries, as a bound document label or as a sensitivity label that the label mapping knows, or else one the person uploading it chooses.
+A DOCX or an XLSX brought into the portal from outside, as the file itself or as the file inside a sealed copy, which the uploader's browser opens. Its base label is the label the file carries, as a bound document label or as a sensitivity label that the label mapping knows, or else one the person uploading it chooses.
 _Avoid_: import, deposit
 
 **Restricted document**:
@@ -115,7 +115,7 @@ The marking of a workbook's document label, shown above and below its editor on 
 _Avoid_: banner
 
 **Journal**:
-The record of what changed labels and access, which administrators read: each change of a base label or of a protected portion, each deletion of a protected portion and each protection of existing content, made in the panel, with who made it; each upload, with the label read from the file and the base label it got; each export of a sealed copy, with who exported it and the document label it carries, and each export refused, with its reason; each save that lowers a label or removes a protected portion, with who took part in the editing session; each change of a clearance, with the administrator who made it; each editing session ended because someone may no longer open the document; and each stored file served that no longer matches its signature, holds none, or holds a Sensitivity Label Information part. Entries are only ever added, and never hold a portion's text.
+The record of what changed labels and access, which administrators read: each change of a base label or of a protected portion, each deletion of a protected portion and each protection of existing content, made in the panel, with who made it; each upload, with the label read from the file and the base label it got, and, for a file that came in a sealed copy, the document label bound to the copy; each export of a sealed copy, with who exported it and the document label it carries, and each export refused, with its reason; each save that lowers a label or removes a protected portion, with who took part in the editing session; each change of a clearance, with the administrator who made it; each editing session ended because someone may no longer open the document; and each stored file served that no longer matches its signature, holds none, or holds a Sensitivity Label Information part. Entries are only ever added, and never hold a portion's text.
 _Avoid_: audit trail, history, log (for the concept)
 
 **Envelope**:
@@ -127,7 +127,7 @@ The attribute values an envelope carries, given by its portion label when it was
 _Avoid_: data attributes, envelope policy, KAS policy
 
 **Sealed copy**:
-A copy of a stored document sealed whole in one ZTDF object, for exchange outside the platform. It carries the document label, bound to it by the label authority's signature, and that label's attribute values, informative categories aside, against which OpenTDF decides who gets its key; its protected portions stay inside in their own envelopes. Anyone who may download the document may export one.
+A copy of a stored document sealed whole in one ZTDF object, for exchange outside the platform. It carries the document label, bound to it by the label authority's signature, and that label's attribute values, informative categories aside, against which OpenTDF decides who gets its key; its protected portions stay inside in their own envelopes. Anyone who may download the document may export one, and anyone whose clearance allows its label may upload one: their browser opens it, and the portal receives the file inside.
 _Avoid_: document envelope, ZTDF export, TDF file
 
 **Unencrypted portion**:
