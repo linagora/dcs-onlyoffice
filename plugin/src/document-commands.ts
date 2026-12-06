@@ -54,11 +54,21 @@ export function readBodyParagraphsCommand(): BodyParagraphsReading | null {
   const isTable = (element: ApiDocumentElement | null): element is ApiTable => element?.GetClassType() === 'table';
   const isBlock = (element: ApiDocumentElement | null): element is ApiBlockLvlSdt => element?.GetClassType() === 'blockLvlSdt';
   // A portion's block names the portion and its label in its tag, which is
-  // JSON, as other tools' tags may not be.
+  // JSON, as other tools' tags may not be: the same test as the panel's
+  // parsePortionTag, which a command cannot import.
   const holdsPortion = (block: ApiBlockLvlSdt): boolean => {
     try {
       const tag: unknown = JSON.parse(block.GetTag());
-      return typeof tag === 'object' && tag !== null && 'id' in tag && typeof tag.id === 'string' && 'label' in tag && typeof tag.label === 'string';
+      return (
+        typeof tag === 'object' &&
+        tag !== null &&
+        'v' in tag &&
+        tag.v === 1 &&
+        'id' in tag &&
+        typeof tag.id === 'string' &&
+        'label' in tag &&
+        typeof tag.label === 'string'
+      );
     } catch (error: unknown) {
       if (error instanceof SyntaxError) {
         return false;
