@@ -149,25 +149,48 @@ function copyKeyOf(copy: CopyInClear): string {
   return JSON.stringify([copy.portionId, copy.paragraphId]);
 }
 
-// What the panel tells the portal of the copies in clear that it found at its
-// latest look: those to report now, and the keys of the copies the next look
-// is compared with. A copy is reported when first found, not again while
-// later looks find it still, and once more if it comes back after a look that
-// did not find it. `reported` is what the previous look left.
-export function copiesToReport<Found extends { copy: CopyInClear }>(
-  found: readonly Found[],
-  reported: ReadonlySet<string>,
-): { fresh: Found[]; reported: Set<string> } {
-  const staying = new Set<string>();
-  const fresh: Found[] = [];
-  for (const candidate of found) {
-    const key = copyKeyOf(candidate.copy);
-    if (!staying.has(key) && !reported.has(key)) {
-      fresh.push(candidate);
+// What a panel has told the portal of the copies in clear it found, so that
+// the portal hears of each copy once while the copy stays, and once more if
+// it comes back after a look that did not find it. A copy counts as told from
+// the moment its report is sent, so that an answer that is slow to come does
+// not make the next look send it again; a report that the portal did not
+// accept is forgotten, and its copy told again at the next look that finds it,
+// since the journal would otherwise miss a copy for as long as it stays.
+export class CopyReports {
+  // The attempt that told each copy, by the copy's key: a late failure of an
+  // earlier attempt must not forget a copy told since.
+  readonly #told = new Map<string, number>();
+  #attempts = 0;
+
+  // The copies of a look that the portal has not been told of, each with the
+  // attempt that tells it. The copies the look does not find are forgotten.
+  next<Found extends { copy: CopyInClear }>(found: readonly Found[]): { attempt: number; found: Found }[] {
+    const staying = new Set(found.map(({ copy }) => copyKeyOf(copy)));
+    for (const key of this.#told.keys()) {
+      if (!staying.has(key)) {
+        this.#told.delete(key);
+      }
     }
-    staying.add(key);
+    const reports: { attempt: number; found: Found }[] = [];
+    for (const candidate of found) {
+      const key = copyKeyOf(candidate.copy);
+      if (!this.#told.has(key)) {
+        this.#attempts += 1;
+        this.#told.set(key, this.#attempts);
+        reports.push({ attempt: this.#attempts, found: candidate });
+      }
+    }
+    return reports;
   }
-  return { fresh, reported: staying };
+
+  // The portal did not accept the report that an attempt sent.
+  failed(attempt: number): void {
+    for (const [key, told] of this.#told) {
+      if (told === attempt) {
+        this.#told.delete(key);
+      }
+    }
+  }
 }
 
 const NO_PORTION_IDS: readonly string[] = [];

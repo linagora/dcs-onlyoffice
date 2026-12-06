@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 import type { BodyParagraph } from '../src/commands.ts';
-import { type CopyInClear, copiesToReport, findCopiesInClear, offersToProtect, sameCopies, type WatchedText, watchedTextsOf } from '../src/copies.ts';
+import { type CopyInClear, CopyReports, findCopiesInClear, offersToProtect, sameCopies, type WatchedText, watchedTextsOf } from '../src/copies.ts';
 import type { StoredPortion } from '../src/portions.ts';
 import type { PortionReading } from '../src/readings.ts';
 
@@ -231,13 +231,21 @@ describe('the copies in clear that the panel reports to the portal', () => {
     copy: { portionId, paragraphId, protectable },
     labelCode: 'DEMO-FR:2/1.1',
   });
-  // What the panel reports at each look, with what it keeps between them.
-  const reportsOver = (looks: { copy: CopyInClear; labelCode: string }[][]): string[][] => {
-    let reported: ReadonlySet<string> = new Set();
-    return looks.map((look) => {
-      const reporting = copiesToReport(look, reported);
-      reported = reporting.reported;
-      return reporting.fresh.map(({ copy }) => `${copy.portionId} in ${copy.paragraphId}`);
+  const named = (reports: { found: { copy: CopyInClear } }[]): string[] =>
+    reports.map(({ found: { copy } }) => `${copy.portionId} in ${copy.paragraphId}`);
+  // What the panel reports at each look, with what it keeps between them. The
+  // portal accepts every report, except those that the looks of `refused`,
+  // counted from 0, sent.
+  const reportsOver = (looks: { copy: CopyInClear; labelCode: string }[][], refused: readonly number[] = []): string[][] => {
+    const reports = new CopyReports();
+    return looks.map((look, index) => {
+      const sent = reports.next(look);
+      if (refused.includes(index)) {
+        for (const { attempt } of sent) {
+          reports.failed(attempt);
+        }
+      }
+      return named(sent);
     });
   };
 
@@ -287,7 +295,51 @@ describe('the copies in clear that the panel reports to the portal', () => {
 
   it('gives each copy to report with what the panel knows of it, so that the report names the label', () => {
     const copy = { ...found('portion', 'paragraph'), labelCode: 'DEMO-FR:2/2.1' };
-    assert.deepEqual(copiesToReport([copy], new Set()).fresh, [copy]);
+    assert.deepEqual(new CopyReports().next([copy]), [{ attempt: 1, found: copy }]);
+  });
+
+  it('reports a copy again at the next look that finds it, for as long as the portal does not accept the report', () => {
+    const copy = found('portion', 'paragraph');
+    const again = ['portion in paragraph'];
+    assert.deepEqual(reportsOver([[copy], [copy], [copy], [copy]], [0, 1]), [again, again, again, []]);
+  });
+
+  it('does not report again a copy whose report is still waiting for an answer', () => {
+    const reports = new CopyReports();
+    const copy = found('portion', 'paragraph');
+    const [first] = reports.next([copy]);
+    assert.ok(first);
+    assert.deepEqual(named(reports.next([copy])), []);
+    assert.deepEqual(named(reports.next([copy])), []);
+    reports.failed(first.attempt);
+    assert.deepEqual(named(reports.next([copy])), ['portion in paragraph']);
+  });
+
+  it('does not retry the report of a copy that is gone by the next look, and reports the copy once it comes back', () => {
+    const copy = found('portion', 'paragraph');
+    const again = ['portion in paragraph'];
+    assert.deepEqual(reportsOver([[copy], [], [], [copy], [copy]], [0]), [again, [], [], again, []]);
+  });
+
+  it('keeps a copy that came back as told when an earlier report of it fails late', () => {
+    const reports = new CopyReports();
+    const copy = found('portion', 'paragraph');
+    const [first] = reports.next([copy]);
+    assert.ok(first);
+    reports.next([]);
+    assert.deepEqual(named(reports.next([copy])), ['portion in paragraph']);
+    reports.failed(first.attempt);
+    assert.deepEqual(named(reports.next([copy])), []);
+  });
+
+  it('forgets only the report that failed, among those of several copies', () => {
+    const first = found('portion', 'one');
+    const second = found('portion', 'two');
+    const reports = new CopyReports();
+    const [one] = reports.next([first, second]);
+    assert.ok(one);
+    reports.failed(one.attempt);
+    assert.deepEqual(named(reports.next([first, second])), ['portion in one']);
   });
 });
 

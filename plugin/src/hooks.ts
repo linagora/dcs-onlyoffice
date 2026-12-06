@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'preact/hooks';
 import type { BubbleContent } from './bubble-channel.ts';
 import { PortionBubble } from './bubble.ts';
-import { type CopyInClear, copiesToReport, findCopiesInClear, sameCopies, type WatchedText } from './copies.ts';
+import { type CopyInClear, CopyReports, findCopiesInClear, sameCopies, type WatchedText } from './copies.ts';
 import { describeError, logProblem } from './log.ts';
 import { messages } from './messages.ts';
 import {
@@ -455,23 +455,49 @@ export interface FoundCopy {
 // panel tells it about its other changes, for the document's journal: once
 // while the copy stays, and again if it comes back after it was gone. Each
 // panel reports the copies it finds itself, so that two panels on a document
-// report a copy they both read once each. A report that fails is logged, and
-// not tried again while the copy stays. Nothing is reported where the panel
-// does not know the document.
+// report a copy they both read once each, and a panel opened again, or one
+// whose reading failed for a while, reports a copy it finds once more. A
+// report that fails is logged and sent again at the next reread, for as long
+// as the copy stays: the journal would otherwise miss it. Nothing is reported
+// where the panel does not know the document.
 export function useCopyReports(documentId: string | null, found: readonly FoundCopy[]): void {
-  const reported = useRef<ReadonlySet<string>>(new Set());
+  const [reports] = useState(() => new CopyReports());
+  // A reread sets the copies only when they changed, so that nothing would
+  // send a failed report again for as long as they stay: the failure asks for
+  // the next look itself, one reread's time later.
+  const [retries, setRetries] = useState(0);
+  const retry = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const mounted = useRef(true);
+
   useEffect(() => {
     if (documentId === null) {
       return;
     }
-    const reporting = copiesToReport(found, reported.current);
-    reported.current = reporting.reported;
-    for (const { copy, labelCode } of reporting.fresh) {
+    for (const { attempt, found: reported } of reports.next(found)) {
+      const { copy, labelCode } = reported;
       reportCopyInClear(documentId, copy.portionId, labelCode, copy.paragraphId).catch((error: unknown) => {
         logProblem('Reporting a copy in clear', error);
+        reports.failed(attempt);
+        if (mounted.current && retry.current === null) {
+          retry.current = setTimeout(() => {
+            retry.current = null;
+            setRetries((count) => count + 1);
+          }, REFRESH_INTERVAL_MS);
+        }
       });
     }
-  }, [documentId, found]);
+  }, [documentId, found, retries, reports]);
+
+  useEffect(() => {
+    mounted.current = true;
+    return () => {
+      mounted.current = false;
+      if (retry.current !== null) {
+        clearTimeout(retry.current);
+        retry.current = null;
+      }
+    };
+  }, []);
 }
 
 const INSERT_ENTRY_ID = 'dcs-insert-portion';
