@@ -39,9 +39,9 @@ export interface EnvelopeManifest {
 }
 
 // What the binding of an envelope's label assertion holds, checked apart from
-// the SDK: its JWS header, whether a certificate's key signed it, and whether
-// its payload holds the hash of the assertion as it stands, after the
-// envelope's aggregate hash (OpenTDF 4.3.0).
+// the SDK: its JWS header, whether the key of a certificate, or of one of the
+// public keys given, signed it, and whether its payload holds the hash of the
+// assertion as it stands, after the envelope's aggregate hash (OpenTDF 4.3.0).
 export interface LabelBinding {
   header: unknown;
   signedWith: boolean;
@@ -94,15 +94,27 @@ export function sealedPayloadLength(plainLength: number, segmentSize: number): n
 // deployment's settings hold it; of the assertion with that id, the portion's
 // label assertion unless told another.
 export async function labelBindingOf(envelope: string, certificate: string, assertionId: string = LABEL_ASSERTION_ID): Promise<LabelBinding> {
-  const manifest = await manifestOf(await JSZip.loadAsync(Buffer.from(envelope, 'base64')));
-  const assertion = labelAssertionOf(manifest, assertionId);
-  const [header = '', payload = '', signature = ''] = (stringField(field(assertion, 'binding'), 'signature') ?? '').split('.');
-  const expected = bindingPayload(assertion, aggregateHashOf(manifest));
-  return {
-    header: parsedJson(Buffer.from(header, 'base64url').toString('utf8')),
-    signedWith: signedBy(`${header}.${payload}`, signature, certificate),
-    coversAssertion: Buffer.from(payload, 'base64url').toString('utf8') === JSON.stringify(expected),
-  };
+  const pem = Buffer.from(certificate, 'base64').toString('utf8');
+  return checkedLabelBinding(envelope, assertionId, (input, signature) => signedBy(input, signature, pem));
+}
+
+// The same check with public keys given as PEM, as the policy service
+// publishes the label authority's: the binding counts as signed when one of
+// them made the signature. Nothing of the deployment's settings goes into it,
+// so that it holds on a hosted stack, whose keys deploy/.env does not hold.
+export async function labelBindingByKeys(envelope: string, publicKeys: readonly string[], assertionId: string = LABEL_ASSERTION_ID): Promise<LabelBinding> {
+  return checkedLabelBinding(envelope, assertionId, (input, signature) => publicKeys.some((key) => signedBy(input, signature, key)));
+}
+
+// The label that a sealed copy binds to its document, as its XML: the
+// statement of its document label assertion.
+export async function boundLabelXml(copy: Buffer): Promise<string> {
+  const { assertions } = await envelopeManifestOf(copy.toString('base64'));
+  const xml = assertions.find((assertion) => assertion.id === DOCUMENT_LABEL_ASSERTION_ID)?.statementValue ?? null;
+  if (xml === null) {
+    throw new Error('The sealed copy binds no label to its document');
+  }
+  return xml;
 }
 
 // The envelope, as base64 ZTDF, whose label assertion holds another label,
@@ -253,11 +265,29 @@ function canonicalJson(value: unknown, excluded: readonly string[] = []): string
   return `{${members.map(([name, item]) => `${JSON.stringify(name)}:${canonicalJson(item)}`).join(',')}}`;
 }
 
-// Whether the key of a certificate, given as base64-encoded PEM, made an
-// ES256 signature, R || S, of the input. A certificate that cannot be read
-// throws rather than answer false.
-function signedBy(input: string, signature: string, certificate: string): boolean {
-  const key = Buffer.from(certificate, 'base64').toString('utf8');
+// The binding of the label assertion with that id in an envelope, as base64
+// ZTDF, where `madeByTrustedKey` tells whether the JWS signature of its input,
+// the header and the payload, was made by a key the caller trusts.
+async function checkedLabelBinding(
+  envelope: string,
+  assertionId: string,
+  madeByTrustedKey: (input: string, signature: string) => boolean,
+): Promise<LabelBinding> {
+  const manifest = await manifestOf(await JSZip.loadAsync(Buffer.from(envelope, 'base64')));
+  const assertion = labelAssertionOf(manifest, assertionId);
+  const [header = '', payload = '', signature = ''] = (stringField(field(assertion, 'binding'), 'signature') ?? '').split('.');
+  const expected = bindingPayload(assertion, aggregateHashOf(manifest));
+  return {
+    header: parsedJson(Buffer.from(header, 'base64url').toString('utf8')),
+    signedWith: madeByTrustedKey(`${header}.${payload}`, signature),
+    coversAssertion: Buffer.from(payload, 'base64url').toString('utf8') === JSON.stringify(expected),
+  };
+}
+
+// Whether the key of a certificate or of a public key, given as PEM, made an
+// ES256 signature, R || S, of the input. A key that cannot be read throws
+// rather than answer false.
+function signedBy(input: string, signature: string, key: string): boolean {
   return verify('sha256', Buffer.from(input), { key, dsaEncoding: 'ieee-p1363' }, Buffer.from(signature, 'base64url'));
 }
 
