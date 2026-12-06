@@ -30,6 +30,11 @@ const COPY_FOUND = 'Copy in clear found by the panel';
 // was opened.
 const REPORTED_COPY = { portion: randomUUID(), label: SPECIAL_FRANCE_CODE, paragraph: '1_713' };
 
+// What a panel reports for a copy in a workbook: the same, with the row in
+// place of the paragraph, named by the position of its sheet in the workbook
+// and its own number, both counted from 1.
+const REPORTED_COPY_IN_A_ROW = { portion: randomUUID(), label: SPECIAL_FRANCE_CODE, row: '2:14' };
+
 // The panel looks in the document every three seconds.
 const TWO_REREADS_MS = 7_000;
 
@@ -102,13 +107,23 @@ test('removing the copy and typing it again writes a second entry', async ({ pag
   expect(documentLogEntries(since, COPY_FOUND, documentId)).toHaveLength(2);
 });
 
-test('the portal refuses a report of a copy that names no portion, label and paragraph, and writes no entry for it', async ({ page }) => {
+test('the portal refuses a report of a copy that names no portion, label and place, or two places, and writes no entry for it', async ({ page }) => {
   const since = new Date();
   const documentId = await openNewDocument(page, 'exercise-northwind.docx');
   const { portion, label } = REPORTED_COPY;
 
-  for (const report of [{}, { portion, label }, { portion, label, paragraph: 12 }]) {
-    expect((await browserFetch(page, `/documents/${documentId}/copy-in-clear`, 'POST', report)).status).toBe(400);
+  for (const report of [
+    {},
+    { portion, label },
+    { portion, label, paragraph: 12 },
+    { portion, label, row: 12 },
+    { portion, label, paragraph: null },
+    { portion, label, row: null },
+    // A paragraph and a row together name two places for one copy.
+    { portion, label, paragraph: '1_713', row: '2:14' },
+    { portion, label, paragraph: '1_713', row: null },
+  ]) {
+    expect((await browserFetch(page, `/documents/${documentId}/copy-in-clear`, 'POST', report)).status, JSON.stringify(report)).toBe(400);
   }
   expect(documentLogEntries(since, COPY_FOUND, documentId)).toEqual([]);
 });
@@ -117,15 +132,84 @@ test('the portal refuses a report of a copy that holds text in any of its fields
   const since = new Date();
   const documentId = await openNewDocument(page, 'exercise-northwind.docx');
   const text = markedText(MOVEMENT_ORDER);
+  const { portion, label } = REPORTED_COPY;
 
-  for (const field of ['portion', 'label', 'paragraph'] as const) {
-    expect((await browserFetch(page, `/documents/${documentId}/copy-in-clear`, 'POST', { ...REPORTED_COPY, [field]: text })).status).toBe(400);
+  for (const report of [{ ...REPORTED_COPY, portion: text }, { ...REPORTED_COPY, label: text }, { portion, label, paragraph: text }, { portion, label, row: text }]) {
+    expect((await browserFetch(page, `/documents/${documentId}/copy-in-clear`, 'POST', report)).status).toBe(400);
   }
   // A label of the right shape, but far longer than any code of the policy.
   const longLabel = `${SPECIAL_FRANCE_CODE}${'/1.1'.repeat(100)}`;
   expect((await browserFetch(page, `/documents/${documentId}/copy-in-clear`, 'POST', { ...REPORTED_COPY, label: longLabel })).status).toBe(400);
   expect(documentLogEntries(since, COPY_FOUND, documentId)).toEqual([]);
   expect(portalLog(since)).not.toContain(text);
+});
+
+// A sheet's name is text that its author chose, and a row is named by the
+// sheet's position in the workbook and its own number, never by the name: the
+// portal takes nothing else in a row's field, nor anything longer than the
+// twelve characters of the largest.
+test('the portal refuses a report of a copy in a row that is not the position of a sheet and the number of a row, and writes no entry for it', async ({
+  page,
+}) => {
+  const since = new Date();
+  const documentId = await openNewDocument(page, 'exercise-northwind.docx');
+  const { portion, label } = REPORTED_COPY_IN_A_ROW;
+  const sheetName = 'Northern convoy movement order';
+
+  for (const row of [
+    // A sheet's name, in any place of the row's identifier.
+    'Logistics:4',
+    '1:Logistics',
+    `${sheetName}:4`,
+    sheetName,
+    // Neither the sheet nor the row counts from 0, and neither starts with 0.
+    '0:1',
+    '1:0',
+    '01:2',
+    '1:02',
+    // Longer than the largest sheet position and row number.
+    '12345:1',
+    '1:12345678',
+    '1234:12345678',
+    // Anything else around or in place of the colon.
+    '1:',
+    ':12',
+    '1',
+    '12',
+    '1-12',
+    '1:12:3',
+    ' 1:12',
+    '1:12 ',
+    '1:12\n',
+    '-1:12',
+    '1:-12',
+    '1.5:12',
+    '١:١٢',
+  ]) {
+    expect((await browserFetch(page, `/documents/${documentId}/copy-in-clear`, 'POST', { portion, label, row })).status, row).toBe(400);
+  }
+  expect(documentLogEntries(since, COPY_FOUND, documentId)).toEqual([]);
+  expect(portalLog(since)).not.toContain(sheetName);
+});
+
+test('the portal writes the identifiers of a report of a copy in a row and none of the text a client adds', async ({ page }) => {
+  const since = new Date();
+  const documentId = await openNewDocument(page, 'exercise-northwind.docx');
+  const text = markedText(MOVEMENT_ORDER);
+
+  expect((await browserFetch(page, `/documents/${documentId}/copy-in-clear`, 'POST', { ...REPORTED_COPY_IN_A_ROW, text, rowText: text })).status).toBe(204);
+  const entries = documentLogEntries(since, COPY_FOUND, documentId);
+  expect(entries).toEqual([expect.objectContaining({ ...REPORTED_COPY_IN_A_ROW, user: 'alice' })]);
+  // The row stands in the place of the paragraph, which the entry does not hold.
+  expect(entries[0]).not.toHaveProperty('paragraph');
+  expect(portalLog(since)).not.toContain(text);
+
+  // The largest row of the largest sheet position that the portal takes.
+  const largest = { ...REPORTED_COPY_IN_A_ROW, row: '9999:1048576' };
+  expect((await browserFetch(page, `/documents/${documentId}/copy-in-clear`, 'POST', largest)).status).toBe(204);
+  expect(documentLogEntries(since, COPY_FOUND, documentId)).toEqual(
+    expect.arrayContaining([expect.objectContaining({ ...largest, user: 'alice' })]),
+  );
 });
 
 test('the portal writes the three identifiers of a report of a copy and none of the text a client adds', async ({ page }) => {
