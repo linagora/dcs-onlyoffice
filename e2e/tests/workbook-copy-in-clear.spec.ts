@@ -1,4 +1,5 @@
 import { DEMO_ACCOUNTS, signedInPage } from './support/accounts.ts';
+import { COPY_FOUND } from './support/copy-guard.ts';
 import { documentLogEntries, portalLog } from './support/deployment.ts';
 import { openDocument } from './support/documents.ts';
 import { expect, test } from './support/fixtures.ts';
@@ -24,8 +25,8 @@ const DIFFUSION_RESTREINTE = 'DIFFUSION RESTREINTE';
 const SPECIAL_FRANCE = 'DIFFUSION RESTREINTE – SPÉCIAL FRANCE';
 const SPECIAL_FRANCE_CODE = 'DEMO-FR:2/1.1';
 
-// What the journal calls the entries that the panel's reports write.
-const COPY_FOUND = 'Copy in clear found by the panel';
+// What the journal calls the entry that a protection of existing content
+// writes.
 const EXISTING_CONTENT_PROTECTED = 'Existing content protected in the panel';
 
 const WARNING =
