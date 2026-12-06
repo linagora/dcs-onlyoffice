@@ -2,6 +2,7 @@ import type { JSX } from 'preact';
 import { useCallback, useMemo, useState } from 'preact/hooks';
 import type { BubbleContent } from './bubble-channel.ts';
 import type { SelectedContent, WriteOutcome } from './commands.ts';
+import { copyGuardOf, useCopyGuard } from './copy-guard.ts';
 import { DocumentLabel } from './DocumentLabel.tsx';
 import { type EnvelopeClient, envelopeClientFor, unavailableOpener } from './envelopes.ts';
 import {
@@ -73,13 +74,21 @@ export function Panel({ pluginReady }: PanelProps): JSX.Element {
   const [insertionRequested, setInsertionRequested] = useState(false);
   // How many times the editor's context menu asked to protect the selection.
   const [protectionRequests, setProtectionRequests] = useState(0);
-  const editorInfo = useLoadable<{ type: EditorType; documentId: string | null; userId: string | null }>(async () => {
+  const editorInfo = useLoadable<{ type: EditorType; documentId: string | null; userId: string | null; copyGuard: boolean }>(async () => {
     const info = await pluginReady;
-    return { type: editorTypeOf(info), documentId: documentIdOf(info), userId: typeof info.userId === 'string' ? info.userId : null };
+    return {
+      type: editorTypeOf(info),
+      documentId: documentIdOf(info),
+      userId: typeof info.userId === 'string' ? info.userId : null,
+      copyGuard: copyGuardOf(info),
+    };
   }, [pluginReady]);
   const editorType = editorInfo.status === 'loaded' ? editorInfo.value.type : null;
   const documentId = editorInfo.status === 'loaded' ? editorInfo.value.documentId : null;
   const userId = editorInfo.status === 'loaded' ? editorInfo.value.userId : null;
+  // Until the editor says otherwise, the guard is on.
+  const copyGuard = editorInfo.status !== 'loaded' || editorInfo.value.copyGuard;
+  const copyRefused = useCopyGuard(copyGuard);
   const editor = editorType === null ? null : EDITORS[editorType];
   // The hint the insertion form gives, null when the panel offers none.
   const insertionHint = !readOnly && editor !== null && editor.insertsPortions ? editor.insertionHint : null;
@@ -120,7 +129,11 @@ export function Panel({ pluginReady }: PanelProps): JSX.Element {
   const readings = usePortionReadings(portions, reader, unreadable);
 
   const activePortion = portions.find((portion) => portion.id === activePortionId) ?? null;
-  usePortionBubble(pluginReady, activePortion === null ? null : bubbleContentOf(activePortion, readings.get(activePortion.id) ?? null, labelList), selectionChanges);
+  usePortionBubble(
+    pluginReady,
+    activePortion === null ? null : bubbleContentOf(activePortion, readings.get(activePortion.id) ?? null, labelList, copyGuard),
+    selectionChanges,
+  );
 
   const labelRequest = useMemo(
     (): DocumentLabelRequest | null =>
@@ -232,6 +245,11 @@ export function Panel({ pluginReady }: PanelProps): JSX.Element {
           {messages.rereadWarning(rereadProblem)}
         </p>
       )}
+      {copyRefused && (
+        <p class="warning copy-blocked" role="status" data-testid="copy-blocked">
+          {messages.copyBlocked}
+        </p>
+      )}
       {labels.status === 'loading' && <p class="muted">{messages.loadingPolicy}</p>}
       {labels.status === 'failed' && <p class="error">{messages.policyFailed(labels.reason)}</p>}
       {labels.status === 'loaded' && (
@@ -297,8 +315,9 @@ export function Panel({ pluginReady }: PanelProps): JSX.Element {
 }
 
 // What the bubble shows of the portion that holds the cursor: only a text its
-// reader has, with the marking and the warning the panel shows next to it.
-function bubbleContentOf(portion: StoredPortion, reading: PortionReading | null, labels: LabelView[]): BubbleContent | null {
+// reader has, with the marking and the warning the panel shows next to it,
+// and whether the bubble refuses to copy the text out.
+function bubbleContentOf(portion: StoredPortion, reading: PortionReading | null, labels: LabelView[], copyGuard: boolean): BubbleContent | null {
   const text = reading?.status === 'opened' || reading?.status === 'unencrypted' ? reading.text : null;
   if (reading === null || text === null) {
     return null;
@@ -308,6 +327,7 @@ function bubbleContentOf(portion: StoredPortion, reading: PortionReading | null,
     marking: shown.marking,
     text,
     warning: reading.status === 'unencrypted' ? messages.notEncrypted : shown.warning,
+    copyGuard,
   };
 }
 

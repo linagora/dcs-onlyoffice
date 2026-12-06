@@ -67,6 +67,13 @@ h2 {
   color: #7a2e00;
 }
 
+/* Stays in view while the panel scrolls: the refused copy may be anywhere in it. */
+.copy-blocked {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+}
+
 fieldset {
   border: none;
   margin: 0;

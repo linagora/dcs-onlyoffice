@@ -1,4 +1,5 @@
 import type { JSX } from 'preact';
+import { GUARDED_TEXT } from './copy-guard.ts';
 import type { PortionEditKind, PortionEditRequest } from './hooks.ts';
 import { messages } from './messages.ts';
 import type { LabelView, Marking } from './policy.ts';
@@ -151,7 +152,7 @@ export function PortionBody({ reading, labelWarning }: { reading: PortionReading
 
 function PortionText({ text }: { text: string }): JSX.Element {
   return (
-    <span class="portion-text" data-testid="portion-text">
+    <span class="portion-text" data-testid="portion-text" {...GUARDED_TEXT}>
       {text}
     </span>
   );

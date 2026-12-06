@@ -9,6 +9,9 @@ export interface BubbleContent {
   text: string;
   // A warning the panel shows next to the portion, if any.
   warning: string | null;
+  // Whether the bubble refuses to copy the text out: the panel knows it from
+  // the editor's configuration, and the bubble's page does not.
+  copyGuard: boolean;
 }
 
 // The page asks for its content once it listens; the panel answers.
@@ -37,6 +40,7 @@ function isBubbleContent(value: unknown): value is BubbleContent {
   return (
     typeof candidate.text === 'string' &&
     (candidate.warning === null || typeof candidate.warning === 'string') &&
+    typeof candidate.copyGuard === 'boolean' &&
     typeof marking === 'object' &&
     marking !== null &&
     'text' in marking &&
