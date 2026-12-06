@@ -55,7 +55,7 @@ interface StoredPackageOptions {
 }
 
 // What the portal sends along with a package.
-interface Request {
+interface PortalRequest {
   secret?: string | null;
   type?: string;
   headers?: Record<string, string>;
@@ -153,18 +153,18 @@ describe('the sealed copies that the portal asks the label authority for', () =>
     return label.toString();
   }
 
-  function headersOf({ secret = SECRET, type = DOCX_TYPE, headers = { 'x-document-id': DOCUMENT_ID } }: Request): Record<string, string> {
+  function headersOf({ secret = SECRET, type = DOCX_TYPE, headers = { 'x-document-id': DOCUMENT_ID } }: PortalRequest): Record<string, string> {
     return { ...headers, 'content-type': type, ...(secret === null ? {} : { authorization: `Bearer ${secret}` }) };
   }
 
   // The label authority's answer about the label of a stored file.
-  async function askLabel(file: Uint8Array, request: Request = {}) {
+  async function askLabel(file: Uint8Array, request: PortalRequest = {}) {
     return (request.service ?? server).inject({ method: 'POST', url: '/sealed-copies/label', headers: headersOf(request), payload: Buffer.from(file) });
   }
 
   // The label authority's answer about the signature of a binding that
   // `signingInput` is the signing input of, for a stored file.
-  async function askSignature(file: Uint8Array, assertion: object, signingInput: string, request: Request = {}) {
+  async function askSignature(file: Uint8Array, assertion: object, signingInput: string, request: PortalRequest = {}) {
     const signing = Buffer.from(JSON.stringify({ assertion, signingInput })).toString('base64url');
     return (request.service ?? server).inject({
       method: 'POST',
@@ -188,7 +188,7 @@ describe('the sealed copies that the portal asks the label authority for', () =>
   }
 
   // The label element that the label authority gives for a stored file.
-  async function sealedLabelXml(file: Uint8Array, request: Request = {}): Promise<string> {
+  async function sealedLabelXml(file: Uint8Array, request: PortalRequest = {}): Promise<string> {
     const response = await askLabel(file, request);
     assert.equal(response.statusCode, 200);
     return response.json<{ label: { xml: string } }>().label.xml;
