@@ -49,7 +49,9 @@ const ENGLISH = {
   protectionQuestion: 'Protect this content under the label picked above? It becomes the text of a new portion, which takes its place.',
   protectionWarning:
     "The selected content already went through the editor in clear: it is protected from now on only, and copies made before, such as the editor's working files of this session, keep it.",
+  protectionQuestionAtLabel: 'Protect this content under the label of the portion it copies? It becomes the text of a new portion, which takes its place.',
   protectionLabelMissing: 'Pick a label above to protect it.',
+  protectionLabelUnavailable: 'Your clearance no longer allows the label of the portion this content copies: nothing can be protected under it.',
   selectionUnreadable: 'The selection could not be read.',
   cellsEmpty: "The selected cells are empty: type the portion's text and insert it.",
   selectionHoldsFormula: 'The selected cells hold a formula: turn it into its value first.',
@@ -162,7 +164,9 @@ const FRENCH: Messages = {
   protectionQuestion: 'Protéger ce contenu sous l’étiquette choisie ci-dessus ? Il devient le texte d’une nouvelle portion, qui prend sa place.',
   protectionWarning:
     'Le contenu sélectionné est déjà passé en clair par l’éditeur : il n’est protégé qu’à partir de maintenant, et les copies faites avant, comme les fichiers de travail de l’éditeur pour cette session, le gardent.',
+  protectionQuestionAtLabel: 'Protéger ce contenu sous l’étiquette de la portion qu’il copie ? Il devient le texte d’une nouvelle portion, qui prend sa place.',
   protectionLabelMissing: 'Choisissez une étiquette ci-dessus pour le protéger.',
+  protectionLabelUnavailable: 'Votre habilitation ne permet plus l’étiquette de la portion que ce contenu copie : rien ne peut être protégé sous cette étiquette.',
   selectionUnreadable: 'La sélection n’a pas pu être lue.',
   cellsEmpty: 'Les cellules sélectionnées sont vides : saisissez le texte de la portion et insérez-la.',
   selectionHoldsFormula: 'Les cellules sélectionnées contiennent une formule : remplacez-la d’abord par sa valeur.',

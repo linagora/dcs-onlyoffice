@@ -121,6 +121,16 @@ export function findCopiesInClear(paragraphs: readonly BodyParagraph[], watched:
   return copies;
 }
 
+// Whether the warning of a copy offers to protect the paragraph that holds it:
+// the paragraph would pass the checks of the protection of existing content,
+// and the person may give the label of the portion that the copy came from,
+// which a protection that a warning starts is made under, without a choice of
+// another. `givable` holds the codes of the labels the person may give, null
+// for a person who may give none, such as a reader of the document.
+export function offersToProtect(copy: CopyInClear, labelCode: string, givable: ReadonlySet<string> | null): boolean {
+  return copy.protectable && givable !== null && givable.has(labelCode);
+}
+
 // Whether two lists give the same copies, in the same order, each as
 // protectable as in the other.
 export function sameCopies(left: readonly CopyInClear[], right: readonly CopyInClear[]): boolean {

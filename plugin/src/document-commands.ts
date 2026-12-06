@@ -83,16 +83,31 @@ export function readBodyParagraphsCommand(): BodyParagraphsReading | null {
   // another.
   const holds = (elements: InternalParagraphElement[], mark: 'CommentId' | 'Footnote'): boolean =>
     elements.some((element) => element[mark] !== undefined || (Array.isArray(element.Content) && holds(element.Content, mark)));
+  // The editor gives no paragraph for a selection that holds a content control
+  // whose content is locked, which readParagraphsCommand refuses as a content
+  // control: a locked control inside the paragraph does it as a portion's block
+  // does. An editor that cannot list the controls leaves the refusal to that
+  // command.
+  const holdsLockedControl = (paragraph: ApiParagraph): boolean => {
+    try {
+      return paragraph.GetAllContentControls().some((control) => ['contentLocked', 'sdtContentLocked'].includes(control.GetLock()));
+    } catch {
+      return false;
+    }
+  };
   // The protection of existing content refuses the paragraphs of a table or of
-  // a content control, and any that hold an image or a shape, a comment or a
-  // note; a paragraph of the body itself is the only one it takes. Whatever
-  // else it refuses, it tells when the author asks.
+  // a content control, and any that hold an image or a shape, a comment, a
+  // note or a locked content control; a paragraph of the body itself is the
+  // only one it takes. Whatever else it refuses, it tells when the author asks.
   const passesProtection = (paragraph: ApiParagraph, inBody: boolean): boolean =>
     inBody &&
     paragraph.GetAllDrawingObjects().length === 0 &&
     !holds(paragraph.Paragraph.Content, 'CommentId') &&
-    !holds(paragraph.Paragraph.Content, 'Footnote');
-  // `inBody` is whether the elements are those of the body itself.
+    !holds(paragraph.Paragraph.Content, 'Footnote') &&
+    !holdsLockedControl(paragraph);
+  // `inBody` is false for the paragraphs of a table's cell or of a content
+  // control, which the protection refuses whatever they hold, and which the
+  // panel looks into all the same, for copies.
   const readElements = (content: ApiElements, inBody: boolean): void => {
     for (let position = 0; position < content.GetElementsCount(); position += 1) {
       const element = content.GetElement(position);

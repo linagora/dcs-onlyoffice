@@ -2,27 +2,27 @@ import type { JSX } from 'preact';
 import type { CopyInClear } from './copies.ts';
 import { messages } from './messages.ts';
 
-// A copy in clear, with the marking of the portion it copies and the code of
-// the label that marking stands for.
+// A copy in clear, with the marking of the portion it copies, the code of the
+// label that marking stands for, and whether the warning offers to protect the
+// paragraph that holds the copy.
 export interface CopyWarning {
   copy: CopyInClear;
   marking: string;
   labelCode: string;
+  protectOffered: boolean;
 }
 
 export interface CopyWarningsProps {
   warnings: readonly CopyWarning[];
   onShow: (copy: CopyInClear) => void;
-  // Protects the paragraph that holds a copy; null where the panel cannot
-  // protect anything, for a reader who cannot edit the document.
-  onProtect: ((warning: CopyWarning) => void) | null;
+  onProtect: (warning: CopyWarning) => void;
 }
 
 // One warning for each copy in clear of a portion's text that the document's
 // own content holds, which names the portion's marking and offers to select
-// the paragraph that holds the copy and, when the paragraph would pass the
-// checks of the protection of existing content, to protect it. A warning goes
-// once its copy is removed or protected.
+// the paragraph that holds the copy and, when the protection of existing
+// content would take the paragraph under the portion's label, to protect it.
+// A warning goes once its copy is removed or protected.
 export function CopyWarnings({ warnings, onShow, onProtect }: CopyWarningsProps): JSX.Element {
   return (
     <>
@@ -42,7 +42,7 @@ export function CopyWarnings({ warnings, onShow, onProtect }: CopyWarningsProps)
               >
                 {messages.showCopyButton}
               </button>
-              {onProtect !== null && copy.protectable && (
+              {warning.protectOffered && (
                 <button
                   type="button"
                   onClick={() => {

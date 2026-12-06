@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 import type { BodyParagraph } from '../src/commands.ts';
-import { type CopyInClear, copiesToReport, findCopiesInClear, sameCopies, type WatchedText, watchedTextsOf } from '../src/copies.ts';
+import { type CopyInClear, copiesToReport, findCopiesInClear, offersToProtect, sameCopies, type WatchedText, watchedTextsOf } from '../src/copies.ts';
 import type { StoredPortion } from '../src/portions.ts';
 import type { PortionReading } from '../src/readings.ts';
 
@@ -288,6 +288,28 @@ describe('the copies in clear that the panel reports to the portal', () => {
   it('gives each copy to report with what the panel knows of it, so that the report names the label', () => {
     const copy = { ...found('portion', 'paragraph'), labelCode: 'DEMO-FR:2/2.1' };
     assert.deepEqual(copiesToReport([copy], new Set()).fresh, [copy]);
+  });
+});
+
+describe('the warning of a copy in clear that offers to protect its paragraph', () => {
+  const copy: CopyInClear = { portionId: 'portion', paragraphId: 'paragraph', protectable: true };
+  const GIVABLE = new Set(['DEMO-FR:2/1.1', 'DEMO-FR:2/2.1']);
+
+  it('offers it for a paragraph that the protection would take, under a label that the person may give', () => {
+    assert.equal(offersToProtect(copy, 'DEMO-FR:2/1.1', GIVABLE), true);
+  });
+
+  it('offers Show only for a paragraph that the protection would refuse', () => {
+    assert.equal(offersToProtect({ ...copy, protectable: false }, 'DEMO-FR:2/1.1', GIVABLE), false);
+  });
+
+  it('offers Show only when the person may not give the label of the portion copied, since the protection could not be confirmed', () => {
+    assert.equal(offersToProtect(copy, 'DEMO-FR:2/1.2', GIVABLE), false);
+    assert.equal(offersToProtect(copy, 'DEMO-FR:2/1.1', new Set()), false);
+  });
+
+  it('offers Show only to a person who may give no label', () => {
+    assert.equal(offersToProtect(copy, 'DEMO-FR:2/1.1', null), false);
   });
 });
 
