@@ -61,7 +61,7 @@ A part of a document whose text is typed in the labelling panel, never in the do
 _Avoid_: secret paragraph, encrypted block, protected cell
 
 **Protection of existing content**:
-Making a protected portion of content already in the document, which its author selected, or which the panel selected from its warning of a copy in clear, and which the author saw and confirmed, warned that it went through the Document Server in clear: the content is protected from then on only, and copies made before keep it.
+Making a protected portion of content already in the document, paragraphs or cells, which its author selected, or which the panel selected from its warning of a copy in clear, and which the author saw and confirmed, warned that it went through the Document Server in clear: the content is protected from then on only, and copies made before keep it.
 _Avoid_: retroactive protection, encryption in place
 
 **Placeholder**:
@@ -119,7 +119,7 @@ The marking of a workbook's document label, shown above and below its editor on 
 _Avoid_: banner
 
 **Journal**:
-The record of what changed labels and access, which administrators read: each change of a base label or of a protected portion, each deletion of a protected portion and each protection of existing content, made in the panel, with who made it; each copy in clear a panel finds, with whose panel found it; each upload, with the label read from the file and the base label it got, and, for a file that came in a sealed copy, the document label bound to the copy; each export of a sealed copy, with who exported it and the document label it carries, and each export refused, with its reason; each save that lowers a label or removes a protected portion, with who took part in the editing session; each change of a clearance, with the administrator who made it; each editing session ended because someone may no longer open the document; and each stored file served that no longer matches its signature, holds none, or holds a Sensitivity Label Information part. Entries are only ever added, and never hold a portion's text.
+The record of what changed labels and access, which administrators read: each change of a base label or of a protected portion, each deletion of a protected portion and each protection of existing content, made in the panel, with who made it; each copy in clear a panel finds, with whose panel found it and where, as the editor names a paragraph or as a workbook's sheet position and row number do, never as a sheet's name; each upload, with the label read from the file and the base label it got, and, for a file that came in a sealed copy, the document label bound to the copy; each export of a sealed copy, with who exported it and the document label it carries, and each export refused, with its reason; each save that lowers a label or removes a protected portion, with who took part in the editing session; each change of a clearance, with the administrator who made it; each editing session ended because someone may no longer open the document; and each stored file served that no longer matches its signature, holds none, or holds a Sensitivity Label Information part. Entries are only ever added, and never hold a portion's text.
 _Avoid_: audit trail, history, log (for the concept)
 
 **Envelope**:
@@ -139,7 +139,7 @@ A protected portion created before encryption existed, whose text sits in clear 
 _Avoid_: legacy portion, clear portion
 
 **Copy in clear**:
-All or part of the text of a protected portion whose label is more restrictive than the base label, found in the unprotected content of the portion's own document, where it is stored in clear for anyone who may open the document.
+All or part of the text of a protected portion whose label is more restrictive than the base label, found in the unprotected content of the portion's own document, in a paragraph of a text document or across the cells of one row of a workbook's sheet, where it is stored in clear for anyone who may open the document.
 _Avoid_: leak, leaked text, duplicate, unencrypted portion
 
 ### People and access
