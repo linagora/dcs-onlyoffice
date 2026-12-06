@@ -28,7 +28,8 @@ export interface PortalConfig {
   // answers 404.
   sealedCopyExport: boolean;
   // Whether the labelling panel, its bubble and the portion pages refuse to
-  // copy a protected portion's text out; the editor's configuration tells the
+  // copy a protected portion's text out, and whether the panel looks in a text
+  // document for copies in clear of it; the editor's configuration tells the
   // panel, and the portion page tells its script.
   copyGuard: boolean;
   documentsDirectory: string;
@@ -113,7 +114,8 @@ function readSealedCopyExport(env: NodeJS.ProcessEnv): boolean {
 }
 
 // Unset or empty, the guard is on: it is the default, and a deployment whose
-// people must be able to copy portions' text turns it off.
+// people must be able to copy portions' text, and need no warning of a copy in
+// clear, turns it off.
 function readCopyGuard(env: NodeJS.ProcessEnv): boolean {
   const setting = env.COPY_GUARD || 'true';
   if (setting !== 'true' && setting !== 'false') {

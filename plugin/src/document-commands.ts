@@ -1,4 +1,7 @@
 import type {
+  BodyParagraph,
+  BodyParagraphsReading,
+  BodyParagraphsScope,
   CommandScope,
   ControlSnapshot,
   DocumentSnapshot,
@@ -16,8 +19,10 @@ import type {
   ApiCustomXmlPart,
   ApiDocumentContent,
   ApiDocumentElement,
+  ApiElements,
   ApiParagraph,
   ApiSection,
+  ApiTable,
   HeaderFooterType,
   InternalParagraphElement,
   OfficeApi,
@@ -28,7 +33,88 @@ import type {
 // and `Asc.scope`.
 
 declare const Api: OfficeApi;
-declare const Asc: { scope: CommandScope };
+declare const Asc: { scope: CommandScope & BodyParagraphsScope };
+
+// The paragraphs of the body, and of the tables in it, that no portion holds,
+// in document order, where the panel looks for the text of the portions it
+// watches: the editor's handle on each, which names it again, and its plain
+// text, without the list numbering, which is formatting. A portion's block is
+// left out, and any other content control looked into. The paragraph that
+// `Asc.scope.select` names by its handle is selected as the command goes, and
+// the answer says whether it was found.
+// Whatever the editor's version lacks must not leave the panel without an
+// answer, which would hold up its other commands: the answer is null then.
+export function readBodyParagraphsCommand(): BodyParagraphsReading | null {
+  const wanted = Asc.scope.select;
+  const paragraphs: BodyParagraph[] = [];
+  const known = new Set<string>();
+  const wantedParagraphs: ApiParagraph[] = [];
+
+  const isParagraph = (element: ApiDocumentElement | null): element is ApiParagraph => element?.GetClassType() === 'paragraph';
+  const isTable = (element: ApiDocumentElement | null): element is ApiTable => element?.GetClassType() === 'table';
+  const isBlock = (element: ApiDocumentElement | null): element is ApiBlockLvlSdt => element?.GetClassType() === 'blockLvlSdt';
+  // A portion's block names the portion and its label in its tag, which is
+  // JSON, as other tools' tags may not be: the same test as the panel's
+  // parsePortionTag, which a command cannot import.
+  const holdsPortion = (block: ApiBlockLvlSdt): boolean => {
+    try {
+      const tag: unknown = JSON.parse(block.GetTag());
+      return (
+        typeof tag === 'object' &&
+        tag !== null &&
+        'v' in tag &&
+        tag.v === 1 &&
+        'id' in tag &&
+        typeof tag.id === 'string' &&
+        'label' in tag &&
+        typeof tag.label === 'string'
+      );
+    } catch (error: unknown) {
+      if (error instanceof SyntaxError) {
+        return false;
+      }
+      throw error;
+    }
+  };
+  const readElements = (content: ApiElements): void => {
+    for (let position = 0; position < content.GetElementsCount(); position += 1) {
+      const element = content.GetElement(position);
+      if (isParagraph(element)) {
+        const id = element.GetInternalId();
+        // A merged cell may give its content twice.
+        if (!known.has(id)) {
+          known.add(id);
+          paragraphs.push({ id, text: element.GetText({ Numbering: false, NewLineSeparator: '\n' }) });
+          if (id === wanted) {
+            wantedParagraphs.push(element);
+          }
+        }
+      } else if (isTable(element)) {
+        for (let rowPosition = 0; rowPosition < element.GetRowsCount(); rowPosition += 1) {
+          const row = element.GetRow(rowPosition);
+          for (let cellPosition = 0; row !== null && cellPosition < row.GetCellsCount(); cellPosition += 1) {
+            const cell = row.GetCell(cellPosition);
+            if (cell !== null) {
+              readElements(cell.GetContent());
+            }
+          }
+        }
+      } else if (isBlock(element) && !holdsPortion(element)) {
+        readElements(element.GetContent());
+      }
+    }
+  };
+
+  try {
+    readElements(Api.GetDocument());
+    const range = wantedParagraphs[0]?.GetRange() ?? null;
+    range?.Select();
+    return { paragraphs, selected: range !== null };
+  } catch {
+    // The panel says that the editor gave no usable answer.
+    return null;
+  }
+}
 
 // The whole paragraphs of the body that the selection touches, or the one
 // that holds the cursor, with their plain text, which the panel protects. A

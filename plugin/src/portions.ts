@@ -1,4 +1,6 @@
 import type {
+  BodyParagraphsReading,
+  BodyParagraphsScope,
   ControlSnapshot,
   DocumentLabelScope,
   DocumentSnapshot,
@@ -13,7 +15,7 @@ import type {
   SheetSnapshot,
   WriteOutcome,
 } from './commands.ts';
-import { readDocumentCommand, readParagraphsCommand, writeLabellingCommand } from './document-commands.ts';
+import { readBodyParagraphsCommand, readDocumentCommand, readParagraphsCommand, writeLabellingCommand } from './document-commands.ts';
 import type { EnvelopeClient } from './envelopes.ts';
 import { messages } from './messages.ts';
 import { callEditorMethod, type EditorType, runCommand } from './onlyoffice.ts';
@@ -39,8 +41,8 @@ import {
 // write them, what the page marking the document shows is, whether it inserts
 // protected portions and changes and deletes them, how it reads the selected
 // content it protects, how it selects a portion's placeholder and learns which
-// one holds the selection, and what the editor does to the panel as the
-// document loads.
+// one holds the selection, whether it looks for copies in clear of portions'
+// texts, and what the editor does to the panel as the document loads.
 export const EDITORS: Readonly<
   Record<
     EditorType,
@@ -62,6 +64,10 @@ export const EDITORS: Readonly<
       // of the selection, where the editor tells it through no event of its
       // own; null where it does.
       readActivePortion: (() => Promise<string | null>) | null;
+      // Reads the paragraphs of the document's own content, where a copy in
+      // clear of a portion's text may stand, and selects one of them when
+      // asked to; null where the panel does not look for copies in clear.
+      readBodyParagraphs: (() => BodyParagraphsReading | null) | null;
       // Whether the editor may put its own settings in the panel's place, of
       // its own accord, as the document loads.
       hidesPanelOnLoad: boolean;
@@ -82,6 +88,7 @@ export const EDITORS: Readonly<
       await callEditorMethod('SelectContentControl', [portion.internalId]);
     },
     readActivePortion: null,
+    readBodyParagraphs: readBodyParagraphsCommand,
     hidesPanelOnLoad: false,
     insertionHint: messages.insertionHint,
   },
@@ -102,6 +109,8 @@ export const EDITORS: Readonly<
       }
     },
     readActivePortion: async () => runCommand(placeholderAtActiveCellCommand, {}, false, (result) => (typeof result === 'string' ? result : null)),
+    // A workbook's cells are not looked into yet.
+    readBodyParagraphs: null,
     // As it finishes loading a workbook, the spreadsheet editor shows its
     // cell settings, without telling the panel, when the panel is open by
     // then and the browser remembers the side menu open, as it does once the
@@ -271,6 +280,28 @@ export async function readSelection(editor: EditorType): Promise<SelectionReadin
   const scope = { cellLimit: PORTION_TEXT_LIMIT } satisfies SelectionReadingScope;
   const reading = await runCommand(command, scope, false, parseSelectionReading);
   return reading?.status === 'read' && exceedsPortionTextLimit(textOfSelection(reading.content)) ? { status: 'refused', reason: 'too-large' } : reading;
+}
+
+// Reads the paragraphs of the document's own content, in document order, where
+// a copy in clear of a portion's text may stand; the one named by its handle,
+// `select`, is selected too, which the answer says. null when the editor has
+// none to read, or did not answer as expected.
+export async function readBodyParagraphs(editor: EditorType, select: string | null): Promise<BodyParagraphsReading | null> {
+  const command = EDITORS[editor].readBodyParagraphs;
+  const scope = { select } satisfies BodyParagraphsScope;
+  return command === null ? null : runCommand(command, scope, false, parseBodyParagraphs);
+}
+
+function parseBodyParagraphs(result: unknown): BodyParagraphsReading | null {
+  if (typeof result !== 'object' || result === null || !('paragraphs' in result) || !Array.isArray(result.paragraphs) || !('selected' in result)) {
+    return null;
+  }
+  const paragraphs = result.paragraphs.flatMap((paragraph: unknown) =>
+    typeof paragraph === 'object' && paragraph !== null && 'id' in paragraph && typeof paragraph.id === 'string' && 'text' in paragraph && typeof paragraph.text === 'string'
+      ? [{ id: paragraph.id, text: paragraph.text }]
+      : [],
+  );
+  return { paragraphs, selected: result.selected === true };
 }
 
 // The text of selected content, as its portion holds it. Paragraphs are

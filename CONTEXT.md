@@ -73,7 +73,7 @@ The page of the portal that shows the text of one protected portion of a stored 
 _Avoid_: viewer, reading page
 
 **Copy guard**:
-The refusal, in the labelling panel, the bubble and the portion pages, to let a copy, a cut or a drag take a protected portion's text out of the page. A courtesy of those pages, not an access control: whoever reads a portion can still retype or photograph it.
+The refusal, in the labelling panel, the bubble and the portion pages, to let a copy, a cut or a drag take a protected portion's text out of the page, and the panel's search for copies in clear. A courtesy of those pages, not an access control: whoever reads a portion can still retype or photograph it.
 _Avoid_: copy protection, DLP
 
 **Portion label**:
@@ -137,6 +137,10 @@ _Avoid_: document envelope, ZTDF export, TDF file
 **Unencrypted portion**:
 A protected portion created before encryption existed, whose text sits in clear in the file; it can still be read, but no longer created.
 _Avoid_: legacy portion, clear portion
+
+**Copy in clear**:
+All or part of the text of a protected portion whose label is more restrictive than the base label, found in the unprotected content of the portion's own document, where it is stored in clear for anyone who may open the document.
+_Avoid_: leak, leaked text, duplicate, unencrypted portion
 
 ### People and access
 

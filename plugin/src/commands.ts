@@ -146,6 +146,26 @@ export interface SelectionScope {
   rangeTitle: string;
 }
 
+// A paragraph of a text document's body, or of a table in it, that no portion
+// holds: the editor's handle on it, which names it again, and its plain text.
+export interface BodyParagraph {
+  id: string;
+  text: string;
+}
+
+// What reading the body's paragraphs takes: the handle of the one to select,
+// null to select none.
+export interface BodyParagraphsScope {
+  select: string | null;
+}
+
+// What reading the body's paragraphs gives: the paragraphs, in document order,
+// and whether the one to select was found and selected.
+export interface BodyParagraphsReading {
+  paragraphs: BodyParagraph[];
+  selected: boolean;
+}
+
 // What a command that writes gives: whether it wrote, or that the content to
 // protect changed since the panel read it, or, in a workbook, that it refused
 // selected cells that hold a value, a formula, a merge or a portion, or that

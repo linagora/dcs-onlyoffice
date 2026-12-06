@@ -636,9 +636,10 @@ export async function addFootnote(frame: Frame, position: number, text: string):
 }
 
 // Inserts a table of fictional cells among a text document's body elements,
-// bypassing the panel, as a co-author does in the editor.
-export async function insertTable(frame: Frame, position: number): Promise<void> {
-  await actOnTextDocument(frame, { kind: 'table', position });
+// bypassing the panel, as a co-author does in the editor. Its first cell
+// holds the text given.
+export async function insertTable(frame: Frame, position: number, firstCell = 'Fictional cell'): Promise<void> {
+  await actOnTextDocument(frame, { kind: 'table', position, firstCell });
 }
 
 // Adds text at the end of a paragraph of a text document's body, bypassing
@@ -663,7 +664,7 @@ type TextDocumentAction =
   | { kind: 'selection'; first: number; last: number }
   | { kind: 'selection-until'; first: number; next: number }
   | { kind: 'footnote'; position: number; text: string }
-  | { kind: 'table'; position: number }
+  | { kind: 'table'; position: number; firstCell: string }
   | { kind: 'addition'; position: number; text: string }
   | { kind: 'comment'; position: number; comment: string }
   | { kind: 'tracking'; track: boolean };
@@ -698,7 +699,7 @@ async function actOnTextDocument(frame: Frame, action: TextDocumentAction): Prom
                 document.AddFootnote()?.GetElement(0).AddText(requested.text);
               } else if (requested.kind === 'table') {
                 const table = Api.CreateTable(2, 2);
-                table.GetCell(0, 0).GetContent().GetElement(0).AddText('Fictional cell');
+                table.GetCell(0, 0).GetContent().GetElement(0).AddText(requested.firstCell);
                 document.AddElement(requested.position, table);
               } else if (requested.kind === 'addition') {
                 document.GetElement(requested.position).AddText(requested.text);

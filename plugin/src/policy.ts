@@ -197,6 +197,9 @@ export function base64urlBytes(text: string): Uint8Array<ArrayBuffer> | null {
 export interface DocumentLabel {
   label: LabelView;
   moreRestrictivePortions: boolean;
+  // Which of the portion label codes it was computed from are more
+  // restrictive than the base label, each once.
+  moreRestrictiveLabels: string[];
   xml: string;
 }
 
@@ -218,19 +221,33 @@ export async function fetchDocumentLabel(request: DocumentLabelRequest, packageK
     { base: request.baseLabelCode, portions: request.portionLabelCodes, packageKind },
     'The policy service could not compute the document label',
   );
+  if (typeof body !== 'object' || body === null) {
+    throw new Error('Unexpected document label answer');
+  }
+  // A policy service older than the panel, as during an upgrade, names no
+  // label: the document label stands, and the panel looks for no copy in clear.
+  const moreRestrictiveLabels = 'moreRestrictiveLabels' in body ? body.moreRestrictiveLabels : [];
   if (
-    typeof body !== 'object' ||
-    body === null ||
     !('label' in body) ||
     !isLabelView(body.label) ||
     !('xml' in body) ||
     typeof body.xml !== 'string' ||
     !('moreRestrictivePortions' in body) ||
-    typeof body.moreRestrictivePortions !== 'boolean'
+    typeof body.moreRestrictivePortions !== 'boolean' ||
+    !isStringList(moreRestrictiveLabels)
   ) {
     throw new Error('Unexpected document label answer');
   }
-  return { label: body.label, moreRestrictivePortions: body.moreRestrictivePortions, xml: body.xml };
+  return {
+    label: body.label,
+    moreRestrictivePortions: body.moreRestrictivePortions,
+    moreRestrictiveLabels,
+    xml: body.xml,
+  };
+}
+
+function isStringList(value: unknown): value is string[] {
+  return Array.isArray(value) && value.every((item: unknown) => typeof item === 'string');
 }
 
 export interface LockHolder {

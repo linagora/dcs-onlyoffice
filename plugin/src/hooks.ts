@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'preact/hooks';
 import type { BubbleContent } from './bubble-channel.ts';
 import { PortionBubble } from './bubble.ts';
+import { type CopyInClear, findCopiesInClear, sameCopies, type WatchedText } from './copies.ts';
 import { describeError, logProblem } from './log.ts';
 import { messages } from './messages.ts';
 import {
@@ -36,6 +37,7 @@ import {
   nextVersion,
   type OtherLabels,
   parsePortionTag,
+  readBodyParagraphs,
   readDocumentState,
   showsPageMarkingOf,
   type StoredPortion,
@@ -229,6 +231,16 @@ export function useDocumentState(pluginReady: Promise<PluginInfo>): DocumentStat
   return { state, activePortionId, selectionChanges, rereadProblem, refresh };
 }
 
+// What the policy service gave of the document label.
+export interface DocumentLabelView {
+  label: LabelView | null;
+  // Which of the portions' label codes are more restrictive than the base
+  // label, as the document label was computed.
+  moreRestrictiveLabels: ReadonlySet<string>;
+}
+
+const NO_DOCUMENT_LABEL: DocumentLabelView = { label: null, moreRestrictiveLabels: new Set() };
+
 // The document label computed from the document's content. Two authors
 // inserting at the same moment each write a document label that misses the
 // other's portion, and the last writer wins: whoever may write and notices
@@ -242,8 +254,8 @@ export function useDocumentLabel(
   stored: Pick<DocumentState, 'documentLabelCode' | 'pageMarking' | 'cellBeingEdited'> | null,
   canWrite: boolean,
   editor: EditorType | null,
-): LabelView | null {
-  const [label, setLabel] = useState<LabelView | null>(null);
+): DocumentLabelView {
+  const [view, setView] = useState<DocumentLabelView>(NO_DOCUMENT_LABEL);
   useEffect(() => {
     if (request === null) {
       return;
@@ -256,7 +268,12 @@ export function useDocumentLabel(
       if (cancelled) {
         return;
       }
-      setLabel(computed.label);
+      const moreRestrictiveLabels = new Set(computed.moreRestrictiveLabels);
+      // The same labels keep their set, so that what depends on it holds still.
+      setView((previous) => ({
+        label: computed.label,
+        moreRestrictiveLabels: sameCodes(previous.moreRestrictiveLabels, moreRestrictiveLabels) ? previous.moreRestrictiveLabels : moreRestrictiveLabels,
+      }));
       const storedLabelCode = stored?.documentLabelCode ?? null;
       const pageMarking = stored?.pageMarking ?? null;
       const staleMarking = !showsPageMarkingOf(pageMarking, computed.label);
@@ -268,14 +285,14 @@ export function useDocumentLabel(
     compute().catch((error: unknown) => {
       logProblem('Computing the document label', error);
       if (!cancelled) {
-        setLabel(null);
+        setView(NO_DOCUMENT_LABEL);
       }
     });
     return () => {
       cancelled = true;
     };
   }, [request, stored, canWrite, editor]);
-  return label;
+  return view;
 }
 
 // The portal's page around a workbook's editor shows its document label above
@@ -335,6 +352,92 @@ export function usePortionReadings(portions: StoredPortion[], reader: PortionRea
     };
   }, [portions, reader, attempt, unreadable]);
   return readings;
+}
+
+export interface CopiesInClearView {
+  copies: readonly CopyInClear[];
+  // Selects the paragraph that holds a copy, in the document.
+  show: (copy: CopyInClear) => Promise<void>;
+}
+
+const NO_COPIES: readonly CopyInClear[] = [];
+
+// The copies in clear of the watched portions' texts that the document's own
+// content holds, looked for again as often as the document is reread: a copy
+// goes once it is removed. The content stays in the panel, which reads it
+// only while it watches a text, and only in an editor that has some to read.
+// `editor` is null while the panel does not look for copies in clear.
+export function useCopiesInClear(editor: EditorType | null, watched: readonly WatchedText[]): CopiesInClearView {
+  const [copies, setCopies] = useState<readonly CopyInClear[]>(NO_COPIES);
+  // The watched texts come anew at each reread of the portions: the search
+  // compares with the latest, and does not start again for them, which would
+  // ask the editor for its whole content once more each time.
+  const latestWatched = useRef(watched);
+  latestWatched.current = watched;
+  // A reading that the editor is slow to answer is not asked again, even by a
+  // search started since, so that readings never pile up among the panel's
+  // other commands.
+  const reading = useRef(false);
+  const watching = watched.length > 0;
+
+  const keep = useCallback((found: CopyInClear[]): void => {
+    setCopies((previous) => (sameCopies(previous, found) ? previous : found));
+  }, []);
+
+  useEffect(() => {
+    if (editor === null || EDITORS[editor].readBodyParagraphs === null || !watching) {
+      setCopies(NO_COPIES);
+      return;
+    }
+    let cancelled = false;
+    const look = async (): Promise<void> => {
+      if (reading.current) {
+        return;
+      }
+      reading.current = true;
+      try {
+        const body = await readBodyParagraphs(editor, null);
+        if (body === null) {
+          throw new Error('The editor gave no usable answer');
+        }
+        if (!cancelled) {
+          keep(findCopiesInClear(body.paragraphs, latestWatched.current));
+        }
+      } finally {
+        reading.current = false;
+      }
+    };
+    const lookInBackground = (): void => {
+      look().catch((error: unknown) => {
+        logProblem('Looking for copies in clear', error);
+      });
+    };
+    lookInBackground();
+    const timer = setInterval(lookInBackground, REFRESH_INTERVAL_MS);
+    return () => {
+      cancelled = true;
+      clearInterval(timer);
+    };
+  }, [editor, watching, keep]);
+
+  // The paragraph is looked for again by its handle as it is selected, and
+  // what that reading holds goes to the copies: a paragraph that is gone
+  // takes its copy with it.
+  const show = useCallback(
+    async (copy: CopyInClear): Promise<void> => {
+      if (editor === null) {
+        return;
+      }
+      const body = await readBodyParagraphs(editor, copy.paragraphId);
+      if (body === null) {
+        throw new Error('The editor gave no usable answer');
+      }
+      keep(findCopiesInClear(body.paragraphs, watched));
+    },
+    [editor, watched, keep],
+  );
+
+  return { copies, show };
 }
 
 const INSERT_ENTRY_ID = 'dcs-insert-portion';

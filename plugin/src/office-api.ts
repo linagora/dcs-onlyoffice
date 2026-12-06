@@ -57,11 +57,24 @@ export interface ApiTextRange {
   // Where it starts and ends among the document's characters.
   GetStartPos(): number;
   GetEndPos(): number;
+  // Selects it, in the document.
+  Select(): unknown;
 }
 
 export interface ApiTable {
   GetClassType(): 'table';
   GetInternalId(): string;
+  GetRowsCount(): number;
+  GetRow(position: number): ApiTableRow | null;
+}
+
+export interface ApiTableRow {
+  GetCellsCount(): number;
+  GetCell(position: number): ApiTableCell | null;
+}
+
+export interface ApiTableCell {
+  GetContent(): ApiDocumentContent;
 }
 
 export type ContentControlLock = 'unlocked' | 'contentLocked' | 'sdtContentLocked' | 'sdtLocked';
@@ -80,13 +93,20 @@ export interface ApiBlockLvlSdt {
   Delete(keepContent: boolean): boolean;
 }
 
-// What the document, a header, a footer or a block content control holds.
+// What the document, a header, a footer, a table's cell or a block content
+// control holds.
 export type ApiDocumentElement = ApiParagraph | ApiTable | ApiBlockLvlSdt;
 
-// The content of a block content control, a header or a footer.
-export interface ApiDocumentContent {
+// What holds elements one after the other: the document, and the content of a
+// block content control, a header, a footer or a table's cell.
+export interface ApiElements {
   GetElementsCount(): number;
   GetElement(index: number): ApiDocumentElement | null;
+}
+
+// The content of a block content control, a header, a footer or a table's
+// cell.
+export interface ApiDocumentContent extends ApiElements {
   AddElement(position: number, element: ApiBlockLvlSdt): boolean;
   Push(element: ApiBlockLvlSdt): boolean;
   RemoveElement(position: number): boolean;
@@ -121,11 +141,10 @@ export interface ApiCustomXmlParts {
   GetByNamespace(namespace: string): ApiCustomXmlPart[];
 }
 
-export interface ApiDocument {
+export interface ApiDocument extends ApiElements {
   InsertContent(content: ApiBlockLvlSdt[]): boolean;
   AddElement(position: number, element: ApiBlockLvlSdt): boolean;
   RemoveElement(position: number): boolean;
-  GetElement(index: number): ApiDocumentElement | null;
   // The selection, null when there is none.
   GetRangeBySelect(): ApiTextRange | null;
   GetCurrentParagraph(): ApiParagraph | null;
