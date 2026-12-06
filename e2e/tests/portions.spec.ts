@@ -4,6 +4,7 @@ import { openDocument, openNewDocument } from './support/documents.ts';
 import { labelOfXml } from './support/docx.ts';
 import {
   envelopeManifest,
+  envelopeManifestOf,
   envelopeWithLabelBoundByAuthority,
   envelopeWithLabelBoundByOwnKey,
   envelopeWithoutLabelAssertion,
@@ -93,8 +94,9 @@ test('an inserted portion is stored as an envelope and read back in the panel', 
     'https://demo-fr.dcs.linagora.com/attr/classification/value/diffusion-restreinte',
     'https://demo-fr.dcs.linagora.com/attr/special-handling/value/special-france',
   ]);
-  expect(manifest.assertions.map((assertion) => assertion.type)).toEqual(['handling']);
-  expect(labelOfXml(manifest.assertions[0]?.statement ?? '')).toEqual(portionLabel);
+  // The label statement's format is one the OpenTDF manifest schema lists.
+  expect(manifest.assertions.map(({ type, statementFormat }) => ({ type, statementFormat }))).toEqual([{ type: 'handling', statementFormat: 'xml-structured' }]);
+  expect(labelOfXml(manifest.assertions[0]?.statementValue ?? '')).toEqual(portionLabel);
   expect(await labelBindingOf(part.content, deploymentSetting('BINDING_SIGNING_CERTIFICATE'))).toEqual({
     header: { alg: 'ES256' },
     signedWith: true,
@@ -301,6 +303,30 @@ test('a portion sealed after a change of signing key opens without a warning in 
       { marking: SPECIAL_FRANCE, text: after, notice: null },
     ]);
   });
+});
+
+// Panels wrote the label statement in the xml format before xml-structured.
+// Readers find the label by its id and schema: such an envelope opens with its
+// label signed, as before.
+test('an envelope whose label statement is in the xml format opens with its label signed', async ({ page }) => {
+  const text = markedText('Fictional paragraph whose label statement says xml');
+  const sealed = await documentWithPortion(page, { marking: SPECIAL_FRANCE, text });
+  const documentId = await openNewDocument(page, 'exercise-northwind.docx');
+  const frame = await pluginFrame(page);
+  const labelXml = await labelXmlOf(frame, 'DEMO-FR', 'DEMO-FR:2/1.1');
+  const envelope = await envelopeWithLabelBoundByAuthority(
+    sealed.envelope,
+    labelXml,
+    async (assertion, signingInput) => labelAuthoritySignature(frame, assertion, signingInput),
+    { format: 'xml' },
+  );
+  await insertEnvelope(frame, { labelCode: 'DEMO-FR:2/1.1', labelXml, placeholder: `${SPECIAL_FRANCE} – protected portion`, envelope });
+  const saved = await savedPortion(page, documentId);
+  expect((await envelopeManifestOf(saved.envelope)).assertions.map(({ statementFormat }) => statementFormat)).toEqual(['xml']);
+
+  await openDocument(page, documentId);
+
+  await expect.poll(() => shownPortions(page)).toEqual([{ marking: SPECIAL_FRANCE, text, notice: null }]);
 });
 
 // The label authority signs a bound label without seeing the envelope: a

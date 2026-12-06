@@ -42,9 +42,10 @@ function identity(person: Person): Record<string, string> {
   };
 }
 
-// The label assertion the panel puts in an envelope.
-function labelAssertion(labelXml: string): Assertion {
-  return { id: 'portion-label', type: 'handling', scope: 'tdo', appliesToState: 'unencrypted', statement: { format: 'xml', schema: LABEL_SCHEMA, value: labelXml } };
+// The label assertion the panel puts in an envelope, in the statement format
+// it writes, xml-structured, or in xml, which panels wrote before.
+function labelAssertion(labelXml: string, format: 'xml-structured' | 'xml' = 'xml-structured'): Assertion {
+  return { id: 'portion-label', type: 'handling', scope: 'tdo', appliesToState: 'unencrypted', statement: { format, schema: LABEL_SCHEMA, value: labelXml } };
 }
 
 // RFC 8785 for the JSON an assertion holds, objects and strings: members in
@@ -152,17 +153,21 @@ describe('the signature of portion label assertions', () => {
     return service.inject({ method: 'POST', url: '/labels/assertion-signature', headers: person === null ? {} : identity(person), payload: body });
   }
 
-  it('signs the binding of a label its originator may read, with the binding key, as an ES256 JWS', async () => {
-    const assertion = labelAssertion(await labelXmlFor(ALICE, SPECIAL_FRANCE));
-    const signingInput = signingInputOf(assertion);
+  // In xml-structured, as the panel writes it, or in xml, as a panel opened
+  // before xml-structured still does.
+  it('signs the binding of a label its originator may read, with the binding key, as an ES256 JWS, in either statement format', async () => {
+    for (const format of ['xml-structured', 'xml'] as const) {
+      const assertion = labelAssertion(await labelXmlFor(ALICE, SPECIAL_FRANCE), format);
+      const signingInput = signingInputOf(assertion);
 
-    const response = await askSignature(ALICE, { assertion, signingInput });
+      const response = await askSignature(ALICE, { assertion, signingInput });
 
-    assert.equal(response.statusCode, 200);
-    const signature = Buffer.from(response.json<{ signature: string }>().signature, 'base64url');
-    // R || S, 32 bytes each (RFC 7518, section 3.4).
-    assert.equal(signature.length, 64);
-    assert.ok(verify('sha256', Buffer.from(signingInput), { key: certificate, dsaEncoding: 'ieee-p1363' }, signature));
+      assert.equal(response.statusCode, 200, format);
+      const signature = Buffer.from(response.json<{ signature: string }>().signature, 'base64url');
+      // R || S, 32 bytes each (RFC 7518, section 3.4).
+      assert.equal(signature.length, 64, format);
+      assert.ok(verify('sha256', Buffer.from(signingInput), { key: certificate, dsaEncoding: 'ieee-p1363' }, signature), format);
+    }
   });
 
   it("gives the public key of the binding key's certificate, alone without previous signing certificates", async () => {
@@ -185,9 +190,11 @@ describe('the signature of portion label assertions', () => {
   it('refuses a payload that does not hash the assertion, or that holds anything else', async () => {
     const assertion = labelAssertion(await labelXmlFor(ALICE, SPECIAL_FRANCE));
     const otherLabel = labelAssertion(await labelXmlFor(ALICE, DIFFUSION_RESTREINTE));
+    const otherFormat = labelAssertion(assertion.statement.value, 'xml');
     const signingInputs = [
-      // Hashed for another label.
+      // Hashed for another label, or for the same label in the other format.
       signingInputOf(otherLabel),
+      signingInputOf(otherFormat),
       // An assertionSig without the aggregate hash, or ending with another hash.
       signingInputOf(assertion, { aggregateHash: Buffer.alloc(0) }),
       signingInputOf(assertion, { change: ({ assertionHash }) => ({ assertionHash, assertionSig: randomBytes(64).toString('base64') }) }),
@@ -200,6 +207,9 @@ describe('the signature of portion label assertions', () => {
       const response = await askSignature(ALICE, { assertion, signingInput });
       assert.equal(response.statusCode, 422, signingInput);
     }
+    // The other way round: an assertion in xml, hashed in xml-structured.
+    const response = await askSignature(ALICE, { assertion: otherFormat, signingInput: signingInputOf(assertion) });
+    assert.equal(response.statusCode, 422);
   });
 
   it('refuses any assertion but the portion label one, as the panel writes it', async () => {
@@ -208,6 +218,8 @@ describe('the signature of portion label assertions', () => {
       { ...assertion, id: 'other-label' },
       { ...assertion, appliesToState: 'encrypted' },
       { ...assertion, statement: { ...assertion.statement, format: 'json' } },
+      { ...assertion, statement: { ...assertion.statement, format: 'json-structured' } },
+      { ...assertion, statement: { ...assertion.statement, format: 'string' } },
       { ...assertion, binding: { method: 'jws', signature: '' } },
     ];
 

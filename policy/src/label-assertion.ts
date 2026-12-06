@@ -24,11 +24,19 @@ export interface LabelAssertionOptions {
 
 // The signing input of the JWS that binds a portion's label assertion to its
 // envelope: the JWS header and payload the OpenTDF SDK writes, base64url
-// encoded, and the label's ADatP-4774 XML, which the assertion's statement holds.
+// encoded, and the label's ADatP-4774 XML, which the assertion's statement
+// holds in one of the label statement formats.
 interface SignatureRequest {
+  format: LabelStatementFormat;
   labelXml: string;
   signingInput: string;
 }
+
+// The formats of a label assertion's statement that the service signs:
+// xml-structured, which the OpenTDF manifest schema lists and the panel
+// writes, and xml, which panels opened before it still write until reloaded.
+const LABEL_STATEMENT_FORMATS = ['xml-structured', 'xml'] as const;
+type LabelStatementFormat = (typeof LABEL_STATEMENT_FORMATS)[number];
 
 // The header the OpenTDF SDK writes for an ES256 assertion binding. Any other
 // header, one naming a key above all, is refused: the reader checks the
@@ -62,7 +70,7 @@ export function registerLabelAssertions(app: FastifyInstance, options: LabelAsse
     const body = readSignatureRequest(request.body);
     if (body === null) {
       return reply.code(400).send({
-        error: `Expected { assertion: { id: "portion-label", type: "handling", scope: "tdo", appliesToState: "unencrypted", statement: { format: "xml", schema: "${LABEL_NAMESPACE}", value } }, signingInput }`,
+        error: `Expected { assertion: { id: "portion-label", type: "handling", scope: "tdo", appliesToState: "unencrypted", statement: { format: "xml-structured" or "xml", schema: "${LABEL_NAMESPACE}", value } }, signingInput }`,
       });
     }
     const refusal = signingInputRefusal(body) ?? (await options.refusalOf(request, body.labelXml));
@@ -81,6 +89,7 @@ function readSignatureRequest(body: unknown): SignatureRequest | null {
   const statement = readField(assertion, 'statement');
   const signingInput = readTextField(body, 'signingInput');
   const labelXml = readTextField(statement, 'value');
+  const format = readField(statement, 'format');
   const isLabelAssertion =
     hasExactly(body, ['assertion', 'signingInput']) &&
     hasExactly(assertion, ['id', 'type', 'scope', 'appliesToState', 'statement']) &&
@@ -89,9 +98,13 @@ function readSignatureRequest(body: unknown): SignatureRequest | null {
     readField(assertion, 'type') === 'handling' &&
     readField(assertion, 'scope') === 'tdo' &&
     readField(assertion, 'appliesToState') === 'unencrypted' &&
-    readField(statement, 'format') === 'xml' &&
     readField(statement, 'schema') === LABEL_NAMESPACE;
-  return isLabelAssertion && signingInput !== null && labelXml !== null ? { labelXml, signingInput } : null;
+  return isLabelAssertion && isLabelStatementFormat(format) && signingInput !== null && labelXml !== null ? { format, labelXml, signingInput } : null;
+}
+
+function isLabelStatementFormat(value: unknown): value is LabelStatementFormat {
+  const formats: readonly unknown[] = LABEL_STATEMENT_FORMATS;
+  return formats.includes(value);
 }
 
 // Whether a JSON object holds those fields and no other.
@@ -111,7 +124,7 @@ function signingInputRefusal(request: SignatureRequest): AssertionRefusal | null
   if (payload === null) {
     return { status: 422, error: 'Expected the signing input of an ES256 JWS whose payload holds assertionHash and assertionSig only' };
   }
-  const assertionHash = labelAssertionHash(request.labelXml);
+  const assertionHash = labelAssertionHash(request.format, request.labelXml);
   if (payload.assertionHash !== assertionHash) {
     return { status: 422, error: 'The payload does not hold the hash of the assertion' };
   }
@@ -125,10 +138,10 @@ function signingInputRefusal(request: SignatureRequest): AssertionRefusal | null
 // The SHA-256 of the assertion in its JCS form (RFC 8785), as the SDK hashes
 // it before signing: its members ordered by name, its strings as JSON writes
 // them. The binding itself is left out.
-function labelAssertionHash(labelXml: string): string {
+function labelAssertionHash(format: LabelStatementFormat, labelXml: string): string {
   const canonical =
     `{"appliesToState":"unencrypted","id":"portion-label","scope":"tdo",` +
-    `"statement":{"format":"xml","schema":${JSON.stringify(LABEL_NAMESPACE)},"value":${JSON.stringify(labelXml)}},"type":"handling"}`;
+    `"statement":{"format":${JSON.stringify(format)},"schema":${JSON.stringify(LABEL_NAMESPACE)},"value":${JSON.stringify(labelXml)}},"type":"handling"}`;
   return createHash('sha256').update(canonical, 'utf8').digest('hex');
 }
 

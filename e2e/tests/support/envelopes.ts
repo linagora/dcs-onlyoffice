@@ -8,8 +8,9 @@ const LABEL_ASSERTION_ID = 'portion-label';
 
 export interface EnvelopeAssertion {
   type: string | null;
-  // The statement's value: the portion label's XML.
-  statement: string | null;
+  statementFormat: string | null;
+  // The portion label's XML.
+  statementValue: string | null;
 }
 
 // Where the envelope's key is, and how it is wrapped.
@@ -39,7 +40,12 @@ export interface LabelBinding {
 
 // Reads the manifest of the ZTDF archive that a portion part holds.
 export async function envelopeManifest(part: PortionPart): Promise<EnvelopeManifest> {
-  const manifest = await manifestOf(await JSZip.loadAsync(Buffer.from(part.content, 'base64')));
+  return envelopeManifestOf(part.content);
+}
+
+// Reads the manifest of an envelope, as base64 ZTDF.
+export async function envelopeManifestOf(envelope: string): Promise<EnvelopeManifest> {
+  const manifest = await manifestOf(await JSZip.loadAsync(Buffer.from(envelope, 'base64')));
   const information = field(manifest, 'encryptionInformation');
   // The envelope's own access policy, base64-encoded JSON.
   const encodedZtdfPolicy = stringField(information, 'policy');
@@ -51,10 +57,10 @@ export async function envelopeManifest(part: PortionPart): Promise<EnvelopeManif
       kid: stringField(keyAccess, 'kid'),
     })),
     dataAttributes: stringsOf(arrayField(field(ztdfPolicy, 'body'), 'dataAttributes'), 'attribute'),
-    assertions: arrayField(manifest, 'assertions').map((assertion) => ({
-      type: stringField(assertion, 'type'),
-      statement: stringField(field(assertion, 'statement'), 'value'),
-    })),
+    assertions: arrayField(manifest, 'assertions').map((assertion) => {
+      const statement = field(assertion, 'statement');
+      return { type: stringField(assertion, 'type'), statementFormat: stringField(statement, 'format'), statementValue: stringField(statement, 'value') };
+    }),
   };
 }
 
@@ -93,13 +99,25 @@ export type LabelAuthoritySigner = (assertion: object, signingInput: string) => 
 // The envelope, as base64 ZTDF, whose label assertion holds another label,
 // whose binding the label authority signed, as it does for anyone the label
 // names as originator and whose clearance allows it: the label authority never
-// sees the envelope, so that this person need not be able to open it.
-export async function envelopeWithLabelBoundByAuthority(envelope: string, labelXml: string, labelAuthoritySignature: LabelAuthoritySigner): Promise<string> {
-  return relabelledEnvelope(envelope, labelXml, async (assertion, payload) => {
-    const signingInput = `${base64urlJson({ alg: 'ES256' })}.${payload}`;
-    const fields = Object.fromEntries(Object.entries(assertion).filter(([name]) => name !== 'binding'));
-    return `${signingInput}.${await labelAuthoritySignature(fields, signingInput)}`;
-  });
+// sees the envelope, so that this person need not be able to open it. The
+// statement keeps its format unless told another, such as the xml format
+// panels wrote before xml-structured.
+export async function envelopeWithLabelBoundByAuthority(
+  envelope: string,
+  labelXml: string,
+  labelAuthoritySignature: LabelAuthoritySigner,
+  { format = null }: { format?: string | null } = {},
+): Promise<string> {
+  return relabelledEnvelope(
+    envelope,
+    labelXml,
+    async (assertion, payload) => {
+      const signingInput = `${base64urlJson({ alg: 'ES256' })}.${payload}`;
+      const fields = Object.fromEntries(Object.entries(assertion).filter(([name]) => name !== 'binding'));
+      return `${signingInput}.${await labelAuthoritySignature(fields, signingInput)}`;
+    },
+    format,
+  );
 }
 
 // The envelope, as base64 ZTDF, without its label assertion, as anyone able
@@ -113,10 +131,15 @@ export async function envelopeWithoutLabelAssertion(envelope: string): Promise<s
   return zip.generateAsync({ type: 'base64' });
 }
 
-// The envelope, as base64 ZTDF, whose label assertion holds another label,
-// bound again with the JWS that `bind` gives for the assertion and the
-// binding's payload, base64url.
-async function relabelledEnvelope(envelope: string, labelXml: string, bind: (assertion: object, payload: string) => Promise<string>): Promise<string> {
+// The envelope, as base64 ZTDF, whose label assertion holds another label, in
+// another statement format when given one, bound again with the JWS that
+// `bind` gives for the assertion and the binding's payload, base64url.
+async function relabelledEnvelope(
+  envelope: string,
+  labelXml: string,
+  bind: (assertion: object, payload: string) => Promise<string>,
+  format: string | null = null,
+): Promise<string> {
   const zip = await JSZip.loadAsync(Buffer.from(envelope, 'base64'));
   const manifest = await manifestOf(zip);
   const assertion = labelAssertionOf(manifest);
@@ -124,7 +147,7 @@ async function relabelledEnvelope(envelope: string, labelXml: string, bind: (ass
   if (typeof assertion !== 'object' || assertion === null || typeof statement !== 'object' || statement === null) {
     throw new Error('The envelope holds no label assertion');
   }
-  Object.assign(statement, { value: labelXml });
+  Object.assign(statement, { value: labelXml, ...(format === null ? {} : { format }) });
   const payload = base64urlJson(bindingPayload(assertion, aggregateHashOf(manifest)));
   Object.assign(assertion, { binding: { method: 'jws', signature: await bind(assertion, payload) } });
   zip.file(MANIFEST, JSON.stringify(manifest));

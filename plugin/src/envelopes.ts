@@ -154,7 +154,8 @@ export class EnvelopeClient implements EnvelopeOpener {
       type: 'handling',
       scope: 'tdo',
       appliesToState: 'unencrypted',
-      statement: { format: 'xml', schema: LABEL_NAMESPACE, value: label.xml },
+      // A format the OpenTDF manifest schema lists for an XML statement.
+      statement: { format: 'xml-structured', schema: LABEL_NAMESPACE, value: label.xml },
     };
     // The SDK signs the binding with this key, which stands for the label
     // authority's: the policy service signs in its place.
