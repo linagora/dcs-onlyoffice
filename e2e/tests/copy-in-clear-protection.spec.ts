@@ -70,10 +70,11 @@ test('Protect turns the paragraph that holds a copy in clear into a portion unde
   await confirmation.getByRole('button', { name: 'Protect the selection' }).click();
 
   // The paragraph is a portion beside the one it copied, and the warning goes,
-  // for good: the next rereads find no copy.
+  // for good: the next rereads find no copy. The protection of existing
+  // content takes a paragraph's text with its break.
   await expect(panel.getByTestId('portion-item')).toHaveCount(2);
   await expect(panel.getByTestId('portion-marking')).toHaveText([SPECIAL_FRANCE, SPECIAL_FRANCE]);
-  await expect(panel.getByTestId('portion-text').filter({ hasText: new RegExp(`^${MOVEMENT_ORDER}$`) })).toHaveCount(1);
+  await expect(panel.getByTestId('portion-text').filter({ hasText: new RegExp(`^${MOVEMENT_ORDER}\\s*$`) })).toHaveCount(1);
   await expect(warnings).toHaveCount(0);
   await page.waitForTimeout(TWO_REREADS_MS);
   await expect(warnings).toHaveCount(0);
