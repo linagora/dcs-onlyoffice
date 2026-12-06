@@ -306,7 +306,7 @@ export async function readBodyParagraphs(
   return command === null ? null : runCommand(command, scope, false, parseBodyParagraphs);
 }
 
-export function parseBodyParagraphs(result: unknown): BodyParagraphsReading | null {
+function parseBodyParagraphs(result: unknown): BodyParagraphsReading | null {
   if (typeof result !== 'object' || result === null || !('status' in result)) {
     return null;
   }

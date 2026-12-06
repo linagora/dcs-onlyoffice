@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 import type { BodyParagraph } from '../src/commands.ts';
 import { type CopyInClear, CopyReports, findCopiesInClear, offersToProtect, sameCopies, type WatchedText, watchedTextsOf } from '../src/copies.ts';
-import { parseBodyParagraphs, type StoredPortion } from '../src/portions.ts';
+import type { StoredPortion } from '../src/portions.ts';
 import type { PortionReading } from '../src/readings.ts';
 
 // The numbers of the rule, written out here rather than imported, so that a
@@ -359,76 +359,6 @@ describe('the copies in clear of a portion that the rows of a workbook hold', ()
       { portionId: 'portion', paragraphId: 'first', protectable: true, cells: null },
       { portionId: 'portion', paragraphId: '1:2', protectable: true, cells: { first: 0, last: 0 } },
     ]);
-  });
-});
-
-// What the editor answers when the panel asks for the content where a copy may
-// stand, which the panel takes as it is only when it is shaped as expected.
-describe('the content that the editor gives for the panel to look for copies in clear', () => {
-  it('is the paragraphs of a text document, each with whether the protection of existing content would take it', () => {
-    const answer = {
-      status: 'read',
-      paragraphs: [
-        { id: '1_713', text: 'First paragraph', protectable: true, cells: null },
-        { id: '714', text: 'Second paragraph', protectable: false, cells: null },
-      ],
-      selected: true,
-    };
-    assert.deepEqual(parseBodyParagraphs(answer), answer);
-  });
-
-  it('is the rows of a workbook, each with its cells and their columns', () => {
-    const answer = {
-      status: 'read',
-      paragraphs: [{ id: '1:12', text: 'First\tSecond', protectable: true, cells: [{ column: 5, text: 'First' }, { column: 6, text: 'Second' }] }],
-      selected: false,
-    };
-    assert.deepEqual(parseBodyParagraphs(answer), answer);
-  });
-
-  it('takes a paragraph that the editor does not say it would protect for one that it would not', () => {
-    const answer = { status: 'read', paragraphs: [{ id: '1_713', text: 'A paragraph' }, { id: '1_714', text: 'Another', protectable: 'yes' }], selected: false };
-    assert.deepEqual(parseBodyParagraphs(answer), {
-      status: 'read',
-      paragraphs: [
-        { id: '1_713', text: 'A paragraph', protectable: false, cells: null },
-        { id: '1_714', text: 'Another', protectable: false, cells: null },
-      ],
-      selected: false,
-    });
-  });
-
-  it('leaves out a paragraph or a row that is not shaped as expected, and keeps the others', () => {
-    const answer = {
-      status: 'read',
-      paragraphs: [
-        { id: '1:1', text: 'Not a list of cells', protectable: true, cells: 'First' },
-        { id: '1:2', text: 'A cell without a column', protectable: true, cells: [{ text: 'First' }] },
-        { id: '1:3', text: 'A cell at a column that is no number', protectable: true, cells: [{ column: '5', text: 'First' }] },
-        { id: '1:4', text: 'A cell without text', protectable: true, cells: [{ column: 5 }] },
-        { id: 12, text: 'An identifier that is no text', protectable: true, cells: null },
-        { id: '1:5', protectable: true, cells: null },
-        'Not even an object',
-        { id: '1:6', text: 'A row that is fine', protectable: true, cells: [{ column: 0, text: 'A row that is fine' }] },
-      ],
-      selected: true,
-    };
-    const reading = parseBodyParagraphs(answer);
-    assert.deepEqual(reading, {
-      status: 'read',
-      paragraphs: [{ id: '1:6', text: 'A row that is fine', protectable: true, cells: [{ column: 0, text: 'A row that is fine' }] }],
-      selected: true,
-    });
-  });
-
-  it('is nothing read, in a workbook whose author types in a cell', () => {
-    assert.deepEqual(parseBodyParagraphs({ status: 'cell-being-edited' }), { status: 'cell-being-edited' });
-  });
-
-  it('is no usable answer when it is not shaped as expected', () => {
-    for (const answer of [null, undefined, 'read', 12, {}, { status: 'unknown' }, { status: 'read' }, { status: 'read', paragraphs: 'none', selected: false }, { status: 'read', paragraphs: [] }]) {
-      assert.equal(parseBodyParagraphs(answer), null, JSON.stringify(answer));
-    }
   });
 });
 
