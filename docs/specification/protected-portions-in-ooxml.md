@@ -56,7 +56,7 @@ It claims no conformance to ACP-240, or to any other profile of ZTDF. A ZTDF obj
 
 The key words MUST, MUST NOT, REQUIRED, SHALL, SHALL NOT, SHOULD, SHOULD NOT, RECOMMENDED, NOT RECOMMENDED, MAY and OPTIONAL in this document are to be interpreted as described in BCP 14, [RFC 2119] and [RFC 8174], when, and only when, they appear in all capitals, as shown here.
 
-Everything is normative except what is marked "Example (informative)" or "Note (informative)", Section 2 and the annexes. The examples come from files that the platform wrote; line breaks and indentation were added to them for reading, and `...` stands for key material, digests, signatures and certificates, or for repeated content.
+Everything is normative except what is marked "Example (informative)" or "Note (informative)", Section 2 and the annexes. The examples come from files that the platform's stack wrote, except the sealed copy of Section 11.2, which Annex A describes; line breaks and indentation were added to them for reading, and `...` stands for key material, digests, signatures and certificates, or for repeated content.
 
 Each requirement is addressed to a role of Section 1.7. Where a sentence describes what the reference implementation does and asks no more of another implementation, it says so.
 
@@ -276,6 +276,8 @@ A relationship's target names a part without regard to case. A reader MUST ident
 
 A package MUST NOT hold two portion parts with one `id`. What a reader does with two is not specified: the reference implementation's readers take the last one, but not in the same order. The labelling panel takes the last in the editor's order, the policy service the last in the plain sort order of the part names, and the portal the last in their numeric sort order, so that the last two differ for parts numbered 10 and above (`customXml/item10.xml` comes before `customXml/item2.xml` in the plain order).
 
+A writer MUST write the relationships parts, the Custom XML parts and the parts that hold placeholders (Section 5) as well-formed XML without a document type declaration. What a reader does with a part that is not is not specified, and the reference readers differ. The label authority skips such a part, except a Custom XML part that mentions the binding namespace, which it takes as a malformed binding (Section 10.5). The portal cannot read the labels of a file in which one of these parts is not well-formed, and keeps that document closed.
+
 ### 4.3 The root element
 
 The root element `portion` has three attributes, all required:
@@ -284,7 +286,9 @@ The root element `portion` has three attributes, all required:
 - `version`: a decimal integer, 1 for the portion's first envelope and, when a change of its text or label writes a new envelope, one more than the envelope it replaces. The labelling panel reads a missing `version` as 0 and ignores a part whose `version` is not an integer; no other reader uses it.
 - `label`: the portion label's code in clear (Section 3.1).
 
-A part that lacks `id` or `label` is no portion part. The children of the root element are `label` and `content`, in this order, in the portion namespace.
+A writer MUST give `id` and `label` a value that is not empty. What a reader does with a part that lacks one, or gives it an empty value, is not specified, and the reference readers differ: the labelling panel ignores a part that lacks `id` or `label` and accepts an empty value, the policy service ignores a part for which either is empty or lacking, and the portal's reader requires neither to be non-empty.
+
+A writer MUST write the children `label` and `content`, in this order, in the portion namespace. A reader finds each by its name (Sections 4.4 and 4.5).
 
 ### 4.4 The label element
 
@@ -443,16 +447,16 @@ A portion writer MUST write the one assertion above and no other. A reader leave
 
 `encryptionInformation` has `type` `split`, one `keyAccess` array, a `method`, the `integrityInformation` and the `policy`. A writer MUST write exactly one key access object, and set:
 
-- `url`: the platform's KAS. A reader accepts no other KAS (Section 8.2);
+- `url`: the platform's KAS, `<platform>/kas`. What a reader does with another address is in Section 8.2, step 5, and, for a sealed copy, in Section 12;
 - `protocol`: `kas`;
 - `type`: how the key is wrapped for the KAS's key. The reference stack's base key is hybrid post-quantum, `hpqt:secp384r1-mlkem1024`, so its objects are `hybrid-wrapped` and carry its `kid`, `hybrid-1`; for other keys, the SDK also writes `wrapped`, `ec-wrapped` and `mlkem-wrapped`;
-- `wrappedKey`, `encryptedMetadata`, `policyBinding` (`alg` `HS256`) and `schemaVersion` `1.0`, as [OpenTDF] defines them.
+- `wrappedKey`, `encryptedMetadata` and `policyBinding` (`alg` `HS256`), as [OpenTDF] defines them, and `schemaVersion` `1.0`, which the SDK writes and [OpenTDF] does not define (Annex B).
 
-The `method` is `AES-256-GCM`, streamable, with its `iv`. `integrityInformation` has a `rootSignature` whose `alg` is `HS256`, `segmentHashAlg` `GMAC`, the `segments` with their `hash`, `segmentSize` and `encryptedSegmentSize`, and the defaults `segmentSizeDefault` 1048576 and `encryptedSegmentSizeDefault` 1048604. A segment's `hash` is base64. A reader does not check these members itself: the SDK checks `integrityInformation` while it decrypts, and fails the opening when it does not match.
+The `method` is `AES-256-GCM`, streamable, with its `iv`. `integrityInformation` has a `rootSignature` whose `alg` is `HS256`, `segmentHashAlg` `GMAC`, the `segments`, and the defaults `segmentSizeDefault` 1048576 and `encryptedSegmentSizeDefault` 1048604. A segment has its `hash`, in base64, and its `segmentSize` and `encryptedSegmentSize`, each of which the SDK leaves out when it equals its default. A reader does not check these members itself: the SDK checks `integrityInformation` while it decrypts, and fails the opening when it does not match.
 
 ### 7.4 The policy and the envelope attributes
 
-`encryptionInformation.policy` is the base64 of a JSON object `{"uuid":"<UUID>","body":{"dataAttributes":[{"attribute":"<value>"}, ...],"dissem":[]}}`. The `attribute` values are the attribute values of the portion label (Section 3.4), informative categories aside: they are the envelope attributes. Nobody can change them without the envelope's key: the KAS checks the policy against its binding, in the key access object, before it releases the key.
+`encryptionInformation.policy` is the base64 of a JSON object `{"uuid":"<UUID>","body":{"dataAttributes":[{"attribute":"<value>"}, ...],"dissem":[]}}`. The `attribute` values are the attribute values of the portion label (Section 3.4), informative categories aside: they are the envelope attributes. Nobody can change them without the envelope's key: the KAS checks the policy against its binding, in the key access object, before it releases the key ([OpenTDF], key access object).
 
 A reader reads the envelope attributes from `body.dataAttributes[].attribute`. When the policy cannot be decoded and read, or an `attribute` is not a string, the envelope is damaged.
 
@@ -532,6 +536,8 @@ The binding of the label assertion is a JWS in compact serialization ([RFC 7515]
 - `assertionSig` is the base64 of the segment hashes of the envelope, each decoded from the base64 of `integrityInformation.segments[].hash` and all in order, followed by the 32 bytes of the assertion hash. With the single segment of a portion, it is that segment's hash and the assertion hash. A reader recomputes it from the manifest: it binds the assertion to this envelope;
 - the signature is that of ECDSA with the curve P-256 and SHA-256, over the ASCII bytes `<header>.<payload>` with the header and payload as written, in the form of [RFC 7518] section 3.4: the 64 bytes R followed by S, in base64url, with no DER structure.
 
+*Note (informative).* The OpenTDF SDK that the reference implementation vendors, 0.21.0-hybrid.1, checks the ES256 signature of an assertion's binding (step 6 of Section 8.2) as a DER structure, where this section has R followed by S. The reference reader therefore converts the 64 bytes to DER before it hands the signature to the SDK; its source says that the SDK takes R followed by S from version 0.22.0 (web-sdk#987), which makes the conversion unnecessary. The reference reader checks the signature itself, in step 4 of Section 8.2, on the 64 bytes.
+
 *Example (informative): the header and the payload of the binding of Section 7.5, decoded.*
 
 ```text
@@ -556,8 +562,8 @@ A portion reader reads each portion with one of these outcomes:
 
 - **unavailable**: the portion has no part, or no readable content (Section 4.5);
 - **unencrypted**: the content is an unencrypted portion (Section 8.5);
-- **damaged**: the envelope is not valid base64, its binding is not accepted (Section 8.2, step 3), its policy cannot be read, or the SDK finds it invalid, altered or undecryptable; the reader does not try again until the envelope changes;
-- **failed**: a service the reader needs did not answer; the reader may try again later (Section 8.6);
+- **damaged**: the envelope is not valid base64, its binding is not accepted (Section 8.2, step 3), its policy cannot be read, or the SDK raises one of its errors for an envelope that is invalid, altered or undecryptable: `InvalidFileError`, `IntegrityError` and `DecryptError`, the last two being kinds of the first, as is `UnsafeUrlError`, which the SDK raises when none of the key access objects of a split names a KAS that the reader allows (Section 8.2, step 5); the reader does not try again until the envelope changes;
+- **failed**: a service the reader needs did not answer, a request outlasted its limit, or the SDK raised any other error, which the reader does not count as damage; the reader may try again later (Section 8.6);
 - **denied**: the KAS did not give the key: the person's clearance does not allow the label;
 - **refused**: the label that the reader would show does not give the envelope attributes (Section 8.3);
 - **opened**: the reader has the text, and the label to show with it (Section 8.3), with its warnings (Section 8.4).
@@ -572,7 +578,7 @@ A reader MUST read an encrypted portion in this order, and a step that fails end
 2. **The manifest.** Read the manifest, without asking the KAS for anything. Find the portion label assertion (Section 7.5).
 3. **The header.** When the assertion exists, the first segment of its `binding.signature`, decoded from base64url, MUST be exactly `{"alg":"ES256"}` or exactly `{"alg":"HS256"}`. Any other header, an assertion with no binding, or a signature that is not a string, makes the envelope damaged. A reader MUST NOT go further: the SDK would verify a binding with the key that a header names.
 4. **The label authority's keys.** For an ES256 header, check the signature (Section 7.6) with each of the label authority's keys, in the order that Section 9.1 gives them. The first key that verifies it is the verifying key, and the binding is **label-authority**. When no key verifies, and the reader had held those keys since an earlier reading, it asks the label authority for its keys again, once, unless another reading did since: the label authority may have changed its key; with no verifying key, the binding is **unverified**. An HS256 header gives the binding **envelope-key**. An envelope with no label assertion has no bound label, and its binding is envelope-key too.
-5. **The key.** Ask the platform's KAS for the key. A reader accepts the platform's KAS and no other, whatever the key access object says: an envelope that names another KAS is not opened. How the reader authenticates itself to the KAS is not specified; the reference reader sends the SDK's calls through the portal's relay, which adds the person's token ([ADR 0001](../adr/0001-opentdf-calls-through-a-portal-relay.md)). The KAS decides on the envelope attributes with the person's clearance: when it refuses, the outcome is denied.
+5. **The key.** Ask the platform's KAS for the key. A reader MUST NOT send a key request to an origin other than the platform's: it allows the SDK the platform's KAS and no other. The reference SDK compares origins only, not paths. It leaves out the key access objects whose origin is not the platform's and goes on with those that remain, so that an envelope with a key access object for the platform and another for a different origin opens; it raises an error, which makes the envelope damaged (Section 8.1), only when a split of the key (the key access objects that share a `sid`, or all of them when none has one) is left with none. Section 7.3 therefore asks writers for more than the reference reader checks. A sealed copy gets a stricter check, before any key request (Section 12). How the reader authenticates itself to the KAS is not specified; the reference reader sends the SDK's calls through the portal's relay, which adds the person's token ([ADR 0001](../adr/0001-opentdf-calls-through-a-portal-relay.md)). The KAS decides on the envelope attributes with the person's clearance: when it refuses, the outcome is denied.
 6. **The assertions.** Once the SDK has the key, it checks the binding of each assertion (Section 7.6): that `assertionHash` is the hash of the assertion, that `assertionSig` is made of the segment hashes and that hash, and the JWS signature. For the label assertion of a label-authority binding, the signature is checked with the key that verified it in step 4; for an envelope-key binding, under the envelope's own key. For an unverified binding, the reader tells the SDK to skip the checks of the assertions: the integrity information of the envelope is checked all the same. A failure makes the envelope damaged.
 7. **The attributes.** Read the envelope attributes (Section 7.4).
 8. **The label.** Check the label to show (Section 8.3). The outcome is refused, or opened with the text.
@@ -589,11 +595,13 @@ The labels **agree** when the bound label exists and the portion's code in clear
 
 The label to show with an opened portion is:
 
-- when there is no bound label, the label in clear that was checked, with the warning "bound label unreadable";
+- when there is no bound label, the label in clear that was checked, with the warning "The label bound to this portion's envelope cannot be read.";
 - when the labels agree, the label in clear, which is the bound label;
-- otherwise, the bound label, with the warning "labels differ".
+- otherwise, the bound label, with the warning "The label in clear does not match the label bound to this portion's envelope, shown above."
 
-When a portion is not opened, the reader shows its label in clear.
+These are the words of the reference panel in English, which also words them in French; Section 8.4 gives the third warning.
+
+A portion that is neither opened nor refused, that is, one that is denied, damaged, failed or not yet read, shows its label in clear, without a warning, since it has no bound label to compare it with. A refused portion shows no label, as above.
 
 ### 8.4 Warnings
 
@@ -601,9 +609,9 @@ A reader MUST warn the person of each of these, in the place where it shows the 
 
 - **the bound label cannot be read**: there is none, or it designates no valid label;
 - **the labels differ**: the labels in clear and the bound label do not agree (Section 8.3);
-- **the label authority did not sign the bound label**: its binding is envelope-key or unverified. Anyone able to read the portion could have bound another label with the same attribute values under the envelope's key, and anyone able to edit the file could have bound one with a key of their own.
+- **the label authority did not sign the bound label**: its binding is envelope-key or unverified. Anyone able to read the portion could have bound another label with the same attribute values under the envelope's key, and anyone able to edit the file could have bound one with a key of their own. The reference panel says "The label authority did not sign the label bound to this portion's envelope."
 
-The third warning goes with the second when both apply, or alone when the labels agree. When the bound label cannot be read, the reader gives the first warning alone.
+The third warning goes with the second when both apply, or alone when the labels agree; the reference panel puts the second first and separates them with a space. When the bound label cannot be read, the reader gives the first warning alone.
 
 *Note (informative).* The reference panel lets an author change or delete a portion only when the labels agree, and the portion is not locked by another author.
 
@@ -613,7 +621,7 @@ A reader MAY show the text of an unencrypted portion. It MUST then warn the pers
 
 ### 8.6 Failures
 
-*Note (informative).* The reference reader treats the unreachable KAS, policy service or label authority, an undecided KAS, and a request that outlasts its limit, 30 seconds for the key and 20 seconds for the label authority's keys and for each answer of the policy service, as failures worth another try, and does not keep them. It keeps a damaged envelope and a refusal until the envelope changes.
+*Note (informative).* The reference reader treats the unreachable KAS, policy service or label authority, an undecided KAS, a request that outlasts its limit, 30 seconds for the key and 20 seconds for the label authority's keys and for each answer of the policy service, and any other error that the SDK raises, apart from the KAS's refusal (denied) and the errors of damage that Section 8.1 names, as failures worth another try, and does not keep them. It keeps a damaged envelope and a refusal until the envelope changes.
 
 ## 9. The label authority
 
@@ -637,7 +645,7 @@ The label authority MUST refuse, before it signs:
 - a request of another shape (the reference status is 400);
 - a signing input that does not have exactly two segments that decode, each in its only base64url form, to the header `{"alg":"ES256"}` and to a payload that is exactly the compact JSON text of Section 7.6 with a lower-case hexadecimal `assertionHash` of 64 digits and a string `assertionSig`; whose `assertionHash` is not the hash of the `assertion` it was sent, computed for the format it names; or whose `assertionSig` is not canonical base64, or is no longer than 32 bytes, or does not end with the 32 bytes of `assertionHash` (422);
 - a `statement.value` that is not an ADatP-4774 originator label that designates a valid label (Section 3.3) (422);
-- a label whose `OriginatorID` is not the e-mail address of the person who asks (403). The reference label authority takes that address from the header `X-User-Email`, which the portal's relay sets after it has signed the person in;
+- a label whose `OriginatorID` is not the e-mail address of the person who asks (403). The reference label authority takes that address from the header `X-User-Email`, which the portal's relay sets after it has signed the person in. Unlike the routes that sign the bindings of documents and of sealed copies, this one asks the caller for no secret: it takes the header's word from any caller that reaches the policy service, and the person's clearance with it (Section 13);
 - a label that the person's clearance does not allow, by the access decision of the label's security policy (403).
 
 It then signs the bytes of the signing input, in ASCII, as Section 7.6 says, and answers `{"signature":"<base64url of R followed by S>"}`.
@@ -669,13 +677,19 @@ A package SHOULD hold one document part. The labelling panel reads the first one
 
 ### 10.2 The binding part
 
-The binding part is a Custom XML part whose root element is `BindingInformation` in `urn:nato:stanag:4778:bindinginformation:1:0`, as the OOXML profile of [ADatP-4778.2] (chapter 5) lays it out. A package holds at most one. It holds one `MetadataBindingContainer` with one `MetadataBinding`, whose `Id` is `mb-document`, whose `Metadata` holds the document label as an ADatP-4774 label (Section 3.2), and whose `DataReference` elements name the parts of Section 10.4 by their `URI` `pack:///<part name>`, each segment of the name percent-encoded as `encodeURIComponent` does (the brackets of `[Content_Types].xml` become `%5BContent_Types%5D.xml`). A reference to a part whose content type is not XML states it in `xmime:contentType` (namespace `http://www.w3.org/2005/05/xmlmime`), as Annex A of [ADatP-4778.2] asks: the content type that the package declares for the part, or else the one that its extension gives (a part for which neither gives one has no `xmime:contentType`).
+The binding part is a Custom XML part whose root element is `BindingInformation` in `urn:nato:stanag:4778:bindinginformation:1:0`, as the OOXML profile of [ADatP-4778.2] (chapter 5) lays it out. A writer MUST write at most one in a package. It holds one `MetadataBindingContainer` with one `MetadataBinding`, whose `Id` is `mb-document`, whose `Metadata` holds the document label as an ADatP-4774 label (Section 3.2), and whose `DataReference` elements name parts of the package by their `URI` `pack:///<part name>`, each segment of the name percent-encoded as `encodeURIComponent` does (the brackets of `[Content_Types].xml` become `%5BContent_Types%5D.xml`). A reference to a part whose content type is not XML states it in `xmime:contentType` (namespace `http://www.w3.org/2005/05/xmlmime`), as Annex A of [ADatP-4778.2] asks: the content type that the package declares for the part, or else the one that its extension gives (a part for which neither gives one has no `xmime:contentType`).
 
-The labelling panel writes the binding without a signature, which the profile allows. The label authority writes it again, signed, for each save that the portal stores and for each file that it uploads (Section 10.3); the portal stores a save that cannot be signed unsigned, and records the failure. A package that holds a base label and no binding is altered (Section 10.5).
+Which parts the `DataReference` elements name depends on who wrote the binding:
+
+- the label authority, when it signs the binding, names every part of Section 10.4 that the package holds, for each save that the portal stores and for each file that it uploads (Section 10.3);
+- the labelling panel writes the binding without a signature, which the profile allows, and names six parts, whatever else the package holds: for a text document `word/document.xml`, `word/styles.xml`, `word/footnotes.xml`, `word/endnotes.xml`, `docProps/core.xml` and `docProps/app.xml`; for a workbook `xl/workbook.xml`, `xl/styles.xml`, `xl/sharedStrings.xml`, `xl/worksheets/sheet1.xml`, `docProps/core.xml` and `docProps/app.xml`;
+- a save that the label authority cannot sign is stored unsigned, as the Document Server saved it, less the signature of an earlier save. Its `DataReference` elements are those of the binding that the file held: the panel's six parts, or the parts of an earlier signing. The reference portal records the failure.
+
+[ADatP-4778.2] asks the binding of a whole document to reference every part of its Tables 5-2 and 5-3 that is present (pages 5-3 to 5-5). The unsigned bindings above fall short of it, and the `DataReference` elements of a signed binding are not what a verifier checks: the reference verification reads the `Manifest` of the signature (Section 10.5, step 7). A package that holds a base label and no binding is altered (Section 10.5).
 
 ### 10.3 The signature
 
-The label authority signs a document label's binding in the form of Annexes A and B of [ADatP-4778.2]. The `Signature` element of the namespace `http://www.w3.org/2000/09/xmldsig#` is the first child of `BindingInformation`, and the `MetadataBindingContainer` follows it. A signed binding holds these elements and no other:
+The label authority signs a document label's binding in the form of Annexes A and B of [ADatP-4778.2]. The `Signature` element of the namespace `http://www.w3.org/2000/09/xmldsig#` is the first child of `BindingInformation`, and the `MetadataBindingContainer` follows it. The label authority MUST write a signed binding that holds these elements and no other. What a verifier checks of this form is less than what the label authority writes, and Section 10.5 (steps 4 and 5) says what it is:
 
 - `Signature`, with `Id` `binding-signature`, which holds, in this order:
   - `SignedInfo`: the canonicalization method [XML-EXC-C14N], `http://www.w3.org/2001/10/xml-exc-c14n#`; the signature method `http://www.w3.org/2001/04/xmldsig-more#ecdsa-sha256` ([RFC 6931]; the value is R followed by S, [XMLDSig] section 6.4.3); and exactly three `Reference` elements, in this order, each with the transform of exclusive canonicalization and the digest method `http://www.w3.org/2001/04/xmldsig-more#sha384`: to `#mb-document`; to `#binding-parts`, of the type `http://www.w3.org/2000/09/xmldsig#Manifest`; and to `#binding-signing-time`, of the type `http://www.w3.org/2000/09/xmldsig#SignatureProperties`;
@@ -750,7 +764,7 @@ The label authority signs a document label's binding in the form of Annexes A an
 
 ### 10.4 The parts a binding references
 
-A binding references every part of the package that is one of these, and no other:
+The binding that the label authority signs references every part of the package that is one of these, and no other, in its `DataReference` elements and in the `Manifest` of its signature (Section 10.2 says what the unsigned bindings name):
 
 - the parts of [ADatP-4778.2] Tables 5-2 and 5-3, and the other parts that can hold content, which the tables leave out, as listed below for the kind of the package;
 - every Custom XML part of the package (Section 4.2), and every other part that lies directly in the folder `customXml/`, the properties parts included, except the binding part itself, which holds the signature;
@@ -786,12 +800,12 @@ The kind of the package, text document or workbook, is told by the content type 
 
 The label authority MUST verify the binding of a package in this order. A step that fails ends the verification with the verdict that it names: **altered**, with the reason it gives, **unsigned** or **unlabelled**. A package that passes every step is **valid**.
 
-1. A part that mentions the binding namespace and is not well-formed XML without a document type declaration makes the package altered ("The binding is not well-formed XML").
+1. A Custom XML part (Section 4.2) that mentions the binding namespace and is not well-formed XML without a document type declaration makes the package altered ("The binding is not well-formed XML"). One that does not mention it is skipped (Section 4.2).
 2. A package that holds several bindings is altered ("The package holds several document label bindings, where ADatP-4778.2 allows one"). One that holds a base label and no binding is altered ("The package has a base label but no document label binding"). One that holds neither is unlabelled.
 3. A binding that has no `Signature` child is unsigned.
-4. A binding that holds more than the signed content of Section 10.3, or less, is altered ("The binding holds what its signature does not cover"). The `Signature` comes first, then one container with the one `MetadataBinding` whose `Id` is `mb-document`, and no other element.
+4. The verifier checks the skeleton of a signed binding, so that no label beside the signed `MetadataBinding` can be taken for the document's, and no more of its form than that. The root element holds a `Signature` and then one `MetadataBindingContainer`, and nothing else. The container holds one `MetadataBinding`, whose `Id` is `mb-document`, and nothing else. The `Signature` holds `SignedInfo`, `SignatureValue`, `KeyInfo` and one `Object`, in this order, and nothing else. `KeyInfo` holds one `X509Data`, which holds one `X509Certificate` that has no child element, and nothing else. The `Object` holds a `Manifest` whose `Id` is `binding-parts` and `SignatureProperties` whose `Id` is `binding-signing-time`, in this order, and nothing else. A binding with another skeleton is altered ("The binding holds what its signature does not cover"). The reference verification does not check the `Id` of the `Signature`, the canonicalization method, the transforms of the references, their `Type`, or the `Target` of the signature properties: Section 10.3 states what the label authority writes, not what a verifier requires.
 5. The signature MUST hold with the key of the certificate that `KeyInfo` holds, and no other key; it MUST use `ecdsa-sha256` as its signature method and SHA-384 as its digest method, and it MUST reference, in this order, `#mb-document`, `#binding-parts` and `#binding-signing-time`. Otherwise the package is altered ("The signature does not hold").
-6. The certificate MUST be trusted. When the deployment trusts no certificate authority, only the label authority's own signing certificate is trusted, whenever the signature was made. Otherwise a trusted authority MUST have issued the certificate and none revoked it, whenever the revocation happened, and the time of signing that the signed properties give MUST lie within the certificate's validity; a binding that gives no time lies outside it. Otherwise the package is altered ("The signing certificate is not trusted", "The signing certificate was revoked" or "The signature was made outside its certificate's validity").
+6. The certificate MUST be trusted. When the deployment trusts no certificate authority, only the label authority's own signing certificate is trusted, whenever the signature was made: after a change of that certificate, every binding that an earlier one signed is altered, until a save signs it again. Otherwise a trusted authority MUST have issued the certificate and none revoked it, whenever the revocation happened, and the time of signing that the signed properties give MUST lie within the certificate's validity; a binding that gives no time lies outside it. A certificate counts as issued by an authority only when the authority itself issued it, as its issuer name and its signature say, against each authority certificate that the deployment configures; the verifier follows no chain, so that a deployment trusts an intermediate authority by configuring that authority's certificate. Otherwise the package is altered ("The signing certificate is not trusted", "The signing certificate was revoked" or "The signature was made outside its certificate's validity").
 7. The SHA-384 digest of every part that the `Manifest` names MUST be that of the part in the package, and every part of Section 10.4 that the `Manifest` does not name counts as changed, so that a part added since signing is found. Otherwise the package is altered ("Parts changed since signing"), with the names of the parts that changed, sorted.
 8. When the package is served as a document, the signature MUST name a document ("The signature names no document"), and it MUST be the one that the package is served as ("Signed for another document").
 9. When the latest signature stored for the document is known, the signature's `SignatureValue` MUST be that one: a binding that is valid but is not the latest save is altered ("Not the latest signed version").
@@ -804,6 +818,8 @@ The label authority MUST verify the binding of a package in this order. A step t
 
 - `clear-parts` (the default): the document label is the base label, with the informative category that the security policy names as its rollup indicator (the SPIF extension `dcs:rollupIndicator`) added when a portion is more restrictive than the base label, because it has a higher classification, or a restrictive category that the base label lacks, or, in a permissive tag set, values where the base label has none or has a value that the portion lacks. The example of Section 10.3 is a NON PROTEGE base label with a more restrictive portion;
 - `high-water-mark`: the label of [ADatP-4774.1] section 4.4: the highest classification, the restrictive and informative categories of every label together, and the permissive categories they have in common.
+
+A label in clear that names no valid label makes the computation fail: the base label's code, or the code of a portion label, which includes a code of another security policy than the base label's. The reference label authority then does not sign the save and answers 422 ("The base label designates no valid label" or "Every label code must designate a valid label"), and the portal stores that save unsigned (Section 10.2). It refuses an uploaded file for the same reason (422).
 
 ## 11. The sealed copy
 
@@ -895,23 +911,32 @@ A writer MUST NOT seal a file whose label authority refused it. The reference po
 
 ## 12. Opening a sealed copy
 
-A sealed copy reader opens a sealed copy for the person who brings it, and goes on with the file inside only when the following holds. The reference implementation does this when a sealed copy is uploaded to the portal, with the code that the labelling panel and the portion page share to read an envelope (Section 8).
+A sealed copy reader opens a sealed copy for the person who brings it, and goes on with the file inside only when the following holds. The reference implementation opens the copy in the person's browser, on the upload form of the portal's home page, with the code that the labelling panel and the portion page share to read an envelope (Section 8). The browser asks the KAS for the key, through the portal's relay: the portal never receives the copy or its key. It receives the file inside, which the browser sends as any upload (step 8), and the code of the label that the browser read from the copy.
 
-1. **Before any key request**, the reader reads the manifest and refuses the copy when a key access object names a KAS other than the platform's KAS, or when the manifest does not hold exactly one `document-label` assertion.
-2. **The binding.** It verifies the binding of the document label assertion with the label authority's keys. A reader that opens the envelope of a portion does so as Section 8.2, steps 3 and 4, say, and the reference implementation uses the same code for both.
-3. **The key.** It asks the platform's KAS for the key, through the portal's relay in the reference implementation (Section 8.2, step 5). The KAS decides with the person's current clearance: when the clearance does not allow the copy's label, the copy is refused as access refused, and nothing is stored. A revocation of the clearance applies at the next key request.
-4. **The label.** It checks the bound label against the copy's attributes: the attribute values that the bound label gives (Section 3.4) MUST be, as sets, the envelope attributes of the copy (Section 8.3). A copy whose bound label does not give them is refused; a bound label that designates no valid label gives none.
-5. **The warning.** When the label authority did not sign the bound label, the reader warns the person (Section 8.4) and goes on.
-6. **The file inside.** The file inside goes through the ordinary upload of the platform, with the bound label of the copy as the label that it carries. The platform refuses it when the document label that the file itself holds differs from that label: a copy and its content cannot disagree. The protected portions of an accepted file stay in their own envelopes, which a person reads as Section 8 says.
-7. **The record.** The reference journal's entry for the upload says that the file came in a sealed copy.
+1. **Which files.** The reader opens a file whose name ends in `.tdf`, in any case. It does not look inside any other file, whatever it holds: the form sends it as the person chose it, as an ordinary upload.
+2. **The size.** The reference page refuses a copy larger than the upload limit of the portal plus one mebibyte, before it reads the copy, so before any key request: a copy is a little larger than the file it seals, and a larger one holds a file that the portal would refuse. The reference portal takes files of up to 20 mebibytes, and gives that limit to the page.
+3. **Before any key request**, the reader reads the manifest and refuses the copy, without trying again, when:
+   - it holds no key access object, or any key access object has a `url` other than exactly `<platform>/kas`; or
+   - it does not hold exactly one assertion whose `id` is `document-label`, or the `schema` of that statement is not the label namespace (Section 1.6).
 
-*Note (informative).* This section states the decision recorded for the reference implementation in its issue tracker (#232 and #235). When version 1 was written, the upload of a sealed copy was a pull request under review (#246), so this section was checked against the decision and the text of that pull request, and not against merged code, as the other sections were.
+   The reading of a portion makes neither check (Section 8.2, step 5): its SDK compares the origins of the key access objects only, and drops those it does not allow. The check above does not look at other assertions, which a writer MUST NOT write (Section 11.3).
+4. **The binding.** The reader checks the binding of the `document-label` assertion as Section 8.2, steps 3 and 4, say: the reference implementation uses the same code for a portion and for a copy, with the assertion's `id` and the check of step 3 as its differences. A header other than the two of Section 8.2 makes the copy damaged.
+5. **The key.** The reader asks the platform's KAS for the key, as Section 8.2, step 5, says. The KAS decides with the person's current clearance: when it does not allow the label of the copy, the copy is refused as access refused, and nothing is uploaded. A reading that fails for another reason, the policy service or the KAS not answering for instance, is reported with its reason, and nothing is uploaded either.
+6. **The label.** The reader reads the bound label with the policy service and checks it against the copy's envelope attributes: the attribute values that the bound label gives (Section 3.4) MUST be, as sets, the envelope attributes of the copy (Section 8.3). A copy whose bound label designates no label of the security policy, or does not give them, is refused. A copy has no label in clear to compare with the bound label, so the warning of Section 8.4 for labels that differ does not apply to it.
+7. **The warning.** When the label authority did not sign the bound label, that is, its binding is envelope-key or unverified, the reader MUST warn the person (Section 8.4), and MUST NOT go on until the person decides to. The reference page shows the warning "The label authority did not sign the label bound to this sealed copy, <marking>: anyone able to open the copy could have bound another label with the same attribute values.", where `<marking>` is the marking of the bound label, with a button "Upload anyway", and sends nothing until the person presses it. A copy whose binding the label authority signed goes on without a warning.
+8. **The file inside.** The reference page has the form send the file inside the copy in the place of the copy, named as the copy without its `.tdf` (`document` when nothing is left), with the hidden field `sealedCopyLabel` that holds the code of the bound label. The portal takes it as any upload: the label that it carries is the file's own, which is the base label part of the file, or else the document label of its binding without its informative categories, or else, when the deployment configures a label mapping, the label that its Sensitivity Label Information maps to. The person may choose another base label, and has to when the file carries none, within what their clearance allows; only an administrator whose clearance allows the file's label may lower it. The portal writes the platform's parts into the file and has its binding signed, as at a save (Section 10). The label that the copy bound does not become the label of the file.
+9. **What the portal checks.** The portal refuses the upload (422) unless the document label that the binding of the file inside holds, informative categories included, is the code in `sealedCopyLabel`, whether or not the signature of that binding holds; a file whose binding holds no document label is refused too. The file inside a copy that the platform exported passes, since the label of such a copy is the one that its binding holds (Section 11.3). The portal checks nothing else about the copy: it does not receive it, and takes the form's word that a copy bound that label. The check finds a file that does not carry the label that it is said to have been sealed under, and does not prove that a copy was opened (Section 13). The protected portions of an accepted file stay in their own envelopes, which a person reads as Section 8 says.
+10. **The record.** The reference journal records the upload with the message "Document uploaded from a sealed copy", which goes on with ", its label lowered" when the base label lowers the label that the file carried, or with ", and whether it was lowered is unknown" when the policy service could not tell. The code of the bound label is in the field `sealedCopyLabel`.
+
+*Note (informative).* This section states the decision recorded for the reference implementation in its issue tracker (#232 and #235), and was checked against its code once the upload of a sealed copy was merged (#246): [`plugin/src/envelopes.ts`](../../plugin/src/envelopes.ts), [`plugin/src/sealed-copies.ts`](../../plugin/src/sealed-copies.ts), [`plugin/src/upload-page.ts`](../../plugin/src/upload-page.ts), [`portal/src/uploads.ts`](../../portal/src/uploads.ts) and [`policy/src/uploads.ts`](../../policy/src/uploads.ts).
 
 ## 13. Security considerations
 
 - **The label in clear is not trusted** (Section 6). Anyone able to edit the file can change a tag, an attribute or a `dcs:label`. A reader shows what the envelope carries, and checks it against the envelope attributes, which nobody can change without the envelope's key and on which the KAS has just released the key.
 - **The binding names no key.** The SDK checks a binding with the key that its header names, if it names one. A reader MUST accept only the two headers of Section 8.2, and check ES256 bindings with the label authority's keys.
 - **The label authority signs blind** (Section 9.2). A person signed in can have a lower label that their clearance allows bound to an envelope they cannot open. The check of Section 8.3 makes this harmless: a label that does not give the envelope attributes refuses the portion, whoever signed it. A person whose clearance allows a label can still have bound, to its envelope, another label with the same attribute values, that names them as originator or carries other informative categories, and readers see it signed.
+- **The label authority takes the caller's word for a portion label** (Section 9.2). The route that signs the binding of a portion label asks for no secret: it takes the person's e-mail address, and the clearance that goes with it, from the header `X-User-Email`, which the portal's relay sets. A caller that reaches the policy service without the relay can send any address, and have a label bound in the name of anyone whose clearance allows it. The reference deployment does not publish the policy service, so that only the services of the stack reach it, and the routes that sign the bindings of documents and of sealed copies ask for a secret that only the portal holds. A deployment that publishes the policy service, or lets a service that it does not trust reach it, lets that caller have labels bound in anyone's name.
+- **A sealed copy is opened in the browser** (Section 12). The portal does not receive the copy or its key, and cannot check what the browser checked: the label authority's signature, the attribute values, the KAS's decision. It takes the form's word for the code of the label that the copy bound, and for the fact that a copy was opened at all, so that the journal's entry for an upload from a sealed copy states what the form said. A person who sends a file with a code of their own gets only what any upload gets: the portal checks the label that the file carries against their clearance, and signs the file's binding anew (Section 12, step 8).
 - **Readers need the policy service** to read a bound label and compute attribute values. While it cannot be reached, a portion's text stays hidden. A change of the attribute values that a security policy gives its labels refuses the portions sealed before it, until they are sealed again.
 - **Someone able to edit the file** can make a portion unreadable to every reader, by binding another label to its envelope, or by damaging the envelope.
 - **A previous signing key** that leaks binds labels under the label authority's name until a revocation list revokes its certificate, or the deployment drops it (Section 9.1).
@@ -932,6 +957,7 @@ The sealed copy of Section 11.2 was made with the portal's code that seals a cop
 - the manifest is the archive entry `0.manifest.json`, where the text names `manifest.json`;
 - the version is `schemaVersion` at the top level of the manifest, where the text has `tdf_spec_version` at the top level, and its JSON schema in `payload`;
 - the key access `type` is `hybrid-wrapped` for a hybrid post-quantum key, where the text lists `remote`, `wrapped` and `remoteWrapped`, and its JSON schema `wrapped` and `remote`;
+- the key access object carries `schemaVersion` `1.0`, which the text defines for no key access object: the text of the tag `4.3.0` lists `tdf_spec_version` there, and the text at the cited commit lists no version member;
 - the statement `format` is `xml-structured`, which the description of the field in its JSON schema names, where the list in the text itself names `json-structured`, `base64binary` and `string`;
 - the payload's `mimeType` is `unknown` when the SDK is given no media type, where the text says that `application/octet-stream` should then be assumed;
 - the JWS payload of an assertion's binding holds `assertionHash` and `assertionSig`, which the text does not describe: Section 7.6 does.
@@ -947,7 +973,8 @@ The sealed copy of Section 11.2 was made with the portal's code that seals a cop
 - the label authority for portions: [`policy/src/label-assertion.ts`](../../policy/src/label-assertion.ts);
 - the document label and its binding: [`policy/src/adatp4778.ts`](../../policy/src/adatp4778.ts), [`policy/src/binding-signature.ts`](../../policy/src/binding-signature.ts), [`policy/src/package-signing.ts`](../../policy/src/package-signing.ts), [`policy/src/signature-trust.ts`](../../policy/src/signature-trust.ts), [`policy/src/rollup.ts`](../../policy/src/rollup.ts) and [`policy/src/opc.ts`](../../policy/src/opc.ts);
 - the upload of a file, which the label authority prepares and signs as a save: [`policy/src/uploads.ts`](../../policy/src/uploads.ts) and [`portal/src/uploads.ts`](../../portal/src/uploads.ts);
-- the sealed copy: [`portal/src/sealed-copies.ts`](../../portal/src/sealed-copies.ts), [`policy/src/sealed-copies.ts`](../../policy/src/sealed-copies.ts) and the export route of [`portal/src/server.ts`](../../portal/src/server.ts).
+- the sealed copy: [`portal/src/sealed-copies.ts`](../../portal/src/sealed-copies.ts), [`policy/src/sealed-copies.ts`](../../policy/src/sealed-copies.ts) and the export route of [`portal/src/server.ts`](../../portal/src/server.ts);
+- the opening of a sealed copy in the browser, on the upload form of the portal's home page: [`plugin/src/upload-page.ts`](../../plugin/src/upload-page.ts), [`plugin/src/open-sealed-copy.ts`](../../plugin/src/open-sealed-copy.ts), [`plugin/src/sealed-copies.ts`](../../plugin/src/sealed-copies.ts) and [`plugin/src/envelopes.ts`](../../plugin/src/envelopes.ts).
 
 ## Annex D. Changes
 
