@@ -3,10 +3,17 @@ import { expect, type Locator, type Page, test } from '@playwright/test';
 import { BOB, BOB_TERMS, saveTerms, yesterday } from '../tests/support/clearances.ts';
 import { MARKING_LANGUAGE } from '../tests/support/deployment.ts';
 import { dismissEditorTip, editorDisconnection, moveCursorToStart, openDocument, openedDocumentId, openNewDocument } from '../tests/support/documents.ts';
-import { DOCX_TYPE, pageMarkingTexts } from '../tests/support/docx.ts';
-import { envelopeWithLabelBoundByAuthority } from '../tests/support/envelopes.ts';
+import { DOCX_TYPE, labelOfXml, pageMarkingTexts } from '../tests/support/docx.ts';
+import {
+  boundLabelXml,
+  DOCUMENT_LABEL_ASSERTION_ID,
+  envelopeManifestOf,
+  envelopeWithLabelBoundByAuthority,
+  labelBindingByKeys,
+} from '../tests/support/envelopes.ts';
 import type { MarkedText } from '../tests/support/marker.ts';
 import { bubble, insertEnvelope, labelAuthoritySignature, labelXmlOf, pluginFrame, pluginPanel, selectParagraphs } from '../tests/support/plugin.ts';
+import { labelAuthorityKeys, markingOfLabel } from '../tests/support/policy-service.ts';
 import {
   insertPortion,
   leaveAndWaitForSave,
@@ -17,7 +24,7 @@ import {
   storedFile,
 } from '../tests/support/portions.ts';
 import { demoAuthorityCertificate, verifyBindingSignature } from '../tests/support/signature.ts';
-import { fillUploadForm } from '../tests/support/uploads.ts';
+import { fillUploadForm, sealedCopyFile } from '../tests/support/uploads.ts';
 import {
   cellValue,
   closePrintPreview,
@@ -100,13 +107,15 @@ export interface DemoOptions {
 }
 
 // The demo scenario, step by step, as docs/walkthrough.md tells it: in a text
-// document, then in a workbook, on a portion page, and last with a forged
-// label. It checks each step's outcome, so that a broken demo fails.
+// document, then in a workbook, on a portion page, with a forged label, and
+// last with a sealed copy. It checks each step's outcome, so that a broken
+// demo fails.
 export async function playDemo(people: DemoPeople, options: DemoOptions): Promise<void> {
   const raised = await playTextDocumentPart(people, options);
   await playWorkbookPart(people, options);
   await playPortionPagePart(people, options, raised);
   await playForgedLabelPart(people, raised);
+  await playSealedCopyPart(people, options, raised);
 }
 
 // Step 22 for a demo played by hand, once the stack is reset: the French
@@ -337,6 +346,108 @@ async function newRestrictedDocument(page: Page): Promise<string> {
 async function expectForgedLabelRefused(alice: Page, documentId: string): Promise<void> {
   await openDocument(alice, documentId);
   await expect.poll(() => shownPortions(alice)).toEqual([{ marking: REFUSED_LABEL, text: null, notice: MISLABELLED }]);
+}
+
+// Step 23, back in the text document of the first steps, which holds the
+// paragraph raised to SPECIAL FRANCE alone since step 6: the French officer
+// exports a sealed copy of it from the document list. Anyone who holds the copy
+// reads its document label in its manifest, in clear, and the label authority
+// signed that label's binding to the copy: the keys that check the signature
+// come from the policy service, through the portal's relay as the labelling
+// panel gets them, and nothing from the stack's own settings, deploy/.env's
+// certificate included, so that the replay runs on a hosted stack too. The
+// allied officer, whose clearance allows the document label, uploads the copy;
+// the paragraph stays in its own envelope inside it, which OpenTDF keeps shut
+// to him.
+async function playSealedCopyPart({ alice, bob }: DemoPeople, options: DemoOptions, raised: RaisedPortion): Promise<void> {
+  await test.step('23. The French officer exports a sealed copy of the text document, which carries its label in clear and signed, and the allied officer uploads it, its SPECIAL FRANCE paragraph still shut to him', async () => {
+    await alice.goto('/');
+    const exportLink = alice.locator(`a[href="/documents/${raised.documentId}/export"]`);
+    await expect(exportLink).toBeVisible();
+    await exportLink.scrollIntoViewIfNeeded();
+    const fileName = await alice.locator(`a[href="/documents/${raised.documentId}/edit"]`).innerText();
+    await options.capture(alice, '23-sealed-copy-export');
+    const [download] = await Promise.all([alice.waitForEvent('download'), exportLink.click()]);
+    // The copy is named after the document, with .tdf appended.
+    expect(download.suggestedFilename()).toBe(`${fileName}.tdf`);
+    const copy = await readFile(await download.path());
+    const encodedCopy = copy.toString('base64');
+
+    // The document label in the copy's manifest is the one the stored file's
+    // own binding holds, and reads as the document label's marking.
+    const labelXml = await boundLabelXml(copy);
+    const label = labelOfXml(labelXml);
+    expect(label).not.toBeNull();
+    expect(label).toEqual((await storedDocx(alice, raised.documentId)).bindings[0]?.label);
+    const marking = await markingOfLabel(alice, labelXml);
+    expect(marking.text).toBe(WITH_MORE_RESTRICTIVE_PORTIONS);
+    // The label authority signed its binding to the copy: one of the keys it
+    // publishes made the signature, over the assertion as the copy holds it.
+    expect(await labelBindingByKeys(encodedCopy, await labelAuthorityKeys(alice), DOCUMENT_LABEL_ASSERTION_ID)).toEqual({
+      header: { alg: 'ES256' },
+      signedWith: true,
+      coversAssertion: true,
+    });
+    const { dataAttributes } = await envelopeManifestOf(encodedCopy);
+    await showSealedCopy(alice, { fileName: download.suggestedFilename(), marking, labelXml, attributes: dataAttributes });
+    await options.capture(alice, '23-sealed-copy-label');
+
+    // The copy goes to the allied officer, who chooses it on the upload form,
+    // keeping the label the file carries. His browser opens it with the key
+    // that his clearance gets from OpenTDF, and the portal receives the file
+    // inside.
+    await fillUploadForm(bob, sealedCopyFile(copy, fileName), 'carried');
+    await options.capture(bob, '23-sealed-copy-upload');
+    await bob.getByRole('button', { name: 'Upload', exact: true }).click();
+    const uploadedId = await openedDocumentId(bob);
+    await expect.poll(() => shownPortions(bob)).toEqual([{ marking: SPECIAL_FRANCE, text: null, notice: 'Access denied' }]);
+    await options.capture(bob, '23-sealed-copy-uploaded');
+    expect((await storedDocx(bob, uploadedId)).baseLabel).toBe(DIFFUSION_RESTREINTE_CODE);
+  });
+}
+
+// What anyone who holds a sealed copy reads in its manifest, whether or not
+// they can open it, on a page of the scenario's own, in the place of the
+// portal's: the portal shows nothing of the kind, and none is built for the
+// demo. The scenario has checked what it says of the label and of its binding.
+async function showSealedCopy(
+  page: Page,
+  copy: { fileName: string; marking: { text: string; color: string | null }; labelXml: string; attributes: string[] },
+): Promise<void> {
+  // Only a colour that the SPIF writes as #RRGGBB goes into the style.
+  const color = copy.marking.color !== null && /^#[0-9A-Fa-f]{6}$/.test(copy.marking.color) ? copy.marking.color : '#1f2933';
+  const attributes = copy.attributes.map((attribute) => `<li>${escapeHtml(attribute)}</li>`).join('');
+  await page.setContent(`<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>${escapeHtml(copy.fileName)}</title>
+  <style>
+    body { font: 16px/1.5 system-ui, sans-serif; margin: 2.5rem 3.5rem; color: #1f2933; }
+    h1 { font-size: 1.5rem; margin: 0 0 0.25rem; }
+    h2 { font-size: 1.1rem; margin: 1.75rem 0 0.5rem; }
+    p { margin: 0 0 0.5rem; }
+    .marking { font-size: 1.75rem; font-weight: 700; color: ${color}; }
+    pre { background: #f3f4f6; padding: 1rem; margin: 0; font-size: 0.85rem; white-space: pre-wrap; overflow-wrap: anywhere; }
+    ul { margin: 0; padding-left: 1.25rem; }
+  </style>
+</head>
+<body>
+  <h1>${escapeHtml(copy.fileName)}</h1>
+  <p>What anyone who holds this file reads in its manifest, whether or not they can open it.</p>
+  <h2>Document label</h2>
+  <p class="marking">${escapeHtml(copy.marking.text)}</p>
+  <pre>${escapeHtml(copy.labelXml)}</pre>
+  <h2>Attribute values that OpenTDF decides on</h2>
+  <ul>${attributes}</ul>
+  <h2>Binding</h2>
+  <p>The label authority signed the binding of this label to the copy: its signature verifies with a key that the policy service publishes.</p>
+</body>
+</html>`);
+}
+
+function escapeHtml(text: string): string {
+  return text.replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;').replaceAll('"', '&quot;');
 }
 
 // Steps 12 to 20, in a workbook: the text document's steps from the base
