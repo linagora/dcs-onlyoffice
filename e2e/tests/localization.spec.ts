@@ -1,5 +1,5 @@
 import { copyContentsOf } from './support/clipboard.ts';
-import { openNewDocument, waitForEditorReady } from './support/documents.ts';
+import { moveCursorToStart, openNewDocument, waitForEditorReady } from './support/documents.ts';
 import { parsedTag } from './support/docx.ts';
 import { expect, test } from './support/fixtures.ts';
 import { markedText } from './support/marker.ts';
@@ -8,6 +8,11 @@ import { forceSavedDocx, placeholderLinks } from './support/portions.ts';
 import { selectCells, SUPPLY_ROWS } from './support/workbooks.ts';
 
 const SPECIAL_FRANCE = 'DIFFUSION RESTREINTE – SPÉCIAL FRANCE';
+// The words of the portion that the test retypes into the body, to raise the
+// warning of a copy in clear: without the marker that ends the portion's
+// text, which no text of the body may carry, and with more than the forty
+// characters that make a copy.
+const PORTION_WORDS = 'Fictional French portion that a reader could retype into the body';
 
 // French captions are longer: at the default width, the toolbar drops the
 // captions of its last buttons, the panel's among them.
@@ -34,7 +39,7 @@ test('with the editor in French, the panel, the Insert tab button and new portio
   );
 
   await panel.getByRole('radio', { name: SPECIAL_FRANCE, exact: true }).check();
-  await panel.getByRole('textbox', { name: 'Texte de la portion' }).fill(markedText('Fictional French portion'));
+  await panel.getByRole('textbox', { name: 'Texte de la portion' }).fill(markedText(PORTION_WORDS));
   await panel.getByRole('button', { name: 'Insérer la portion protégée' }).click();
   await expect(panel.getByTestId('portion-item')).toHaveCount(1);
 
@@ -54,6 +59,15 @@ test('with the editor in French, the panel, the Insert tab button and new portio
       links: placeholderLinks({ documentId, portionId }, placeholder),
     },
   ]);
+
+  // The words of the portion typed into the body are a copy in clear, which
+  // the panel says in French.
+  await moveCursorToStart(page);
+  await page.keyboard.type(PORTION_WORDS);
+  await expect(panel.getByTestId('copy-in-clear-message')).toHaveText(
+    `Un paragraphe du document contient en clair du texte d’une portion ${SPECIAL_FRANCE}, que peut lire toute personne qui ouvre le document.`,
+  );
+  await expect(panel.getByTestId('copy-in-clear').getByRole('button', { name: 'Afficher' })).toBeVisible();
 });
 
 test('with the spreadsheet editor in French, the panel offers and explains the protection of the selection in French', async ({ page }) => {
