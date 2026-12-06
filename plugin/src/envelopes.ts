@@ -43,6 +43,14 @@ export type OpenedEnvelope =
   | { status: 'denied' }
   | { status: 'failed'; reason: string; retry: boolean };
 
+// An opened sealed copy gives the file it holds, its envelope attributes, on
+// which the KAS has just released its key, and the document label bound to it,
+// which every copy carries: a copy that holds none is refused. A failure is
+// worth retrying or not, as an envelope's.
+export type OpenedSealedCopy =
+  | { status: 'opened'; file: Uint8Array<ArrayBuffer>; attributes: string[]; boundLabel: BoundLabel }
+  | Exclude<OpenedEnvelope, { status: 'opened' }>;
+
 export type SealedEnvelope = { status: 'sealed'; envelope: Uint8Array } | { status: 'failed'; reason: string };
 
 // A portion label as its envelope carries it: its ADatP-4774 XML, and the
@@ -57,8 +65,14 @@ export interface EnvelopeOpener {
   open(envelope: Uint8Array): Promise<OpenedEnvelope>;
 }
 
+// What opens the sealed copies that people bring into the platform.
+export interface SealedCopyOpener {
+  openCopy(copy: Uint8Array): Promise<OpenedSealedCopy>;
+}
+
 const LABEL_NAMESPACE = 'urn:nato:stanag:4774:confidentialitymetadatalabel:1:0';
-const LABEL_ASSERTION_ID = 'portion-label';
+const PORTION_LABEL_ASSERTION_ID = 'portion-label';
+const DOCUMENT_LABEL_ASSERTION_ID = 'document-label';
 
 // The JWS headers of a label assertion's binding the panel accepts: an ES256
 // signature that names no key, as the label authority writes it, so that the
@@ -127,9 +141,31 @@ function listField(value: unknown, name: string): unknown[] {
   return Array.isArray(found) ? found : [];
 }
 
-// Seals portion texts into envelopes and opens them, with the OpenTDF platform
-// the host named in the editor configuration.
-export class EnvelopeClient implements EnvelopeOpener {
+// What a reading of an object that carries a label gives, before its content
+// is turned into what the caller wants.
+type Opening<Content> =
+  | { status: 'opened'; content: Content; attributes: string[]; boundLabel: BoundLabel | null }
+  | Exclude<OpenedEnvelope, { status: 'opened' }>;
+
+// What tells a portion's envelope from a sealed copy, both ZTDF objects that
+// carry a label as a handling assertion: the assertion's id, what a reader
+// requires of the manifest before asking the KAS for any key, and how it
+// calls the object when it finds it damaged.
+interface LabelledObject {
+  assertionId: string;
+  // Why the manifest is refused, in the person's language; null when the
+  // reader takes it.
+  refusal: (manifest: Manifest, kasUrl: string) => string | null;
+  damaged: string;
+}
+
+const PORTION_ENVELOPE: LabelledObject = { assertionId: PORTION_LABEL_ASSERTION_ID, refusal: () => null, damaged: messages.envelopeDamaged };
+const SEALED_COPY: LabelledObject = { assertionId: DOCUMENT_LABEL_ASSERTION_ID, refusal: sealedCopyRefusal, damaged: messages.copyDamaged };
+
+// Seals portion texts into envelopes and opens them, and opens the sealed
+// copies of documents, with the OpenTDF platform the host named in the editor
+// configuration.
+export class EnvelopeClient implements EnvelopeOpener, SealedCopyOpener {
   #webCrypto: CryptoService;
   #platformUrl: string;
   #kasUrl: string;
@@ -150,7 +186,7 @@ export class EnvelopeClient implements EnvelopeOpener {
       return { status: 'failed', reason: 'the label gives no attribute value to restrict its readers' };
     }
     const assertion: AssertionConfig = {
-      id: LABEL_ASSERTION_ID,
+      id: PORTION_LABEL_ASSERTION_ID,
       type: 'handling',
       scope: 'tdo',
       appliesToState: 'unencrypted',
@@ -180,9 +216,31 @@ export class EnvelopeClient implements EnvelopeOpener {
   }
 
   async open(envelope: Uint8Array): Promise<OpenedEnvelope> {
+    const opened = await this.#open(envelope, PORTION_ENVELOPE, async (stream) => new Response(stream).text());
+    return opened.status === 'opened' ? { status: 'opened', text: opened.content, attributes: opened.attributes, boundLabel: opened.boundLabel } : opened;
+  }
+
+  // A sealed copy opens as an envelope does, for the platform's KAS only, and
+  // gives the file it holds as bytes, which the caller uploads as any file: the
+  // portal receives that file in clear, its protected portions still in their
+  // own envelopes, and never the copy nor its key.
+  async openCopy(copy: Uint8Array): Promise<OpenedSealedCopy> {
+    const opened = await this.#open(copy, SEALED_COPY, async (stream) => new Uint8Array(await new Response(stream).arrayBuffer()));
+    if (opened.status !== 'opened') {
+      return opened;
+    }
+    // The check of the manifest, before the key request, refused a copy that
+    // does not hold exactly one label assertion: a reading without a bound
+    // label cannot reach this point, and the branch only narrows the type.
+    return opened.boundLabel === null
+      ? { status: 'failed', reason: messages.copyLabelAssertions, retry: false }
+      : { status: 'opened', file: opened.content, attributes: opened.attributes, boundLabel: opened.boundLabel };
+  }
+
+  async #open<Content>(object: Uint8Array, kind: LabelledObject, content: (stream: ReadableStream<Uint8Array>) => Promise<Content>): Promise<Opening<Content>> {
     const record: RewrapRecord = { undecided: false };
     try {
-      return await withTimeout(this.#read(envelope, record), OPEN_TIMEOUT_MS, 'The key service did not answer');
+      return await withTimeout(this.#read(object, kind, content, record), OPEN_TIMEOUT_MS, 'The key service did not answer');
     } catch (error: unknown) {
       if (error instanceof PermissionDeniedError) {
         return record.undecided ? { status: 'failed', reason: messages.accessUndecided, retry: true } : { status: 'denied' };
@@ -204,29 +262,39 @@ export class EnvelopeClient implements EnvelopeOpener {
   // Each reading has a client of its own, whose interceptor records only its
   // KAS answers; with DPoP off, the SDK then generates a request-signing key
   // per reading.
-  async #read(envelope: Uint8Array, record: RewrapRecord): Promise<OpenedEnvelope> {
+  async #read<Content>(
+    object: Uint8Array,
+    kind: LabelledObject,
+    content: (stream: ReadableStream<Uint8Array>) => Promise<Content>,
+    record: RewrapRecord,
+  ): Promise<Opening<Content>> {
     const client = this.#newClient([relayThroughPortal, recordRewrapAnswers(record)], authorityCheckingCrypto(this.#webCrypto));
-    const reading = { source: { type: 'buffer', location: envelope }, allowedKASEndpoints: [this.#kasUrl] } satisfies ReadOptions;
-    const label = labelAssertionOf(await client.open(reading).manifest());
+    const reading = { source: { type: 'buffer', location: object }, allowedKASEndpoints: [this.#kasUrl] } satisfies ReadOptions;
+    const fileManifest = await client.open(reading).manifest();
+    const refusal = kind.refusal(fileManifest, this.#kasUrl);
+    if (refusal !== null) {
+      return { status: 'failed', reason: refusal, retry: false };
+    }
+    const label = labelAssertionOf(fileManifest, kind.assertionId);
     const header = label === null ? null : bindingHeaderOf(label);
     if (header === 'unaccepted') {
-      return { status: 'failed', reason: messages.envelopeDamaged, retry: false };
+      return { status: 'failed', reason: kind.damaged, retry: false };
     }
     const labelAuthorityKey = label !== null && header === 'ES256' ? await this.#labelAuthorityKeyVerifying(label) : null;
     const binding: LabelBinding = labelAuthorityKey !== null ? 'label-authority' : header === 'ES256' ? 'unverified' : 'envelope-key';
     const stream = await client.read(
       labelAuthorityKey === null
         ? { ...reading, noVerify: binding === 'unverified' }
-        : { ...reading, assertionVerificationKeys: { Keys: { [LABEL_ASSERTION_ID]: { alg: 'ES256', key: labelAuthorityKey } } } },
+        : { ...reading, assertionVerificationKeys: { Keys: { [kind.assertionId]: { alg: 'ES256', key: labelAuthorityKey } } } },
     );
-    const text = await new Response(stream).text();
+    const opened = await content(stream);
     const manifest = (await stream.manifest) ?? null;
     const attributes = manifest === null ? null : envelopeAttributesOf(manifest);
     if (attributes === null) {
-      return { status: 'failed', reason: messages.envelopeDamaged, retry: false };
+      return { status: 'failed', reason: kind.damaged, retry: false };
     }
-    const bound = labelAssertionOf(manifest);
-    return { status: 'opened', text, attributes, boundLabel: bound === null ? null : { xml: bound.statement.value, binding } };
+    const bound = labelAssertionOf(manifest, kind.assertionId);
+    return { status: 'opened', content: opened, attributes, boundLabel: bound === null ? null : { xml: bound.statement.value, binding } };
   }
 
   // The label authority's key that verifies the ES256 binding of a label
@@ -266,10 +334,28 @@ export class EnvelopeClient implements EnvelopeOpener {
   }
 }
 
-// The envelope's portion label assertion, null when it has none. Anyone able
-// to edit the file can write the manifest: an assertion may lack a statement.
-function labelAssertionOf(manifest: Manifest | null): EnvelopeAssertion | null {
-  return manifest?.assertions?.find((assertion) => assertion.id === LABEL_ASSERTION_ID && assertion.statement?.schema === LABEL_NAMESPACE) ?? null;
+// The envelope's label assertion, the one with this id, null when it has
+// none. Anyone able to edit the file can write the manifest: an assertion may
+// lack a statement.
+function labelAssertionOf(manifest: Manifest | null, assertionId: string): EnvelopeAssertion | null {
+  return manifest?.assertions?.find((assertion) => assertion.id === assertionId && assertion.statement?.schema === LABEL_NAMESPACE) ?? null;
+}
+
+// Why a sealed copy's manifest is refused before any key request. Every key
+// access object names the platform's KAS at exactly its address, so that the
+// copy names no other KAS: the SDK's allow list only compares origins, which
+// lets another path of the platform's origin through, and it leaves out the
+// key access objects of the KASes it does not allow instead of refusing them.
+// The copy holds exactly one document label assertion, whose statement is an
+// ADatP-4774 label. Anyone able to edit the file can write the manifest, so
+// each field is read as unknown.
+function sealedCopyRefusal(manifest: Manifest, kasUrl: string): string | null {
+  const keyAccess = listField(field(manifest, 'encryptionInformation'), 'keyAccess');
+  if (keyAccess.length === 0 || keyAccess.some((access) => field(access, 'url') !== kasUrl)) {
+    return messages.copyNamesAnotherKas;
+  }
+  const labels = listField(manifest, 'assertions').filter((assertion) => field(assertion, 'id') === DOCUMENT_LABEL_ASSERTION_ID);
+  return labels.length === 1 && field(field(labels[0], 'statement'), 'schema') === LABEL_NAMESPACE ? null : messages.copyLabelAssertions;
 }
 
 // The envelope attributes, from the policy the manifest embeds in base64 JSON,

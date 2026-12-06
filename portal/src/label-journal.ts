@@ -93,9 +93,12 @@ export class LabelJournal {
   }
 
   // An upload is recorded as a change of the label the file carried, which
-  // `lowering` tells whether the base label lowers.
-  recordUpload(upload: DocumentUpload, lowering: boolean | null, author: UserIdentity): void {
-    this.#recordReport('upload', upload, author, lowering, { changed: 'Document uploaded', lowered: 'Document uploaded, its label lowered' });
+  // `lowering` tells whether the base label lowers. A file that came in a
+  // sealed copy says so, with the document label bound to the copy.
+  recordUpload(upload: DocumentUpload, lowering: boolean | null, author: UserIdentity, sealedCopyLabel: string | null = null): void {
+    const entry = sealedCopyLabel === null ? upload : { ...upload, sealedCopyLabel };
+    const uploaded = sealedCopyLabel === null ? 'Document uploaded' : 'Document uploaded from a sealed copy';
+    this.#recordReport('upload', entry, author, lowering, { changed: uploaded, lowered: `${uploaded}, its label lowered` });
   }
 
   // What a save changed in the labels in clear of a stored file: its base

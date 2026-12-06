@@ -79,6 +79,10 @@ const STYLE = `
   form.clearance fieldset { border: 1px solid #e4e7eb; padding: 0.3rem 0.6rem; }
   form.clearance button { justify-self: start; }
   form.upload { display: grid; gap: 0.6rem; justify-items: start; }
+  .upload-hint { color: #616e7c; }
+  .upload-status { margin: 0; }
+  .upload-status[data-state="refused"] { color: #b42318; }
+  .upload-status[data-state="warning"] { color: #b44d12; }
   .notice { padding: 0.5rem 0.8rem; border-radius: 4px; background: #e3f9e5; }
   .notice.error { background: #ffe3e3; }
   .label-swatch { display: inline-block; width: 0.8rem; height: 0.8rem; margin-right: 0.4rem; border-radius: 2px; vertical-align: middle; }
@@ -109,10 +113,12 @@ export interface UploadLabel {
 }
 
 // What the upload form offers: the labels the person's clearance allows,
-// null when the policy service cannot tell, and the largest file it takes.
+// null when the policy service cannot tell, the largest file it takes, and the
+// OpenTDF platform that the page's script asks for the key of a sealed copy.
 export interface UploadForm {
   labels: UploadLabel[] | null;
   limitMegabytes: number;
+  opentdfUrl: string;
 }
 
 // A stored document, with what the signed-in person may do with it.
@@ -182,13 +188,16 @@ export function renderDocumentListPage(
 }
 
 // What the upload form's file field offers: each format's extension and
-// media type.
-const UPLOAD_ACCEPT = Object.values(DOCUMENT_FORMATS)
-  .flatMap(({ extension, contentType }) => [extension, contentType])
-  .join(',');
+// media type, and the extension of a sealed copy, which the export gives.
+const UPLOAD_ACCEPT = [
+  ...Object.values(DOCUMENT_FORMATS).flatMap(({ extension, contentType }) => [extension, contentType]),
+  '.tdf',
+].join(',');
 
-// A DOCX or an XLSX and its base label: the label the file carries, or one
-// among those the person's clearance allows.
+// A DOCX or an XLSX, or a sealed copy of one, and its base label: the label
+// the file carries, or one among those the person's clearance allows. The
+// page's script opens a sealed copy in the person's browser, and sends the
+// form the file inside it.
 function renderUploadForm(upload: UploadForm): string {
   if (upload.labels === null) {
     return '<p>Uploads are unavailable: the policy service cannot tell which labels your clearance allows. Try again later.</p>';
@@ -200,11 +209,14 @@ function renderUploadForm(upload: UploadForm): string {
     '<option value="">The label the file carries</option>',
     ...upload.labels.map((label) => `<option value="${escapeHtml(label.code)}">${escapeHtml(label.marking.text)}</option>`),
   ].join('');
-  return `<form class="upload" method="post" action="/documents/upload" enctype="multipart/form-data">
-  <label>${FORMAT_NAMES} file, up to ${upload.limitMegabytes} MB <input type="file" name="file" accept="${UPLOAD_ACCEPT}" required></label>
+  return `<form class="upload" method="post" action="/documents/upload" enctype="multipart/form-data" data-opentdf="${escapeHtml(upload.opentdfUrl)}" data-limit-megabytes="${upload.limitMegabytes}">
+  <label>${FORMAT_NAMES} file, up to ${upload.limitMegabytes} MB <input type="file" name="file" accept="${UPLOAD_ACCEPT}" aria-describedby="upload-copy-hint" required></label>
+  <span id="upload-copy-hint" class="upload-hint">A sealed copy (.tdf) works too: your browser opens it with the platform's key service, which checks your clearance, and uploads the file inside.</span>
   <label>Base label <select name="base">${options}</select></label>
   <button type="submit">Upload</button>
-</form>`;
+  <p class="upload-status" data-testid="upload-status" role="status"></p>
+</form>
+<script type="module" src="/plugin/upload.js"></script>`;
 }
 
 // The answer to the addresses of a document the person may not open, which
