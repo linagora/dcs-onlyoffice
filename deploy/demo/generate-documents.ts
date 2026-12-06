@@ -62,7 +62,7 @@ function buildExerciseNorthwind(): Document {
           new Paragraph({
             children: [
               new TextRun({
-                text: 'Entirely fictional document, produced to demonstrate portion labelling in ONLYOFFICE. Any resemblance to real units, places or events is coincidental.',
+                text: 'Entirely fictional document, produced to demonstrate portion labelling. Any resemblance to real units, places or events is coincidental.',
                 italics: true,
               }),
             ],
