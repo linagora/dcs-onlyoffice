@@ -12,7 +12,7 @@ import { givesEnvelopeAttributes, PolicyAnswers } from './policy-answers.ts';
 // browser. A copy whose bound label does not give its envelope attributes is
 // refused.
 export type SealedCopyReading =
-  | { status: 'opened'; file: Uint8Array; label: LabelView; labelSigned: boolean }
+  | { status: 'opened'; file: Uint8Array<ArrayBuffer>; label: LabelView; labelSigned: boolean }
   | Exclude<OpenedSealedCopy, { status: 'opened' }>
   | { status: 'mislabelled' };
 

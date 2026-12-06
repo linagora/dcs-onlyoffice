@@ -230,6 +230,12 @@ function zipOf(entries: Record<string, Uint8Array>): Uint8Array {
 
 const base64url = (value: string | Uint8Array): string => Buffer.from(value).toString('base64url');
 
+// A JWS binding with the given header, whose signature these tests never
+// check.
+function jwsBinding(header: string): { method: string; signature: string } {
+  return { method: 'jws', signature: `${base64url(header)}.${base64url('{}')}.${base64url(new Uint8Array(64))}` };
+}
+
 // The label assertion of a sealed copy, bound with an ES256 signature that
 // names no key, as the label authority's does.
 function labelAssertion(overrides: Record<string, unknown> = {}): Record<string, unknown> {
@@ -239,7 +245,7 @@ function labelAssertion(overrides: Record<string, unknown> = {}): Record<string,
     scope: 'tdo',
     appliesToState: 'unencrypted',
     statement: { format: 'xml-structured', schema: LABEL_NAMESPACE, value: DIFFUSION_RESTREINTE.xml },
-    binding: { method: 'jws', signature: `${base64url('{"alg":"ES256"}')}.${base64url('{}')}.${base64url(new Uint8Array(64))}` },
+    binding: jwsBinding('{"alg":"ES256"}'),
     ...overrides,
   };
 }
@@ -301,6 +307,13 @@ describe('the reading of a sealed copy by the platform client, before it asks fo
       'holds a document label assertion without a statement',
       sealedCopy({ assertions: [{ ...labelAssertion(), statement: undefined }] }),
       'the sealed copy does not hold exactly one document label',
+    ],
+    // The SDK would check such a binding with the key its header names
+    // (DSPX-1561), which anyone able to edit the copy could have written.
+    [
+      'holds a label binding whose JWS header names a key',
+      sealedCopy({ assertions: [labelAssertion({ binding: jwsBinding('{"alg":"ES256","jwk":{"kty":"EC","crv":"P-256"}}') })] }),
+      'the sealed copy is damaged',
     ],
   ];
   for (const [kind, copy, reason] of refusals) {

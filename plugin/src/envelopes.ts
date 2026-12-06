@@ -48,7 +48,7 @@ export type OpenedEnvelope =
 // which every copy carries: a copy that holds none is refused. A failure is
 // worth retrying or not, as an envelope's.
 export type OpenedSealedCopy =
-  | { status: 'opened'; file: Uint8Array; attributes: string[]; boundLabel: BoundLabel }
+  | { status: 'opened'; file: Uint8Array<ArrayBuffer>; attributes: string[]; boundLabel: BoundLabel }
   | Exclude<OpenedEnvelope, { status: 'opened' }>;
 
 export type SealedEnvelope = { status: 'sealed'; envelope: Uint8Array } | { status: 'failed'; reason: string };
@@ -148,17 +148,19 @@ type Opening<Content> =
   | Exclude<OpenedEnvelope, { status: 'opened' }>;
 
 // What tells a portion's envelope from a sealed copy, both ZTDF objects that
-// carry a label as a handling assertion: the assertion's id, and what a
-// reader requires of the manifest before asking the KAS for any key.
+// carry a label as a handling assertion: the assertion's id, what a reader
+// requires of the manifest before asking the KAS for any key, and how it
+// calls the object when it finds it damaged.
 interface LabelledObject {
   assertionId: string;
   // Why the manifest is refused, in the person's language; null when the
   // reader takes it.
   refusal: (manifest: Manifest, kasUrl: string) => string | null;
+  damaged: string;
 }
 
-const PORTION_ENVELOPE: LabelledObject = { assertionId: PORTION_LABEL_ASSERTION_ID, refusal: () => null };
-const SEALED_COPY: LabelledObject = { assertionId: DOCUMENT_LABEL_ASSERTION_ID, refusal: sealedCopyRefusal };
+const PORTION_ENVELOPE: LabelledObject = { assertionId: PORTION_LABEL_ASSERTION_ID, refusal: () => null, damaged: messages.envelopeDamaged };
+const SEALED_COPY: LabelledObject = { assertionId: DOCUMENT_LABEL_ASSERTION_ID, refusal: sealedCopyRefusal, damaged: messages.copyDamaged };
 
 // Seals portion texts into envelopes and opens them, and opens the sealed
 // copies of documents, with the OpenTDF platform the host named in the editor
@@ -274,7 +276,7 @@ export class EnvelopeClient implements EnvelopeOpener, SealedCopyOpener {
     const label = labelAssertionOf(fileManifest, kind.assertionId);
     const header = label === null ? null : bindingHeaderOf(label);
     if (header === 'unaccepted') {
-      return { status: 'failed', reason: messages.envelopeDamaged, retry: false };
+      return { status: 'failed', reason: kind.damaged, retry: false };
     }
     const labelAuthorityKey = label !== null && header === 'ES256' ? await this.#labelAuthorityKeyVerifying(label) : null;
     const binding: LabelBinding = labelAuthorityKey !== null ? 'label-authority' : header === 'ES256' ? 'unverified' : 'envelope-key';
@@ -287,7 +289,7 @@ export class EnvelopeClient implements EnvelopeOpener, SealedCopyOpener {
     const manifest = (await stream.manifest) ?? null;
     const attributes = manifest === null ? null : envelopeAttributesOf(manifest);
     if (attributes === null) {
-      return { status: 'failed', reason: messages.envelopeDamaged, retry: false };
+      return { status: 'failed', reason: kind.damaged, retry: false };
     }
     const bound = labelAssertionOf(manifest, kind.assertionId);
     return { status: 'opened', content: opened, attributes, boundLabel: bound === null ? null : { xml: bound.statement.value, binding } };
