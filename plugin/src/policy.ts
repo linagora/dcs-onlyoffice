@@ -221,24 +221,27 @@ export async function fetchDocumentLabel(request: DocumentLabelRequest, packageK
     { base: request.baseLabelCode, portions: request.portionLabelCodes, packageKind },
     'The policy service could not compute the document label',
   );
+  if (typeof body !== 'object' || body === null) {
+    throw new Error('Unexpected document label answer');
+  }
+  // A policy service older than the panel, as during an upgrade, names no
+  // label: the document label stands, and the panel looks for no copy in clear.
+  const moreRestrictiveLabels = 'moreRestrictiveLabels' in body ? body.moreRestrictiveLabels : [];
   if (
-    typeof body !== 'object' ||
-    body === null ||
     !('label' in body) ||
     !isLabelView(body.label) ||
     !('xml' in body) ||
     typeof body.xml !== 'string' ||
     !('moreRestrictivePortions' in body) ||
     typeof body.moreRestrictivePortions !== 'boolean' ||
-    !('moreRestrictiveLabels' in body) ||
-    !isStringList(body.moreRestrictiveLabels)
+    !isStringList(moreRestrictiveLabels)
   ) {
     throw new Error('Unexpected document label answer');
   }
   return {
     label: body.label,
     moreRestrictivePortions: body.moreRestrictivePortions,
-    moreRestrictiveLabels: body.moreRestrictiveLabels,
+    moreRestrictiveLabels,
     xml: body.xml,
   };
 }
