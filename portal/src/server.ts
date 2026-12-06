@@ -153,7 +153,7 @@ export function buildServer(config: PortalConfig): FastifyInstance {
           session.user,
           listed,
           templates,
-          { labels: uploadLabels, limitMegabytes: UPLOAD_LIMIT_MEGABYTES },
+          { labels: uploadLabels, limitMegabytes: UPLOAD_LIMIT_MEGABYTES, opentdfUrl: config.opentdfPublicUrl },
           { sealedCopyExport: config.sealedCopyExport },
         ),
       );
