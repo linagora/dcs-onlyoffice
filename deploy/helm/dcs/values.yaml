@@ -60,6 +60,10 @@ portal:
   # document that may be downloaded; false hides it, and its address answers
   # 404. The upload form takes sealed copies either way.
   sealedCopyExport: true
+  # Whether the panel, the window it opens at the cursor and the portion pages
+  # refuse to copy, cut or drag the text of a protected portion out of the
+  # page, and say why; false lets people copy it.
+  copyGuard: true
   # Copies the demo documents of deploy/demo/documents into the storage, those
   # it does not hold yet, at each start.
   seedDemoDocuments: true

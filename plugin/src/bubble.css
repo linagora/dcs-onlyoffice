@@ -45,3 +45,16 @@ body {
   white-space: pre-wrap;
   overflow-wrap: anywhere;
 }
+
+/* Over the bottom of the window for the few seconds it shows, so that a
+   window sized for its text neither grows nor scrolls to make room. */
+.bubble .bubble-copy-blocked {
+  position: fixed;
+  right: 0;
+  bottom: 0;
+  left: 0;
+  padding: 4px 12px;
+  border-top: 1px solid #e8590c;
+  background: #fff4e6;
+  color: #7a2e00;
+}

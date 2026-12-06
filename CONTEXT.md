@@ -72,6 +72,10 @@ _Avoid_: stub, mask
 The page of the portal that shows the text of one protected portion of a stored document, outside the editor, to a person who may open the document and whose clearance allows the portion's label. A placeholder links to it, so that a reader in Word or Excel reads the portion there.
 _Avoid_: viewer, reading page
 
+**Copy guard**:
+The refusal, in the labelling panel, the bubble and the portion pages, to let a copy, a cut or a drag take a protected portion's text out of the page. A courtesy of those pages, not an access control: whoever reads a portion can still retype or photograph it.
+_Avoid_: copy protection, DLP
+
 **Portion label**:
 The label of one protected portion. The file holds it in clear, for everyone and for other labelling tools, and bound in the portion's envelope. An author changing the portion may raise it to any label their clearance allows; only an administrator whose clearance allows it may lower it.
 

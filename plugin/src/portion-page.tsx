@@ -1,6 +1,7 @@
 import type { JSX } from 'preact';
 import { render } from 'preact';
 import { useEffect, useState } from 'preact/hooks';
+import { useCopyGuard } from './copy-guard.ts';
 import { EnvelopeClient } from './envelopes.ts';
 import { field } from './json.ts';
 import { describeError } from './log.ts';
@@ -22,12 +23,14 @@ type PortionView =
   | { status: 'failed'; reason: string }
   | { status: 'read'; portion: StoredPortion; reading: PortionReading; labels: LabelView[] };
 
-// What the portal's page gives the script: the portion, and the OpenTDF
-// platform that delivers its key.
+// What the portal's page gives the script: the portion, the OpenTDF platform
+// that delivers its key, and whether the page refuses to copy the portion's
+// text out.
 interface PortionPageSettings {
   documentId: string;
   portionId: string;
   opentdfUrl: string;
+  copyGuard: boolean;
 }
 
 async function readPortion({ documentId, portionId, opentdfUrl }: PortionPageSettings): Promise<PortionView> {
@@ -54,6 +57,7 @@ async function readPortion({ documentId, portionId, opentdfUrl }: PortionPageSet
 
 function PortionPage({ settings }: { settings: PortionPageSettings }): JSX.Element {
   const [view, setView] = useState<PortionView>({ status: 'reading' });
+  const copyRefused = useCopyGuard(settings.copyGuard);
   useEffect(() => {
     const show = async (): Promise<void> => {
       setView(await readPortion(settings));
@@ -62,6 +66,19 @@ function PortionPage({ settings }: { settings: PortionPageSettings }): JSX.Eleme
       setView({ status: 'failed', reason: describeError(error) });
     });
   }, [settings]);
+  return (
+    <>
+      <PortionContent view={view} />
+      {copyRefused && (
+        <span class="portion-notice warning" role="status" data-testid="copy-blocked">
+          {messages.copyBlocked}
+        </span>
+      )}
+    </>
+  );
+}
+
+function PortionContent({ view }: { view: PortionView }): JSX.Element {
   switch (view.status) {
     case 'reading':
       return (
@@ -96,8 +113,9 @@ function ReloadHint(): JSX.Element {
 }
 
 const root = document.getElementById('portion');
-const { document: documentId, portion: portionId, opentdf: opentdfUrl } = root?.dataset ?? {};
+const { document: documentId, portion: portionId, opentdf: opentdfUrl, copyGuard } = root?.dataset ?? {};
 if (root === null || documentId === undefined || portionId === undefined || opentdfUrl === undefined) {
   throw new Error('The portion page needs a #portion element that names its document, its portion and the OpenTDF platform');
 }
-render(<PortionPage settings={{ documentId, portionId, opentdfUrl }} />, root);
+// As in the panel, only an explicit no turns the guard off.
+render(<PortionPage settings={{ documentId, portionId, opentdfUrl, copyGuard: copyGuard !== 'false' }} />, root);

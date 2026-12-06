@@ -1,6 +1,7 @@
 import { type JSX, render } from 'preact';
 import { useEffect, useState } from 'preact/hooks';
 import { type BubbleContent, type BubbleMessage, bubbleChannel, isBubbleMessage } from './bubble-channel.ts';
+import { GUARDED_TEXT, useCopyGuard } from './copy-guard.ts';
 import { language, messages } from './messages.ts';
 import './bubble.css';
 
@@ -22,6 +23,7 @@ function Bubble({ channel }: { channel: BroadcastChannel }): JSX.Element | null 
       channel.onmessage = null;
     };
   }, [channel]);
+  const copyRefused = useCopyGuard(content?.copyGuard === true);
   if (content === null) {
     return null;
   }
@@ -32,9 +34,14 @@ function Bubble({ channel }: { channel: BroadcastChannel }): JSX.Element | null 
         <span data-testid="bubble-marking">{content.marking.text}</span>
       </p>
       {content.warning === null ? null : <p class="bubble-warning">{content.warning}</p>}
-      <p class="bubble-text" data-testid="bubble-text">
+      <p class="bubble-text" data-testid="bubble-text" {...GUARDED_TEXT}>
         {content.text}
       </p>
+      {copyRefused && (
+        <p class="bubble-copy-blocked" role="status" data-testid="copy-blocked">
+          {messages.copyBlocked}
+        </p>
+      )}
     </article>
   );
 }

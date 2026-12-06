@@ -1,6 +1,7 @@
 import type { JSX, RefObject } from 'preact';
 import { useEffect, useRef, useState } from 'preact/hooks';
 import type { SelectedContent, SelectionReading, SelectionRefusal } from './commands.ts';
+import { GUARDED_TEXT } from './copy-guard.ts';
 import { logProblem } from './log.ts';
 import { messages } from './messages.ts';
 import type { LabelView } from './policy.ts';
@@ -107,6 +108,7 @@ export function PortionForm({ labels: allLabels, unreadable, purpose, onSubmit }
             onInput={(event) => {
               setText(event.currentTarget.value);
             }}
+            {...GUARDED_TEXT}
           />
         </label>
         {tooLong && (
