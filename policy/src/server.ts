@@ -596,7 +596,8 @@ export async function buildPolicyServer(options: PolicyServerOptions): Promise<F
       if (body === null) {
         return reply.code(400).send({ error: 'Expected { base, portions: [codes], parts?: [part names], packageKind?: "text-document" | "workbook" }' });
       }
-      const result = documentLabelUnder(policy, labelFromCode(policy, body.base), body.portions);
+      const base = labelFromCode(policy, body.base);
+      const result = documentLabelUnder(policy, base, body.portions);
       if (!result.ok) {
         return reply.code(422).send({ error: result.error });
       }
@@ -604,6 +605,7 @@ export async function buildPolicyServer(options: PolicyServerOptions): Promise<F
       return {
         label: toView(policy, result.label, request.query.lang ?? defaultLanguage),
         moreRestrictivePortions: result.moreRestrictivePortions,
+        moreRestrictiveLabels: base === null ? [] : moreRestrictiveCodes(policy, base, body.portions),
         rule: rollupRule,
         xml: serializeDocumentBinding(labelXml, body.parts ?? DEFAULT_DOCUMENT_PARTS[body.packageKind]),
       };
@@ -628,6 +630,18 @@ function labelFromCode(policy: SecurityPolicy, code: string): Label | null {
   const request = parseLabelCode(policy, code);
   const validation = request === null ? null : validateLabel(policy, request);
   return validation !== null && validation.valid ? validation.label : null;
+}
+
+// The label codes among those of the portions, each once and as sent, that
+// designate a label more restrictive than the base label, whatever the
+// roll-up rule: a copy in clear of the text of such a portion, in the
+// document's unprotected content, may show it to readers that the portion's
+// label refuses, since the base label lets them open the document.
+function moreRestrictiveCodes(policy: SecurityPolicy, base: Label, portionCodes: readonly string[]): string[] {
+  return [...new Set(portionCodes)].filter((code) => {
+    const portion = labelFromCode(policy, code);
+    return portion !== null && isMoreRestrictive(policy, portion, base);
+  });
 }
 
 interface DecisionRequest {

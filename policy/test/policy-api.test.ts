@@ -484,6 +484,54 @@ describe('document label rollup with the demo SPIF', () => {
     });
   }
 
+  // The portion labels that the route calls more restrictive than the base
+  // label, which a panel watches for copies in clear of their text: the same
+  // whatever the roll-up rule, each once, in the order sent.
+  async function moreRestrictiveLabels(server: FastifyInstance, base: string, portions: string[]): Promise<{ labels: unknown; flag: unknown }> {
+    const response = await server.inject({ method: 'POST', url: '/policies/DEMO-FR/document-label', payload: { base, portions } });
+    assert.equal(response.statusCode, 200);
+    const body: unknown = response.json();
+    return {
+      labels: typeof body === 'object' && body !== null && 'moreRestrictiveLabels' in body ? body.moreRestrictiveLabels : null,
+      flag: typeof body === 'object' && body !== null && 'moreRestrictivePortions' in body ? body.moreRestrictivePortions : null,
+    };
+  }
+
+  const moreRestrictiveThan: Record<string, string[]> = {
+    [NP]: [DR, DR_SF, DR_NATO],
+    [DR]: [DR_SF, DR_NATO],
+    [DR_SF]: [DR_NATO],
+    [DR_NATO]: [DR_SF],
+  };
+  for (const [base, expected] of Object.entries(moreRestrictiveThan)) {
+    for (const [name, server] of [
+      ['clear-parts', () => clearParts],
+      ['high-water-mark', () => highWaterMark],
+    ] as const) {
+      it(`${name}: lists the portion labels more restrictive than ${base}`, async () => {
+        const result = await moreRestrictiveLabels(server(), base, [NP, DR, DR_SF, DR_NATO]);
+        assert.deepEqual(result.labels, expected);
+        assert.equal(result.flag, true);
+      });
+    }
+  }
+
+  it('lists a portion label once, however many portions carry it', async () => {
+    assert.deepEqual((await moreRestrictiveLabels(clearParts, DR, [DR_SF, NP, DR_SF, DR_SF])).labels, [DR_SF]);
+  });
+
+  it('lists no portion label when none is more restrictive, or when there is no portion', async () => {
+    for (const [base, portions] of [
+      [DR_NATO, []],
+      [DR_SF, [DR_SF, DR, NP]],
+      [NP, [NP]],
+    ] as const) {
+      const result = await moreRestrictiveLabels(clearParts, base, [...portions]);
+      assert.deepEqual(result.labels, [], `${base} with [${portions.join(', ')}]`);
+      assert.equal(result.flag, false);
+    }
+  });
+
   it('never offers the rollup indicator as a label an author can pick', async () => {
     const labels = await listLabels(clearParts, 'DEMO-FR');
     assert.equal(labels.some((label) => label.code.includes('/3.')), false);
