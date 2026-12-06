@@ -1,8 +1,8 @@
-import { createHash, createPrivateKey, sign, X509Certificate } from 'node:crypto';
+import { createHash, createPrivateKey, type KeyObject, sign, X509Certificate } from 'node:crypto';
 import type { FastifyInstance, FastifyRequest } from 'fastify';
 import { LABEL_NAMESPACE } from './adatp4774.ts';
 import type { BindingSigner } from './binding-signature.ts';
-import { readField, readTextField } from './guards.ts';
+import { hasExactly, readField, readTextField } from './guards.ts';
 import { isP256Key } from './signature-trust.ts';
 
 // Why the service will not bind a label to an envelope: the label is not one
@@ -22,11 +22,14 @@ export interface LabelAssertionOptions {
   refusalOf: (request: FastifyRequest, labelXml: string) => Promise<AssertionRefusal | null>;
 }
 
-// The signing input of the JWS that binds a portion's label assertion to its
-// envelope: the JWS header and payload the OpenTDF SDK writes, base64url
-// encoded, and the label's ADatP-4774 XML, which the assertion's statement
-// holds in one of the label statement formats.
-interface SignatureRequest {
+// The id of the assertion that binds a portion's label to its envelope.
+const PORTION_LABEL_ASSERTION_ID = 'portion-label';
+
+// The signing input of the JWS that binds a label assertion to its envelope:
+// the JWS header and payload the OpenTDF SDK writes, base64url encoded, and
+// the label's ADatP-4774 XML, which the assertion's statement holds in one of
+// the label statement formats.
+export interface SignatureRequest {
   format: LabelStatementFormat;
   labelXml: string;
   signingInput: string;
@@ -36,7 +39,7 @@ interface SignatureRequest {
 // xml-structured, which the OpenTDF manifest schema lists and the panel
 // writes, and xml, which panels opened before it still write until reloaded.
 const LABEL_STATEMENT_FORMATS = ['xml-structured', 'xml'] as const;
-type LabelStatementFormat = (typeof LABEL_STATEMENT_FORMATS)[number];
+export type LabelStatementFormat = (typeof LABEL_STATEMENT_FORMATS)[number];
 
 // The header the OpenTDF SDK writes for an ES256 assertion binding. Any other
 // header, one naming a key above all, is refused: the reader checks the
@@ -53,10 +56,7 @@ const HASH_BYTES = 32;
 // hash, which the SDK puts in the JWS payload: the service never sees the
 // text, only the hash of the assertion and the aggregate hash after it.
 export function registerLabelAssertions(app: FastifyInstance, options: LabelAssertionOptions): void {
-  const privateKey = createPrivateKey(options.signer.privateKey);
-  if (!isP256Key(privateKey)) {
-    throw new Error('Signing label assertions with ES256 needs an EC P-256 binding signing key');
-  }
+  const privateKey = es256PrivateKey(options.signer);
   const certificates = [new X509Certificate(options.signer.certificate), ...options.previousCertificates];
   const keys = certificates.map((certificate) => ({ alg: 'ES256', publicKey: certificate.publicKey.export({ type: 'spki', format: 'pem' }).toString() }));
 
@@ -73,14 +73,27 @@ export function registerLabelAssertions(app: FastifyInstance, options: LabelAsse
         error: `Expected { assertion: { id: "portion-label", type: "handling", scope: "tdo", appliesToState: "unencrypted", statement: { format: "xml-structured" or "xml", schema: "${LABEL_NAMESPACE}", value } }, signingInput }`,
       });
     }
-    const refusal = signingInputRefusal(body) ?? (await options.refusalOf(request, body.labelXml));
+    const refusal = signingInputRefusal(PORTION_LABEL_ASSERTION_ID, body) ?? (await options.refusalOf(request, body.labelXml));
     if (refusal !== null) {
       return reply.code(refusal.status).send({ error: refusal.error });
     }
-    // JWS carries ECDSA signatures as R || S (RFC 7518, section 3.4).
-    const signature = sign('sha256', Buffer.from(body.signingInput, 'ascii'), { key: privateKey, dsaEncoding: 'ieee-p1363' });
-    return { signature: signature.toString('base64url') };
+    return { signature: es256Signature(privateKey, body.signingInput) };
   });
+}
+
+// The binding signing key, which ES256 can use only if it is an EC P-256 key.
+export function es256PrivateKey(signer: BindingSigner): KeyObject {
+  const privateKey = createPrivateKey(signer.privateKey);
+  if (!isP256Key(privateKey)) {
+    throw new Error('Signing label assertions with ES256 needs an EC P-256 binding signing key');
+  }
+  return privateKey;
+}
+
+// The ES256 signature of a JWS signing input, base64url encoded: JWS carries
+// ECDSA signatures as R || S (RFC 7518, section 3.4).
+export function es256Signature(privateKey: KeyObject, signingInput: string): string {
+  return sign('sha256', Buffer.from(signingInput, 'ascii'), { key: privateKey, dsaEncoding: 'ieee-p1363' }).toString('base64url');
 }
 
 // The label assertion, exactly as the panel writes it, and nothing else.
@@ -94,7 +107,7 @@ function readSignatureRequest(body: unknown): SignatureRequest | null {
     hasExactly(body, ['assertion', 'signingInput']) &&
     hasExactly(assertion, ['id', 'type', 'scope', 'appliesToState', 'statement']) &&
     hasExactly(statement, ['format', 'schema', 'value']) &&
-    readField(assertion, 'id') === 'portion-label' &&
+    readField(assertion, 'id') === PORTION_LABEL_ASSERTION_ID &&
     readField(assertion, 'type') === 'handling' &&
     readField(assertion, 'scope') === 'tdo' &&
     readField(assertion, 'appliesToState') === 'unencrypted' &&
@@ -107,24 +120,16 @@ function isLabelStatementFormat(value: unknown): value is LabelStatementFormat {
   return formats.includes(value);
 }
 
-// Whether a JSON object holds those fields and no other.
-function hasExactly(value: unknown, names: readonly string[]): boolean {
-  if (typeof value !== 'object' || value === null || Array.isArray(value)) {
-    return false;
-  }
-  const fields = Object.keys(value);
-  return fields.length === names.length && names.every((name) => fields.includes(name));
-}
-
-// Why the signing input is not that of the label assertion's binding, null
-// when it is. The payload must hold the assertion's hash, and an assertionSig
-// that ends with it, after the envelope's aggregate hash (OpenTDF 4.3.0).
-function signingInputRefusal(request: SignatureRequest): AssertionRefusal | null {
+// Why the signing input is not that of the binding of the label assertion with
+// that id, null when it is. The payload must hold the assertion's hash, and an
+// assertionSig that ends with it, after the envelope's aggregate hash (OpenTDF
+// 4.3.0).
+export function signingInputRefusal(assertionId: string, request: SignatureRequest): AssertionRefusal | null {
   const payload = es256PayloadOf(request.signingInput);
   if (payload === null) {
     return { status: 422, error: 'Expected the signing input of an ES256 JWS whose payload holds assertionHash and assertionSig only' };
   }
-  const assertionHash = labelAssertionHash(request.format, request.labelXml);
+  const assertionHash = labelAssertionHash(assertionId, request.format, request.labelXml);
   if (payload.assertionHash !== assertionHash) {
     return { status: 422, error: 'The payload does not hold the hash of the assertion' };
   }
@@ -138,9 +143,9 @@ function signingInputRefusal(request: SignatureRequest): AssertionRefusal | null
 // The SHA-256 of the assertion in its JCS form (RFC 8785), as the SDK hashes
 // it before signing: its members ordered by name, its strings as JSON writes
 // them. The binding itself is left out.
-function labelAssertionHash(format: LabelStatementFormat, labelXml: string): string {
+function labelAssertionHash(assertionId: string, format: LabelStatementFormat, labelXml: string): string {
   const canonical =
-    `{"appliesToState":"unencrypted","id":"portion-label","scope":"tdo",` +
+    `{"appliesToState":"unencrypted","id":${JSON.stringify(assertionId)},"scope":"tdo",` +
     `"statement":{"format":${JSON.stringify(format)},"schema":${JSON.stringify(LABEL_NAMESPACE)},"value":${JSON.stringify(labelXml)}},"type":"handling"}`;
   return createHash('sha256').update(canonical, 'utf8').digest('hex');
 }
@@ -160,7 +165,7 @@ function es256PayloadOf(signingInput: string): { assertionHash: string; assertio
 }
 
 // The text of a base64url segment without padding, in its only encoding.
-function decodedBase64url(segment: string): string | null {
+export function decodedBase64url(segment: string): string | null {
   if (!BASE64URL.test(segment)) {
     return null;
   }
@@ -174,7 +179,7 @@ function canonicalBase64(text: string): Buffer | null {
   return bytes.toString('base64') === text ? bytes : null;
 }
 
-function parsedJson(json: string): unknown {
+export function parsedJson(json: string): unknown {
   try {
     return JSON.parse(json);
   } catch {

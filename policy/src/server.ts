@@ -32,6 +32,7 @@ import { PortionLocks, registerPortionLocks } from './portion-locks.ts';
 import type { MappedSensitivityLabel } from './sensitivity-label.ts';
 import { previousCertificates, signatureTrust } from './signature-trust.ts';
 import { loadPolicies } from './spif/reader.ts';
+import { registerSealedCopies } from './sealed-copies.ts';
 import { type ReadLabel, registerUploads } from './uploads.ts';
 
 const DEFAULT_PORTION_LOCK_LEASE_MS = 5 * 60 * 1000;
@@ -554,6 +555,25 @@ export async function buildPolicyServer(options: PolicyServerOptions): Promise<F
         return accessDecision(found.policy, await callerClearance(request, found.policy), found.label)
           ? null
           : { status: 403, error: "The caller's clearance does not allow the label" };
+      },
+    });
+    // The portal seals a stored document whole, for whoever may download it:
+    // the label authority vouches for the label of a binding it verified.
+    registerSealedCopies(app, {
+      secret: bindingSignature.secret,
+      signer: bindingSignature.signer,
+      trust,
+      labelOf: (xml) => {
+        const designated = readOriginatorLabel(xml);
+        const found = designated === null ? null : designatedLabel(designated);
+        if (found === null) {
+          return { ok: false, error: 'It is no ADatP-4774 originator label' };
+        }
+        if (!found.ok) {
+          return { ok: false, error: found.error };
+        }
+        const attributes = labelAttributes(found.policy, policies, found.label);
+        return attributes.ok ? { ok: true, code: labelCode(found.policy, found.label), attributes: attributes.attributes } : { ok: false, error: attributes.error };
       },
     });
   }

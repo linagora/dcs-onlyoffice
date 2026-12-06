@@ -130,9 +130,14 @@ export function registerPackageSignatures(app: FastifyInstance, options: Package
     // A Sensitivity Label Information part could change the label Word shows,
     // and the signature does not cover it: the verdict names it.
     const labelInformationPart = await labelInformationPartOf(zip);
-    const served = { documentId: headerOf(request, DOCUMENT_ID_HEADER), latestSignature: headerOf(request, LATEST_SIGNATURE_HEADER) };
-    return { ...(await bindingVerdict(zip, await readPackageLabels(zip), options.trust, served)), labelInformationPart };
+    return { ...(await bindingVerdict(zip, await readPackageLabels(zip), options.trust, servedDocumentOf(request))), labelInformationPart };
   });
+}
+
+// The document the portal says it serves a package as, and the latest
+// signature it stored for that document.
+export function servedDocumentOf(request: FastifyRequest): ServedDocument {
+  return { documentId: headerOf(request, DOCUMENT_ID_HEADER), latestSignature: headerOf(request, LATEST_SIGNATURE_HEADER) };
 }
 
 // The parts written, as the portal stores them.
@@ -155,7 +160,7 @@ function storedCustomProperties(request: FastifyRequest): string | null {
 }
 
 // The package a request from the portal carries, or why it is refused.
-async function packageOf(request: FastifyRequest, secret: string): Promise<{ ok: true; zip: JSZip } | { ok: false; status: 403 | 415 | 422; error: string }> {
+export async function packageOf(request: FastifyRequest, secret: string): Promise<{ ok: true; zip: JSZip } | { ok: false; status: 403 | 415 | 422; error: string }> {
   const received = packageBody(request, secret);
   if (!received.ok) {
     return received;

@@ -31,9 +31,17 @@ import {
 import { buildEditorConfig, type EditorMode, isEditorLanguage, signEditorConfig } from './editor-config.ts';
 import { type CommandService, requestForceSave } from './onlyoffice.ts';
 import { registerOpentdfRelay } from './opentdf-relay.ts';
-import { renderDocumentListPage, renderEditorPage, renderPortionPage, renderRestrictedDocumentPage, renderSavingDocumentPage } from './pages.ts';
+import {
+  renderDocumentListPage,
+  renderEditorPage,
+  renderMessagePage,
+  renderPortionPage,
+  renderRestrictedDocumentPage,
+  renderSavingDocumentPage,
+} from './pages.ts';
 import { registerPluginRoutes } from './plugin-routes.ts';
 import { registerPolicyRelay } from './policy-relay.ts';
+import { SealedCopies } from './sealed-copies.ts';
 import { labelsForUpload, registerUploads, UPLOAD_LIMIT_MEGABYTES } from './uploads.ts';
 
 interface DocumentParams {
@@ -87,6 +95,17 @@ export function buildServer(config: PortalConfig): FastifyInstance {
   const bindingSignatures = new BindingSignatures(config.policyInternalUrl, config.bindingSignatureSecret, journal, app.log, async (id) =>
     latestSignatureOf(config.documentsDirectory, id),
   );
+  const sealedCopies = new SealedCopies(
+    {
+      policyInternalUrl: config.policyInternalUrl,
+      opentdfInternalUrl: config.opentdfInternalUrl,
+      opentdfPublicUrl: config.opentdfPublicUrl,
+      secret: config.bindingSignatureSecret,
+    },
+    journal,
+    app.log,
+    async (id) => latestSignatureOf(config.documentsDirectory, id),
+  );
   const commands: CommandService = { internalUrl: config.onlyofficeInternalUrl, secret: config.onlyofficeJwtSecret };
   const editingSessions = new EditingSessions(
     commands,
@@ -129,7 +148,15 @@ export function buildServer(config: PortalConfig): FastifyInstance {
     const listed = documents.map((document, index) => ({ document, decision: decisions[index] ?? { open: false, reason: 'unavailable' } as const }));
     return reply
       .type('text/html; charset=utf-8')
-      .send(renderDocumentListPage(session.user, listed, templates, { labels: uploadLabels, limitMegabytes: UPLOAD_LIMIT_MEGABYTES }));
+      .send(
+        renderDocumentListPage(
+          session.user,
+          listed,
+          templates,
+          { labels: uploadLabels, limitMegabytes: UPLOAD_LIMIT_MEGABYTES },
+          { sealedCopyExport: config.sealedCopyExport },
+        ),
+      );
   });
 
   app.get('/api/me', async (request) => requireSession(request).user);
@@ -214,6 +241,40 @@ export function buildServer(config: PortalConfig): FastifyInstance {
       .header('Content-Disposition', attachment(document.fileName, fileNameOf(document.id, document.format)))
       .send(content);
   });
+
+  // A sealed copy of the stored file, for whoever may download the document:
+  // the same decision, and a copy only if the stored file's signature
+  // verifies. Where the setting turns the export off, this address is not
+  // there at all.
+  if (config.sealedCopyExport) {
+    app.get<{ Params: DocumentParams }>('/documents/:id/export', async (request, reply) => {
+      const document = await findDocument(config.documentsDirectory, request.params.id);
+      if (document === null) {
+        return reply.code(404).send({ error: 'Document not found' });
+      }
+      const { user } = requireSession(request);
+      const decision = await documentAccess.decideOne(user, document);
+      if (!decision.open) {
+        return refuse(reply, user, decision);
+      }
+      const sealed = await sealedCopies.seal(document, user);
+      if (sealed.status === 'refused') {
+        return reply.code(422).type('text/html; charset=utf-8').send(renderMessagePage('Export refused', sealed.message));
+      }
+      if (sealed.status === 'unavailable') {
+        return reply
+          .code(503)
+          .type('text/html; charset=utf-8')
+          .send(renderMessagePage('Export unavailable', 'The sealed copy could not be made right now. Try again later.'));
+      }
+      // Neither a media type that a browser would unpack, nor one that a
+      // viewer would try to open: a sealed copy is read with the platform.
+      return reply
+        .type('application/octet-stream')
+        .header('Content-Disposition', attachment(`${document.fileName}.tdf`, `${fileNameOf(document.id, document.format)}.tdf`))
+        .send(sealed.content);
+    });
+  }
 
   // A protected portion read outside the editor, on its portion page. The
   // portal decides on the document as it does to open it, and hands the page

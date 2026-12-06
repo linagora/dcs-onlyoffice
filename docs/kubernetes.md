@@ -48,7 +48,7 @@ helm upgrade --install dcs deploy/helm/dcs --namespace dcs \
   --wait --wait-for-jobs --timeout 20m
 ```
 
-[`values.yaml`](../deploy/helm/dcs/values.yaml) describes every setting; those of the [hosted configuration](hosting.md#configuration) have their counterparts there, such as `portal.clearanceCheckSeconds`, `policy.portionLockLeaseSeconds` and `policy.labelMappingFile`, which names a file of the image's `/repo/deploy/spif`.
+[`values.yaml`](../deploy/helm/dcs/values.yaml) describes every setting; those of the [hosted configuration](hosting.md#configuration) have their counterparts there, such as `portal.clearanceCheckSeconds`, `portal.sealedCopyExport`, `policy.portionLockLeaseSeconds` and `policy.labelMappingFile`, which names a file of the image's `/repo/deploy/spif`.
 
 The clearance directory starts from the image's `deploy/directory/seeds`, whose fictional accounts end in `@dcs.test`. To give the provider's accounts their clearances, pass a file in the format of the [hosting guide](hosting.md#accounts-and-clearances): `--set-file 'policy.seeds.hosted\.json'=hosted.json`.
 

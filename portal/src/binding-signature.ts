@@ -8,8 +8,8 @@ const SIGNATURE_TIMEOUT_MS = 30_000;
 const STORED_CUSTOM_PROPERTIES_HEADER = 'x-stored-custom-properties';
 // The document a file is stored or served as, and the latest signature the
 // portal stored for that document.
-const DOCUMENT_ID_HEADER = 'x-document-id';
-const LATEST_SIGNATURE_HEADER = 'x-latest-signature';
+export const DOCUMENT_ID_HEADER = 'x-document-id';
+export const LATEST_SIGNATURE_HEADER = 'x-latest-signature';
 // Beyond this, once encoded, a header could exceed what the policy service
 // accepts.
 const STORED_CUSTOM_PROPERTIES_LIMIT = 8 * 1024;
@@ -56,11 +56,11 @@ type DocumentRef = Pick<StoredDocument, 'id' | 'format'>;
 // A stored document whose file is being served, with the latest signature
 // the portal stored for it when it looked the document up, before it read
 // the file.
-type CheckedDocument = Pick<StoredDocument, 'id' | 'format' | 'latestSignature'>;
+export type CheckedDocument = Pick<StoredDocument, 'id' | 'format' | 'latestSignature'>;
 
 // The reason the policy service gives a file whose signature is not the
 // latest the portal sent it.
-const NOT_THE_LATEST = 'Not the latest signed version';
+export const NOT_THE_LATEST = 'Not the latest signed version';
 
 // A file to store, and the value of its signature: null when the policy
 // service could not sign it.

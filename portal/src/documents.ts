@@ -27,12 +27,16 @@ export type SaveKind = 'session-ended' | 'forced';
 
 const DOCX_CONTENT_TYPE = 'application/vnd.openxmlformats-officedocument.wordprocessingml.document';
 
+// A media type, in the form the OpenTDF SDK asks for the payload of a sealed
+// copy.
+type MediaType = `${string}/${string}`;
+
 // Each format's file extension, media type and ONLYOFFICE editor.
 // A workbook's page shows its screen marking, since the spreadsheet editor
 // shows its page marking only when printing; a text document's pages show
 // theirs.
 export const DOCUMENT_FORMATS: Readonly<
-  Record<DocumentFormat, { extension: string; contentType: string; documentType: 'word' | 'cell'; screenMarked: boolean }>
+  Record<DocumentFormat, { extension: string; contentType: MediaType; documentType: 'word' | 'cell'; screenMarked: boolean }>
 > = {
   docx: { extension: '.docx', contentType: DOCX_CONTENT_TYPE, documentType: 'word', screenMarked: false },
   xlsx: { extension: '.xlsx', contentType: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', documentType: 'cell', screenMarked: true },
