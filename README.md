@@ -199,6 +199,8 @@ Docker Compose builds the stack's own images from the checkout. Each merge to `m
 
 ### What the document holds
 
+[Protected Portions in Office Open XML](docs/specification/protected-portions-in-ooxml.md), version 1, specifies these files: how a text document and a workbook hold each portion, its envelope and its label, what a reader checks, the document label's binding and the sealed copy, so that another implementation can read and write them. Its text is under CC BY 4.0.
+
 - **Each portion** is a locked content control whose tag names the portion and its label, and whose content is a placeholder with the portion's marking. Its envelope, a ZTDF archive holding the encrypted text and the label as a bound assertion, and its ADatP-4774 label in clear sit in **one Custom XML part per portion** (`urn:linagora:dcs:portion:1`). Portions written before encryption keep their text in clear there; the panel still shows them, with a warning.
 - **The document label** is stored as an ADatP-4778.2 `BindingInformation` part that references the package parts it covers, alongside a small part (`urn:linagora:dcs:document:1`) that keeps the base label. Its first child is the XML signature the policy service adds at each save.
 - **The page marking** is a locked content control, first in every header and last in every footer, whose tag names the document label it shows and whose paragraph holds its marking. The first section has all three kinds of header and footer (default, first page, even pages); a later section only keeps the page marking in the ones of its own, the others showing the previous section's.
@@ -337,7 +339,7 @@ The CI runs the type checks, the API tests and the plugin's tests, then the end-
 | [`policy/`](policy) | Policy service and its API tests, and the OpenTDF provisioning job |
 | [`e2e/`](e2e) | Playwright end-to-end tests, the searches of the Document Server, the README's screenshot captures |
 | [`deploy/`](deploy) | Docker Compose stack, proxies, local IdP, OpenTDF configuration, PostgreSQL setup, demo SPIF, clearances and documents |
-| [`docs/`](docs) | Hosting guide, architecture decisions, research notes on the standards, ONLYOFFICE, LemonLDAP::NG and OpenTDF, screenshots |
+| [`docs/`](docs) | Hosting guide, format specification, architecture decisions, research notes on the standards, ONLYOFFICE, LemonLDAP::NG and OpenTDF, screenshots |
 | [`CONTEXT.md`](CONTEXT.md) | Glossary of the project's domain |
 
 ## Roadmap
@@ -364,6 +366,7 @@ Iterations 6 to 9 are done: workbooks, uploaded or created on the platform, with
 - **STANAG 4778 / ADatP-4778.** Metadata binding, with its OOXML profile ADatP-4778.2.
 - **Open XML SPIF 2.1.** Security policy information files ([xmlspif.org](http://www.xmlspif.org/)).
 - **OpenTDF / ZTDF.** Trusted data format and key access ([opentdf.io](https://opentdf.io)).
+- **Protected Portions in Office Open XML.** This project's own specification, version 1, of how a document holds its protected portions, their envelopes and labels, and of the sealed copy, which cites the standards above ([docs/specification](docs/specification/protected-portions-in-ooxml.md)).
 
 The tests compare the label and binding outputs with reference documents validated against the standards' schemas, and label verdicts with the spiffing reference implementation. The notes in [docs/research](docs/research) cite the sections they rely on.
 
@@ -380,6 +383,8 @@ Please do not report vulnerabilities in public issues: see [SECURITY.md](SECURIT
 Copyright © 2026 [LINAGORA](https://linagora.com).
 
 DCS ONLYOFFICE is free software, released under the [GNU Affero General Public License v3.0](LICENSE). If you run a modified version on a server, you must offer its source code to the users of that server.
+
+The text of the [format specification](docs/specification/protected-portions-in-ooxml.md) is the one exception: it is licensed under [Creative Commons Attribution 4.0 International](https://creativecommons.org/licenses/by/4.0/) (CC BY 4.0), as it states at its top, so that other implementations can build on it. The code that implements it stays under the AGPL.
 
 ## Acknowledgements
 
