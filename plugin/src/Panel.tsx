@@ -2,7 +2,7 @@ import type { JSX } from 'preact';
 import { useCallback, useMemo, useState } from 'preact/hooks';
 import type { BubbleContent } from './bubble-channel.ts';
 import type { SelectedContent, WriteOutcome } from './commands.ts';
-import { type CopyInClear, watchedTextsOf } from './copies.ts';
+import { type CopyInClear, offersToProtect, watchedTextsOf } from './copies.ts';
 import { copyGuardOf, useCopyGuard } from './copy-guard.ts';
 import { type CopyWarning, CopyWarnings } from './CopyWarnings.tsx';
 import { DocumentLabel } from './DocumentLabel.tsx';
@@ -155,15 +155,23 @@ export function Panel({ pluginReady }: PanelProps): JSX.Element {
   // guard off, nothing is looked for.
   const watched = useMemo(() => watchedTextsOf(portions, readings, moreRestrictiveLabels), [portions, readings, moreRestrictiveLabels]);
   const { copies, show } = useCopiesInClear(copyGuard ? editorType : null, watched);
+  // The editor's menus, and the warnings of copies in clear, only offer what
+  // the panel can carry out: a form that protects selected content.
+  const canProtect = offersPortions && offeredLabels !== null && offeredLabels.length > 0;
+  // The labels that the form offers, the ones the person may give. A protection
+  // that a warning starts is made under the label of the portion it copies, with
+  // no other to choose: without that label to give, the warning only shows.
+  const givable = canProtect && offeredLabels !== null ? new Set(offeredLabels.map((label) => label.code).filter((code) => !unreadable.has(code))) : null;
   // The label that a copy's warning names is that of the portion it copies,
-  // which a protection of the copy picks.
+  // which a protection of the copy is made under.
   const copyWarnings = copies.flatMap((copy): CopyWarning[] => {
     const portion = portions.find((candidate) => candidate.id === copy.portionId);
     if (portion === undefined) {
       return [];
     }
     const shown = shownLabelOf(portion, readings.get(portion.id) ?? null, labelList);
-    return [{ copy, marking: shown.marking.text, labelCode: shown.label?.code ?? portion.labelCode }];
+    const labelCode = shown.label?.code ?? portion.labelCode;
+    return [{ copy, marking: shown.marking.text, labelCode, protectOffered: offersToProtect(copy, labelCode, givable) }];
   });
   const showCopy = (copy: CopyInClear): void => {
     show(copy).catch((error: unknown) => {
@@ -178,9 +186,6 @@ export function Panel({ pluginReady }: PanelProps): JSX.Element {
       setProtectionRequest((previous) => ({ count: previous.count + 1, labelCode: null }));
     }
   }, []);
-  // The editor's menus, and the warnings of copies in clear, only offer what
-  // the panel can carry out: a form that protects selected content.
-  const canProtect = offersPortions && offeredLabels !== null && offeredLabels.length > 0;
   useMenuEntryPoints(pluginReady, canProtect, requestFromMenu);
   // Protecting a copy selects the paragraph that holds it, which the author
   // then sees, confirms and warns as for any content already in the document,
@@ -293,7 +298,7 @@ export function Panel({ pluginReady }: PanelProps): JSX.Element {
           {messages.copyBlocked}
         </p>
       )}
-      <CopyWarnings warnings={copyWarnings} onShow={showCopy} onProtect={canProtect ? protectCopy : null} />
+      <CopyWarnings warnings={copyWarnings} onShow={showCopy} onProtect={protectCopy} />
       {labels.status === 'loading' && <p class="muted">{messages.loadingPolicy}</p>}
       {labels.status === 'failed' && <p class="error">{messages.policyFailed(labels.reason)}</p>}
       {labels.status === 'loaded' && (
