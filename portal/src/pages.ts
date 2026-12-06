@@ -99,6 +99,7 @@ const JOURNAL_CATEGORY_NAMES: Readonly<Record<JournalCategory, string>> = {
   clearance: 'Clearance change',
   session: 'Editing session',
   'stored-file': 'Stored file alert',
+  export: 'Sealed copy export',
 };
 
 // A label a person may give an uploaded document.
@@ -120,10 +121,22 @@ export interface ListedDocument {
   decision: DocumentDecision;
 }
 
+// What the list offers beside what the upload form does.
+export interface ListOptions {
+  // Whether each document that may be downloaded offers a sealed copy too.
+  sealedCopyExport: boolean;
+}
+
 // A document the person may not open shows only its base label's marking:
 // its name and identifier can be sensitive too, and the restricted documents
 // come last, ordered by marking, so that their place reveals nothing either.
-export function renderDocumentListPage(user: UserIdentity, documents: ListedDocument[], templates: DocumentTemplate[], upload: UploadForm): string {
+export function renderDocumentListPage(
+  user: UserIdentity,
+  documents: ListedDocument[],
+  templates: DocumentTemplate[],
+  upload: UploadForm,
+  options: ListOptions,
+): string {
   const openRows = documents.flatMap(({ document, decision }) =>
     decision.open
       ? [
@@ -131,7 +144,11 @@ export function renderDocumentListPage(user: UserIdentity, documents: ListedDocu
   <td><a href="/documents/${document.id}/edit">${escapeHtml(document.fileName)}</a></td>
   <td class="actions">
     <a href="/documents/${document.id}/view" aria-label="Read ${escapeHtml(document.fileName)}">Read</a>
-    <a href="/documents/${document.id}/download" aria-label="Download ${escapeHtml(document.fileName)}">Download</a>
+    <a href="/documents/${document.id}/download" aria-label="Download ${escapeHtml(document.fileName)}">Download</a>${
+      options.sealedCopyExport
+        ? `\n    <a href="/documents/${document.id}/export" aria-label="Export sealed copy of ${escapeHtml(document.fileName)}">Export sealed copy</a>`
+        : ''
+    }
   </td>
 </tr>`,
         ]
@@ -318,7 +335,7 @@ export function renderJournalPage(user: UserIdentity, query: JournalQuery, journ
     `${renderHeader(user)}
 <main>
   <h2>Journal</h2>
-  <p>Every change of labels and of access, and every alert on a stored file, newest first. Entries are only ever added. Times are UTC.</p>
+  <p>Every change of labels and of access, every alert on a stored file, and every sealed copy exported or refused, newest first. Entries are only ever added. Times are UTC.</p>
   <form class="journal-filters" method="get" action="/admin/journal" aria-label="Journal filters">
     <label>Document <input name="document" value="${escapeHtml(query.document)}"></label>
     <label>Person <input name="person" value="${escapeHtml(query.person)}"></label>

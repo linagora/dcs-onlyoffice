@@ -56,6 +56,10 @@ portal:
   editorLanguage: en
   # How often the portal checks the clearances of the people editing.
   clearanceCheckSeconds: 60
+  # Whether the document list offers an export of a sealed copy of each
+  # document that may be downloaded; false hides it, and its address answers
+  # 404.
+  sealedCopyExport: true
   # Copies the demo documents of deploy/demo/documents into the storage, those
   # it does not hold yet, at each start.
   seedDemoDocuments: true

@@ -119,6 +119,25 @@ function startSignInServices(settings: Record<string, string>): void {
   composeWith(settings, 'up', '-d', '--wait', '--no-deps', 'idp', 'portal');
 }
 
+// Restarts the portal alone with settings other than those of deploy/.env,
+// such as the one that hides the export of sealed copies, while `during`
+// runs; then with those of deploy/.env again. The portal keeps its sessions
+// in memory: whoever was signed in signs in again after each restart. A run
+// interrupted meanwhile leaves the portal with the other settings until
+// compose starts it again.
+export async function withPortalSettings(settings: Record<string, string>, during: () => Promise<void>): Promise<void> {
+  startPortal(settings);
+  try {
+    await during();
+  } finally {
+    startPortal({});
+  }
+}
+
+function startPortal(settings: Record<string, string>): void {
+  composeWith(settings, 'up', '-d', '--wait', '--no-deps', 'portal');
+}
+
 // A signing key, its certificate and the previous signing certificates, as
 // deploy/.env sets them.
 export type SigningKeySettings = { BINDING_SIGNING_KEY: string; BINDING_SIGNING_CERTIFICATE: string; BINDING_PREVIOUS_CERTIFICATES: string };

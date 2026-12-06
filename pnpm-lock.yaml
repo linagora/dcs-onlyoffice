@@ -114,6 +114,9 @@ importers:
       '@fastify/static':
         specifier: 10.1.5
         version: 10.1.5
+      '@opentdf/sdk':
+        specifier: file:../plugin/vendor/opentdf-sdk-0.21.0-hybrid.1.tgz
+        version: file:plugin/vendor/opentdf-sdk-0.21.0-hybrid.1.tgz(@bufbuild/protobuf@2.15.0)
       '@xmldom/xmldom':
         specifier: 0.9.12
         version: 0.9.12

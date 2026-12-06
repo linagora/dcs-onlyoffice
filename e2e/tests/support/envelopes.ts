@@ -4,12 +4,20 @@ import type { PortionPart } from './docx.ts';
 import { arrayField, field, stringField, stringsOf } from './json.ts';
 
 const MANIFEST = '0.manifest.json';
+const PAYLOAD = '0.payload';
+// The assertion that binds a portion's label to its envelope; a sealed
+// copy's document label has its own.
 const LABEL_ASSERTION_ID = 'portion-label';
+export const DOCUMENT_LABEL_ASSERTION_ID = 'document-label';
+// Each segment of an encrypted payload holds an AES-GCM nonce of 12 bytes and
+// a tag of 16 around the bytes it seals.
+const SEGMENT_OVERHEAD_BYTES = 12 + 16;
 
 export interface EnvelopeAssertion {
+  id: string | null;
   type: string | null;
   statementFormat: string | null;
-  // The portion label's XML.
+  // The label's XML.
   statementValue: string | null;
 }
 
@@ -23,6 +31,8 @@ export interface KeyAccessObject {
 
 export interface EnvelopeManifest {
   keyAccess: KeyAccessObject[];
+  // How many bytes of the sealed content one segment of the payload holds.
+  segmentSize: number | null;
   // The FQNs of the attribute values the envelope's policy names.
   dataAttributes: string[];
   assertions: EnvelopeAssertion[];
@@ -50,26 +60,42 @@ export async function envelopeManifestOf(envelope: string): Promise<EnvelopeMani
   // The envelope's own access policy, base64-encoded JSON.
   const encodedZtdfPolicy = stringField(information, 'policy');
   const ztdfPolicy: unknown = encodedZtdfPolicy === null ? null : JSON.parse(Buffer.from(encodedZtdfPolicy, 'base64').toString('utf8'));
+  const segmentSize = field(field(information, 'integrityInformation'), 'segmentSizeDefault');
   return {
     keyAccess: arrayField(information, 'keyAccess').map((keyAccess) => ({
       type: stringField(keyAccess, 'type'),
       url: stringField(keyAccess, 'url'),
       kid: stringField(keyAccess, 'kid'),
     })),
+    segmentSize: typeof segmentSize === 'number' ? segmentSize : null,
     dataAttributes: stringsOf(arrayField(field(ztdfPolicy, 'body'), 'dataAttributes'), 'attribute'),
     assertions: arrayField(manifest, 'assertions').map((assertion) => {
       const statement = field(assertion, 'statement');
-      return { type: stringField(assertion, 'type'), statementFormat: stringField(statement, 'format'), statementValue: stringField(statement, 'value') };
+      return { id: stringField(assertion, 'id'), type: stringField(assertion, 'type'), statementFormat: stringField(statement, 'format'), statementValue: stringField(statement, 'value') };
     }),
   };
 }
 
+// The length of the encrypted payload of a ZTDF archive, and the entries it
+// holds.
+export async function sealedContentOf(archive: Uint8Array): Promise<{ entries: string[]; payloadLength: number }> {
+  const zip = await JSZip.loadAsync(archive);
+  return { entries: Object.keys(zip.files).sort(), payloadLength: (await zip.file(PAYLOAD)?.async('uint8array'))?.length ?? 0 };
+}
+
+// The length of the encrypted payload that sealing `plainLength` bytes gives,
+// in segments of `segmentSize` bytes.
+export function sealedPayloadLength(plainLength: number, segmentSize: number): number {
+  return plainLength + Math.max(1, Math.ceil(plainLength / segmentSize)) * SEGMENT_OVERHEAD_BYTES;
+}
+
 // The binding of the label assertion in an envelope, as base64 ZTDF, checked
 // with the key of a certificate given as base64-encoded PEM, as the
-// deployment's settings hold it.
-export async function labelBindingOf(envelope: string, certificate: string): Promise<LabelBinding> {
+// deployment's settings hold it; of the assertion with that id, the portion's
+// label assertion unless told another.
+export async function labelBindingOf(envelope: string, certificate: string, assertionId: string = LABEL_ASSERTION_ID): Promise<LabelBinding> {
   const manifest = await manifestOf(await JSZip.loadAsync(Buffer.from(envelope, 'base64')));
-  const assertion = labelAssertionOf(manifest);
+  const assertion = labelAssertionOf(manifest, assertionId);
   const [header = '', payload = '', signature = ''] = (stringField(field(assertion, 'binding'), 'signature') ?? '').split('.');
   const expected = bindingPayload(assertion, aggregateHashOf(manifest));
   return {
@@ -166,8 +192,8 @@ async function manifestOf(zip: JSZip): Promise<object> {
   return manifest;
 }
 
-function labelAssertionOf(manifest: object): unknown {
-  return arrayField(manifest, 'assertions').find((assertion) => stringField(assertion, 'id') === LABEL_ASSERTION_ID) ?? null;
+function labelAssertionOf(manifest: object, assertionId: string = LABEL_ASSERTION_ID): unknown {
+  return arrayField(manifest, 'assertions').find((assertion) => stringField(assertion, 'id') === assertionId) ?? null;
 }
 
 // The segments' hashes one after the other.

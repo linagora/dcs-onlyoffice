@@ -105,6 +105,8 @@ spec:
               value: {{ .Values.portal.editorLanguage | quote }}
             - name: CLEARANCE_CHECK_SECONDS
               value: {{ .Values.portal.clearanceCheckSeconds | quote }}
+            - name: SEALED_COPY_EXPORT
+              value: {{ .Values.portal.sealedCopyExport | quote }}
             - name: OIDC_ISSUER
               value: {{ include "dcs.issuer" . | quote }}
             - name: OIDC_CLIENT_ID
