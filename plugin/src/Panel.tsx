@@ -180,10 +180,19 @@ export function Panel({ pluginReady }: PanelProps): JSX.Element {
       }),
     [copies, portions, readings, labelList],
   );
-  useCopyReports(documentId, foundCopies);
+  useCopyReports(documentId, editorType, foundCopies);
   const copyWarnings = foundCopies.map((found): CopyWarning => ({ ...found, protectOffered: offersToProtect(found.copy, found.labelCode, givable) }));
+  // Whether the editor held back the last selection of a copy, as the author
+  // types in a cell, which a selection would end: the panel says why for as
+  // long as they type.
+  const [selectionHeldBack, setSelectionHeldBack] = useState(false);
+  const selectCopy = async (copy: CopyInClear): Promise<boolean> => {
+    const shown = await show(copy);
+    setSelectionHeldBack(shown === 'cell-being-edited');
+    return shown === 'shown';
+  };
   const showCopy = (copy: CopyInClear): void => {
-    show(copy).catch((error: unknown) => {
+    selectCopy(copy).catch((error: unknown) => {
       logProblem('Showing a copy in clear', error);
     });
   };
@@ -196,13 +205,13 @@ export function Panel({ pluginReady }: PanelProps): JSX.Element {
     }
   }, []);
   useMenuEntryPoints(pluginReady, canProtect, requestFromMenu);
-  // Protecting a copy selects the paragraph that holds it, which the author
-  // then sees, confirms and warns as for any content already in the document,
-  // under the label of the portion the copy came from. A paragraph that is
-  // gone leaves nothing to protect.
+  // Protecting a copy selects the paragraph or the cells that hold it, which
+  // the author then sees, confirms and warns as for any content already in the
+  // document, under the label of the portion the copy came from. A paragraph
+  // that is gone leaves nothing to protect.
   const protectCopy = ({ copy, labelCode }: CopyWarning): void => {
     const select = async (): Promise<void> => {
-      if (await show(copy)) {
+      if (await selectCopy(copy)) {
         setProtectionRequest((previous) => ({ count: previous.count + 1, labelCode }));
       }
     };
@@ -307,7 +316,12 @@ export function Panel({ pluginReady }: PanelProps): JSX.Element {
           {messages.copyBlocked}
         </p>
       )}
-      <CopyWarnings warnings={copyWarnings} onShow={showCopy} onProtect={protectCopy} />
+      <CopyWarnings warnings={copyWarnings} inCells={editorType === 'cell'} onShow={showCopy} onProtect={protectCopy} />
+      {selectionHeldBack && documentState?.cellBeingEdited === true && (
+        <p class="warning" role="status" data-testid="copy-selection-held-back">
+          {messages.cellBeingEdited}
+        </p>
+      )}
       {labels.status === 'loading' && <p class="muted">{messages.loadingPolicy}</p>}
       {labels.status === 'failed' && <p class="error">{messages.policyFailed(labels.reason)}</p>}
       {labels.status === 'loaded' && (

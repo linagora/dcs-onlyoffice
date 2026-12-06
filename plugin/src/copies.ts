@@ -1,4 +1,4 @@
-import type { BodyParagraph } from './commands.ts';
+import type { BodyParagraph, CellSpan, RowCell } from './commands.ts';
 import { exceedsPortionTextLimit, type StoredPortion } from './portions.ts';
 import type { PortionReading } from './readings.ts';
 
@@ -12,7 +12,8 @@ import type { PortionReading } from './readings.ts';
 // portion without being a copy. Both sides are compared in one Unicode form,
 // with the case folded and every whitespace removed, so that a copy that was
 // retyped, reflowed or pasted from a source that writes accents apart is still
-// one.
+// one. A workbook's row is read as a paragraph is, its cells one after the
+// other, so that a run may stand across them.
 export const COPY_RUN_LENGTH = 40;
 export const SHORTEST_COPIED_PORTION_LENGTH = 20;
 
@@ -22,13 +23,16 @@ export interface WatchedText {
   text: string;
 }
 
-// A copy in clear of a portion's text, with the paragraph that holds it, and
-// whether that paragraph would pass the checks of the protection of existing
-// content, so that the panel may offer to protect it.
+// A copy in clear of a portion's text, with the paragraph, or the workbook's
+// row, that holds it, and whether that paragraph or row would pass the checks
+// of the protection of existing content, so that the panel may offer to
+// protect it. In a row, `cells` tells which of its cells hold the copy, which
+// the panel selects to show it and to protect it; it is null in a paragraph.
 export interface CopyInClear {
   portionId: string;
   paragraphId: string;
   protectable: boolean;
+  cells: CellSpan | null;
 }
 
 // A run of text that counts holds a character that is none of a digit, a
@@ -55,12 +59,15 @@ export function watchedTextsOf(
 // one for each portion and each paragraph that holds a copy of it, in the
 // order of the paragraphs and, within a paragraph, of the portions, each with
 // whether its paragraph would pass the checks of the protection of existing
-// content.
+// content. A workbook's row holds a copy as a paragraph does, across its
+// cells, and the copy says which cells hold it: from the one that holds the
+// first character of the first copy of the portion in the row to the one that
+// holds the last character of the last.
 export function findCopiesInClear(paragraphs: readonly BodyParagraph[], watched: readonly WatchedText[]): CopyInClear[] {
   // The runs of the portions' texts that count, with the portions that hold
   // each of them, and the texts of the shorter portions, which count whole.
   const holders = new Map<string, string[]>();
-  const wholes: { portionId: string; text: string }[] = [];
+  const wholes: { portionId: string; text: string; length: number }[] = [];
   for (const { portionId, text } of watched) {
     const compared = comparedText(text);
     const length = Array.from(compared).length;
@@ -69,11 +76,11 @@ export function findCopiesInClear(paragraphs: readonly BodyParagraph[], watched:
     }
     if (length < COPY_RUN_LENGTH) {
       if (COUNTS_AS_TEXT.test(compared)) {
-        wholes.push({ portionId, text: compared });
+        wholes.push({ portionId, text: compared, length });
       }
       continue;
     }
-    for (const run of runsOf(compared)) {
+    for (const { run } of runsOf(compared)) {
       if (!COUNTS_AS_TEXT.test(run)) {
         continue;
       }
@@ -91,18 +98,29 @@ export function findCopiesInClear(paragraphs: readonly BodyParagraph[], watched:
   const order = [...new Set(watched.map(({ portionId }) => portionId))];
   const copies: CopyInClear[] = [];
   for (const paragraph of paragraphs) {
-    const compared = comparedText(paragraph.text);
-    const found = new Set<string>();
+    // A row's cells are compared one by one, and read one after the other.
+    const pieces = paragraph.cells === null ? null : paragraph.cells.map((cell) => comparedText(cell.text));
+    const compared = pieces === null ? comparedText(paragraph.text) : pieces.join('');
+    // Where the copies of each portion stand in the compared text, in
+    // characters: only a row needs it, to tell the cells that hold them.
+    const found = new Map<string, { start: number; end: number }>();
+    const note = (portionId: string, start: number, end: number): void => {
+      const known = found.get(portionId);
+      found.set(portionId, known === undefined ? { start, end } : { start: Math.min(known.start, start), end: Math.max(known.end, end) });
+    };
     for (const whole of wholes) {
-      if (compared.includes(whole.text)) {
-        found.add(whole.portionId);
+      for (const start of occurrencesOf(whole.text, compared)) {
+        note(whole.portionId, start, start + whole.length);
+        if (pieces === null) {
+          break;
+        }
       }
     }
-    for (const run of holders.size === 0 ? [] : runsOf(compared)) {
+    for (const { start, run } of holders.size === 0 ? [] : runsOf(compared)) {
       for (const portionId of holders.get(run) ?? NO_PORTION_IDS) {
-        found.add(portionId);
+        note(portionId, start, start + COPY_RUN_LENGTH);
       }
-      if (found.size === order.length) {
+      if (pieces === null && found.size === order.length) {
         break;
       }
     }
@@ -113,12 +131,30 @@ export function findCopiesInClear(paragraphs: readonly BodyParagraph[], watched:
     // would refuse the paragraph for.
     const protectable = paragraph.protectable && !exceedsPortionTextLimit(paragraph.text);
     for (const portionId of order) {
-      if (found.has(portionId)) {
-        copies.push({ portionId, paragraphId: paragraph.id, protectable });
+      const extent = found.get(portionId);
+      if (extent !== undefined) {
+        const cells = paragraph.cells === null || pieces === null ? null : cellsHolding(paragraph.cells, pieces, extent);
+        copies.push({ portionId, paragraphId: paragraph.id, protectable, cells });
       }
     }
   }
   return copies;
+}
+
+// The cells of a row from the one that holds the first character of a stretch
+// of its compared text, in characters, to the one that holds the last; each
+// cell's compared text is the piece at its position. null if the stretch lies
+// in none, which the row's own pieces never give.
+function cellsHolding(cells: readonly RowCell[], pieces: readonly string[], stretch: { start: number; end: number }): CellSpan | null {
+  const ends: number[] = [];
+  let total = 0;
+  for (const piece of pieces) {
+    total += Array.from(piece).length;
+    ends.push(total);
+  }
+  const first = cells[ends.findIndex((end) => end > stretch.start)];
+  const last = cells[ends.findIndex((end) => end >= stretch.end)];
+  return first === undefined || last === undefined ? null : { first: first.column, last: last.column };
 }
 
 // Whether the warning of a copy offers to protect the paragraph that holds it:
@@ -131,14 +167,24 @@ export function offersToProtect(copy: CopyInClear, labelCode: string, givable: R
   return copy.protectable && givable !== null && givable.has(labelCode);
 }
 
+// Whether two copies stand in the same cells of a row, or both in a paragraph.
+export function sameCells(left: CellSpan | null, right: CellSpan | null): boolean {
+  return left === null || right === null ? left === right : left.first === right.first && left.last === right.last;
+}
+
 // Whether two lists give the same copies, in the same order, each as
-// protectable as in the other.
+// protectable as in the other, and in a row, in the same cells.
 export function sameCopies(left: readonly CopyInClear[], right: readonly CopyInClear[]): boolean {
   return (
     left.length === right.length &&
     left.every((copy, index) => {
       const other = right[index];
-      return copy.portionId === other?.portionId && copy.paragraphId === other.paragraphId && copy.protectable === other.protectable;
+      return (
+        copy.portionId === other?.portionId &&
+        copy.paragraphId === other.paragraphId &&
+        copy.protectable === other.protectable &&
+        sameCells(copy.cells, other.cells)
+      );
     })
   );
 }
@@ -200,14 +246,22 @@ function comparedText(text: string): string {
 }
 
 // The runs of consecutive characters of a text, one starting at each of its
-// characters that leaves room for a whole run. A character is a code point,
-// so that an emoji counts once.
-function* runsOf(text: string): Generator<string> {
+// characters that leaves room for a whole run, with where it starts. A
+// character is a code point, so that an emoji counts once.
+function* runsOf(text: string): Generator<{ start: number; run: string }> {
   const characters = Array.from(text);
   // Unless the text holds a character beyond the Basic Multilingual Plane, a
   // run is a slice of the text itself.
   const plain = characters.length === text.length;
   for (let start = 0; start + COPY_RUN_LENGTH <= characters.length; start += 1) {
-    yield plain ? text.slice(start, start + COPY_RUN_LENGTH) : characters.slice(start, start + COPY_RUN_LENGTH).join('');
+    yield { start, run: plain ? text.slice(start, start + COPY_RUN_LENGTH) : characters.slice(start, start + COPY_RUN_LENGTH).join('') };
+  }
+}
+
+// Where a text stands in another, one place after the other, each given in
+// characters, as code points.
+function* occurrencesOf(text: string, inText: string): Generator<number> {
+  for (let at = inText.indexOf(text); at !== -1; at = inText.indexOf(text, at + 1)) {
+    yield Array.from(inText.slice(0, at)).length;
   }
 }

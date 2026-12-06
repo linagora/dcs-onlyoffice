@@ -4,7 +4,7 @@ import { messages } from './messages.ts';
 
 // A copy in clear, with the marking of the portion it copies, the code of the
 // label that marking stands for, and whether the warning offers to protect the
-// paragraph that holds the copy.
+// paragraph or the cells that hold the copy.
 export interface CopyWarning {
   copy: CopyInClear;
   marking: string;
@@ -14,16 +14,19 @@ export interface CopyWarning {
 
 export interface CopyWarningsProps {
   warnings: readonly CopyWarning[];
+  // Whether the copies stand in the rows of a workbook, not in the paragraphs
+  // of a text document.
+  inCells: boolean;
   onShow: (copy: CopyInClear) => void;
   onProtect: (warning: CopyWarning) => void;
 }
 
 // One warning for each copy in clear of a portion's text that the document's
 // own content holds, which names the portion's marking and offers to select
-// the paragraph that holds the copy and, when the protection of existing
-// content would take the paragraph under the portion's label, to protect it.
-// A warning goes once its copy is removed or protected.
-export function CopyWarnings({ warnings, onShow, onProtect }: CopyWarningsProps): JSX.Element {
+// the paragraph or the cells that hold the copy and, when the protection of
+// existing content would take them under the portion's label, to protect
+// them. A warning goes once its copy is removed or protected.
+export function CopyWarnings({ warnings, inCells, onShow, onProtect }: CopyWarningsProps): JSX.Element {
   return (
     <>
       {warnings.map((warning) => {
@@ -31,7 +34,7 @@ export function CopyWarnings({ warnings, onShow, onProtect }: CopyWarningsProps)
         return (
           <div key={`${copy.portionId}:${copy.paragraphId}`} class="warning copy-in-clear" data-testid="copy-in-clear">
             <p role="status" data-testid="copy-in-clear-message">
-              {messages.copyInClear(marking)}
+              {inCells ? messages.copyInClearInCells(marking) : messages.copyInClear(marking)}
             </p>
             <div class="copy-actions">
               <button

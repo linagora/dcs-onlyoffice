@@ -1,7 +1,11 @@
 import type {
+  BodyParagraph,
+  BodyParagraphsReading,
+  BodyParagraphsScope,
   CommandScope,
   DocumentSnapshot,
   PortionBlockScope,
+  RowCell,
   SelectionReading,
   SelectionReadingScope,
   SelectionScope,
@@ -15,7 +19,7 @@ import type { ApiRange, ApiWorksheet, InternalHyperlink, InternalUserProtectedRa
 // model of a link on cells, which no call of `Api` creates.
 
 declare const Api: SpreadsheetApi;
-declare const Asc: { scope: CommandScope & SelectionScope & SelectionReadingScope };
+declare const Asc: { scope: CommandScope & SelectionScope & SelectionReadingScope & BodyParagraphsScope };
 declare const AscCommonExcel: { Hyperlink?: new () => InternalHyperlink } | undefined;
 
 // What a workbook holds of the panel's parts, its user protected ranges, on
@@ -116,6 +120,101 @@ export function readSelectionCommand(): SelectionReading {
     return { status: 'refused', reason: 'empty-cells' };
   }
   return { status: 'read', content: { kind: 'cells', sheet: sheet.GetName(), address: selection.GetAddress(true, true, 'xlA1', false) ?? '', texts } };
+}
+
+// The rows of every sheet's used range that may hold a copy in clear of a
+// portion's text, in the order of the sheets and of the rows, where the panel
+// looks for the text of the portions it watches: the cells of each row that no
+// portion holds, side by side, each with the text the grid shows in it, a
+// portion's placeholder being a user protected range titled with the
+// portion's id, and whether the protection of existing content would take the
+// cells from the row's first to its last, by the checks that
+// readSelectionCommand makes of the cells it reads. A row too short to hold
+// any copy is left out, and so are the rows beyond the cells that the command
+// may look at, since it blocks the editor while it reads, and the panel asks
+// for it every few seconds. For the same reason it reads without creating
+// anything in the sheet: ForEach visits the cells of a range that hold nothing
+// too, and the editor makes them, so each cell is asked for its formula by
+// itself, and the used range is the editor's own count of rows and columns,
+// not GetUsedRange, which looks at every cell of the sheet to find it. A row is
+// named by the position of its sheet and its own number, both counted from 1,
+// and never by the sheet's name, a text that its author chose, as the panel
+// sends the portal this handle. The row that `Asc.scope.select` names is
+// selected as the command goes, on the sheet that then becomes the active
+// one, and the answer says whether it was found. While the author types in a
+// cell, the command does nothing and says so: the editor holds back what
+// changes meanwhile, and a selection would end their typing. Whatever the
+// editor's version lacks must not leave the panel without an answer, which
+// would hold up its other commands: the answer is null then.
+export function readSheetRowsCommand(): BodyParagraphsReading | null {
+  const { select: wanted, shortestRow, readingCellLimit } = Asc.scope;
+  const rows: BodyParagraph[] = [];
+  let selected = false;
+  // The title of a portion's range is the portion's id, a UUID, as the
+  // portal's PORTION_ID has it: a command can import neither.
+  const portionId = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+  // The length that the panel compares of a text, as copies.ts reads it.
+  const comparedLength = (text: string): number => Array.from(text.normalize('NFC').toLowerCase().replace(/\s/gu, '')).length;
+  try {
+    if (Api.GetActiveSheet().worksheet.workbook.oApi.asc_getCellEditMode()) {
+      return { status: 'cell-being-edited' };
+    }
+    let cellsLeft = readingCellLimit;
+    for (const [position, sheet] of Api.GetSheets().entries()) {
+      const worksheet = sheet.worksheet;
+      const rowCount = worksheet.getRowsCount();
+      const width = worksheet.getColsCount();
+      if (cellsLeft <= 0) {
+        break;
+      }
+      if (rowCount < 1 || width < 1) {
+        continue;
+      }
+      // Whole rows, at least one, as the cells left allow.
+      const height = Math.min(rowCount, Math.max(1, Math.floor(cellsLeft / width)));
+      cellsLeft -= height * width;
+      const shown = sheet.GetRange(sheet.GetRangeByNumber(0, 0), sheet.GetRangeByNumber(height - 1, width - 1)).GetText();
+      const placeholders = (worksheet.userProtectedRanges ?? []).filter((range) => portionId.test(range.name));
+      (typeof shown === 'string' ? [[shown]] : shown).forEach((values, rowIndex) => {
+        const cells: RowCell[] = [];
+        values.forEach((text, column) => {
+          if (text.trim() !== '' && !placeholders.some((range) => range.contains(column, rowIndex))) {
+            cells.push({ column, text });
+          }
+        });
+        const first = cells[0];
+        const last = cells.at(-1);
+        if (first === undefined || last === undefined || comparedLength(cells.map((cell) => cell.text).join('')) < shortestRow) {
+          return;
+        }
+        const cellsBetween = (from: number, to: number): ApiRange => sheet.GetRange(sheet.GetRangeByNumber(rowIndex, from), sheet.GetRangeByNumber(rowIndex, to));
+        const span = cellsBetween(first.column, last.column);
+        const { bbox } = span.range;
+        const id = `${position + 1}:${rowIndex + 1}`;
+        rows.push({
+          id,
+          text: cells.map((cell) => cell.text).join('\t'),
+          protectable:
+            span.range.hasMerged() === null &&
+            !worksheet.isUserProtectedRangesIntersection(bbox, null, true) &&
+            worksheet.autoFilters.isIntersectionTable(bbox) !== true &&
+            worksheet.getPivotTablesIntersectingRange(bbox).length === 0 &&
+            !worksheet.aComments.some((comment) => !comment.asc_getDocumentFlag() && bbox.contains(comment.nCol, comment.nRow)) &&
+            !cells.some((cell) => sheet.GetRangeByNumber(rowIndex, cell.column).GetFormula().startsWith('=')),
+          cells,
+        });
+        if (wanted !== null && wanted.id === id) {
+          const showing = wanted.cells ?? { first: first.column, last: last.column };
+          sheet.SetActive();
+          cellsBetween(showing.first, showing.last).Select();
+          selected = true;
+        }
+      });
+    }
+    return { status: 'read', paragraphs: rows, selected };
+  } catch {
+    return null;
+  }
 }
 
 // One command writes a new portion into the selected cells or in place of the

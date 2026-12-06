@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 import type { BodyParagraph } from '../src/commands.ts';
 import { type CopyInClear, CopyReports, findCopiesInClear, offersToProtect, sameCopies, type WatchedText, watchedTextsOf } from '../src/copies.ts';
-import type { StoredPortion } from '../src/portions.ts';
+import { parseBodyParagraphs, type StoredPortion } from '../src/portions.ts';
 import type { PortionReading } from '../src/readings.ts';
 
 // The numbers of the rule, written out here rather than imported, so that a
@@ -27,7 +27,19 @@ function letters(length: number): string {
 // A paragraph of the body, which the protection of existing content would take
 // unless it is said it would not.
 function paragraph(id: string, text: string, protectable = true): BodyParagraph {
-  return { id, text, protectable };
+  return { id, text, protectable, cells: null };
+}
+
+// A row of a workbook's sheet, as the editor gives it: the cells of the row that
+// no portion holds, with their columns, which count from the first given unless
+// they are, and the text that holds them one after the other.
+function row(id: string, cells: readonly string[], columns: readonly number[] = [], protectable = true): BodyParagraph {
+  return {
+    id,
+    text: cells.join('\t'),
+    protectable,
+    cells: cells.map((text, index) => ({ column: columns[index] ?? index, text })),
+  };
 }
 
 // A paragraph that holds a piece of text between other text, which cannot
@@ -49,7 +61,7 @@ describe('the copies in clear of a portion', () => {
 
   it('finds a run of forty consecutive characters, and says the portion and the paragraph that hold it', () => {
     const paragraphs = [paragraph('first', 'Unrelated words.'), paragraphHolding('second', longEnough.slice(7, 7 + RUN))];
-    assert.deepEqual(findCopiesInClear(paragraphs, watch(SENTENCE)), [{ portionId: 'portion', paragraphId: 'second', protectable: true }]);
+    assert.deepEqual(findCopiesInClear(paragraphs, watch(SENTENCE)), [{ portionId: 'portion', paragraphId: 'second', protectable: true, cells: null }]);
   });
 
   it('finds none in a run of thirty-nine characters', () => {
@@ -192,8 +204,8 @@ describe('the copies in clear of a portion', () => {
     const run = longEnough.slice(3, 3 + RUN + 5);
     const paragraphs = [paragraphHolding('free', run), paragraphHolding('refused', run, false), paragraph('none', 'Nothing of the portion.', true)];
     assert.deepEqual(findCopiesInClear(paragraphs, watch(SENTENCE)), [
-      { portionId: 'portion', paragraphId: 'free', protectable: true },
-      { portionId: 'portion', paragraphId: 'refused', protectable: false },
+      { portionId: 'portion', paragraphId: 'free', protectable: true, cells: null },
+      { portionId: 'portion', paragraphId: 'refused', protectable: false, cells: null },
     ]);
   });
 
@@ -214,8 +226,8 @@ describe('the copies in clear of a portion', () => {
   });
 
   it('tells two lists of copies apart by their portions, their paragraphs, whether they are protectable and their order', () => {
-    const first: CopyInClear = { portionId: 'a', paragraphId: 'x', protectable: true };
-    const second: CopyInClear = { portionId: 'b', paragraphId: 'y', protectable: false };
+    const first: CopyInClear = { portionId: 'a', paragraphId: 'x', protectable: true, cells: null };
+    const second: CopyInClear = { portionId: 'b', paragraphId: 'y', protectable: false, cells: null };
     assert.equal(sameCopies([first, second], [{ ...first }, { ...second }]), true);
     assert.equal(sameCopies([], []), true);
     assert.equal(sameCopies([first, second], [second, first]), false);
@@ -223,12 +235,207 @@ describe('the copies in clear of a portion', () => {
     assert.equal(sameCopies([first], [{ ...first, paragraphId: 'z' }]), false);
     assert.equal(sameCopies([first], [{ ...first, protectable: false }]), false);
   });
+
+  it('tells two lists of copies in a row apart by the cells that hold them', () => {
+    const copy: CopyInClear = { portionId: 'a', paragraphId: '1:5', protectable: true, cells: { first: 2, last: 3 } };
+    assert.equal(sameCopies([copy], [{ ...copy, cells: { first: 2, last: 3 } }]), true);
+    assert.equal(sameCopies([copy], [{ ...copy, cells: { first: 2, last: 4 } }]), false);
+    assert.equal(sameCopies([copy], [{ ...copy, cells: { first: 1, last: 3 } }]), false);
+    assert.equal(sameCopies([copy], [{ ...copy, cells: null }]), false);
+    assert.equal(sameCopies([{ ...copy, cells: null }], [copy]), false);
+  });
+});
+
+// A workbook's row is read as a paragraph is, its cells one after the other,
+// and its copy says which cells hold it.
+describe('the copies in clear of a portion that the rows of a workbook hold', () => {
+  const longEnough = compared(SENTENCE);
+
+  it('finds a run split over the cells of a row, though no cell holds one, and says which cells hold it', () => {
+    // Twenty-five characters of the portion in one cell, and the twenty-five
+    // that follow in the next: neither is a run, together they are.
+    const first = longEnough.slice(0, 25);
+    const second = longEnough.slice(25, 50);
+    assert.deepEqual(copiesIn([row('1:5', [first])], watch(SENTENCE)), []);
+    assert.deepEqual(copiesIn([row('1:5', [second])], watch(SENTENCE)), []);
+    assert.deepEqual(findCopiesInClear([row('1:5', ['Item 12', first, second, 'Unrelated note'], [0, 2, 3, 6])], watch(SENTENCE)), [
+      { portionId: 'portion', paragraphId: '1:5', protectable: true, cells: { first: 2, last: 3 } },
+    ]);
+  });
+
+  it('finds a run split over three cells, the middle one holding a few characters', () => {
+    const cells = [longEnough.slice(5, 20), longEnough.slice(20, 23), longEnough.slice(23, 45)];
+    assert.equal(cells.join('').length, RUN);
+    assert.deepEqual(findCopiesInClear([row('2:9', cells, [1, 2, 3])], watch(SENTENCE)), [
+      { portionId: 'portion', paragraphId: '2:9', protectable: true, cells: { first: 1, last: 3 } },
+    ]);
+    // One character fewer, and the cells hold no run.
+    assert.deepEqual(copiesIn([row('2:9', [cells[0] ?? '', cells[1] ?? '', (cells[2] ?? '').slice(1)])], watch(SENTENCE)), []);
+  });
+
+  it('says the one cell that holds a copy, among cells that hold none', () => {
+    const copy = longEnough.slice(3, 3 + RUN + 5);
+    assert.deepEqual(findCopiesInClear([row('1:2', ['Item 12', copy, 'Other note'], [4, 7, 9])], watch(SENTENCE)), [
+      { portionId: 'portion', paragraphId: '1:2', protectable: true, cells: { first: 7, last: 7 } },
+    ]);
+  });
+
+  it('finds no copy in the cells of a row that hold two pieces the portion does not hold one after the other', () => {
+    const pieces = [longEnough.slice(0, 25), longEnough.slice(40, 65)];
+    assert.deepEqual(copiesIn([row('1:5', pieces)], watch(SENTENCE)), []);
+    // Nor in the same cells of two rows, which each hold one piece.
+    assert.deepEqual(copiesIn([row('1:5', [pieces[0] ?? '']), row('1:6', [pieces[1] ?? ''])], watch(SENTENCE)), []);
+  });
+
+  it('compares the cells with the case folded and the spacing removed, as it does a paragraph', () => {
+    const retyped = [SENTENCE.slice(6, 30).toUpperCase().replaceAll(' ', '  \t'), `\n${SENTENCE.slice(30, 60)}`];
+    assert.ok(compared(retyped.join('')).length >= RUN);
+    assert.deepEqual(copiesIn([row('1:5', retyped)], watch(SENTENCE)), ['portion in 1:5']);
+  });
+
+  it('finds the whole text of a portion of twenty to thirty-nine characters, in one cell or across cells', () => {
+    for (const length of [SHORTEST, 30, RUN - 1]) {
+      const portion = letters(length);
+      assert.deepEqual(copiesIn([row('1:1', ['Item', portion])], watch(portion)), ['portion in 1:1'], `${length} characters in a cell`);
+      assert.deepEqual(
+        findCopiesInClear([row('1:1', ['Item', portion.slice(0, 7), portion.slice(7)], [1, 4, 5])], watch(portion)),
+        [{ portionId: 'portion', paragraphId: '1:1', protectable: true, cells: { first: 4, last: 5 } }],
+        `${length} characters across two cells`,
+      );
+      assert.deepEqual(copiesIn([row('1:1', [portion.slice(0, 7), portion.slice(8)])], watch(portion)), [], `${length - 1} of ${length} characters`);
+    }
+  });
+
+  it('finds nothing in a row of numbers alone, however many cells hold them', () => {
+    const figures = '3141592653 5897932384 6264338327 9502884197 1693993751';
+    assert.deepEqual(copiesIn([row('1:5', ['3141592653 5897932384', '6264338327 9502884197', '1693993751'])], watch(figures)), []);
+    // The figures with a letter among them are a copy, wherever the letter is.
+    assert.deepEqual(copiesIn([row('1:5', ['3141592653 5897932384', '6264338327 9502884197', '1693993751 a'])], watch(`${figures} a`)), ['portion in 1:5']);
+  });
+
+  it('says the cells from the first copy of a portion to the last, when a row holds it more than once', () => {
+    const copy = longEnough.slice(3, 3 + RUN + 5);
+    assert.deepEqual(findCopiesInClear([row('1:3', [copy, 'Between', copy, 'After'])], watch(SENTENCE)), [
+      { portionId: 'portion', paragraphId: '1:3', protectable: true, cells: { first: 0, last: 2 } },
+    ]);
+  });
+
+  it('tells the cells of each portion apart, when a row holds the copies of several', () => {
+    const second = compared('Mike november oscar papa quebec romeo sierra tango uniform victor whiskey');
+    const watched: WatchedText[] = [
+      { portionId: 'first', text: SENTENCE },
+      { portionId: 'second', text: 'Mike november oscar papa quebec romeo sierra tango uniform victor whiskey' },
+    ];
+    assert.deepEqual(findCopiesInClear([row('3:8', [longEnough.slice(5, 50), 'Between', second.slice(0, 45)], [0, 1, 2])], watched), [
+      { portionId: 'first', paragraphId: '3:8', protectable: true, cells: { first: 0, last: 0 } },
+      { portionId: 'second', paragraphId: '3:8', protectable: true, cells: { first: 2, last: 2 } },
+    ]);
+  });
+
+  it('counts a character beyond the Basic Multilingual Plane once, where a copy starts and ends among the cells', () => {
+    // Deseret capital letters, two UTF-16 code units each.
+    const portion = Array.from({ length: RUN + 10 }, (_, index) => String.fromCodePoint(0x10400 + (index % 40))).join('');
+    const characters = Array.from(portion);
+    const cells = ['x', characters.slice(0, 20).join(''), characters.slice(20, 45).join('')];
+    assert.deepEqual(findCopiesInClear([row('1:4', cells, [3, 4, 5])], watch(portion)), [
+      { portionId: 'portion', paragraphId: '1:4', protectable: true, cells: { first: 4, last: 5 } },
+    ]);
+  });
+
+  it('says for each copy whether its row would pass the checks of the protection of existing content', () => {
+    const copy = longEnough.slice(3, 3 + RUN + 5);
+    assert.deepEqual(
+      findCopiesInClear([row('1:2', [copy]), row('1:3', [copy], [], false)], watch(SENTENCE)).map(({ paragraphId, protectable }) => `${paragraphId} ${protectable}`),
+      ['1:2 true', '1:3 false'],
+    );
+    // A row of more characters than a portion holds is never protectable.
+    const long = row('1:4', [copy, 'x'.repeat(20_000)]);
+    assert.equal(findCopiesInClear([long], watch(SENTENCE))[0]?.protectable, false);
+  });
+
+  it('finds a copy in a row among paragraphs, and in a paragraph among rows, each as it is read', () => {
+    const copy = longEnough.slice(3, 3 + RUN + 5);
+    assert.deepEqual(findCopiesInClear([paragraph('first', `§§ ${copy} §§`), row('1:2', [copy])], watch(SENTENCE)), [
+      { portionId: 'portion', paragraphId: 'first', protectable: true, cells: null },
+      { portionId: 'portion', paragraphId: '1:2', protectable: true, cells: { first: 0, last: 0 } },
+    ]);
+  });
+});
+
+// What the editor answers when the panel asks for the content where a copy may
+// stand, which the panel takes as it is only when it is shaped as expected.
+describe('the content that the editor gives for the panel to look for copies in clear', () => {
+  it('is the paragraphs of a text document, each with whether the protection of existing content would take it', () => {
+    const answer = {
+      status: 'read',
+      paragraphs: [
+        { id: '1_713', text: 'First paragraph', protectable: true, cells: null },
+        { id: '714', text: 'Second paragraph', protectable: false, cells: null },
+      ],
+      selected: true,
+    };
+    assert.deepEqual(parseBodyParagraphs(answer), answer);
+  });
+
+  it('is the rows of a workbook, each with its cells and their columns', () => {
+    const answer = {
+      status: 'read',
+      paragraphs: [{ id: '1:12', text: 'First\tSecond', protectable: true, cells: [{ column: 5, text: 'First' }, { column: 6, text: 'Second' }] }],
+      selected: false,
+    };
+    assert.deepEqual(parseBodyParagraphs(answer), answer);
+  });
+
+  it('takes a paragraph that the editor does not say it would protect for one that it would not', () => {
+    const answer = { status: 'read', paragraphs: [{ id: '1_713', text: 'A paragraph' }, { id: '1_714', text: 'Another', protectable: 'yes' }], selected: false };
+    assert.deepEqual(parseBodyParagraphs(answer), {
+      status: 'read',
+      paragraphs: [
+        { id: '1_713', text: 'A paragraph', protectable: false, cells: null },
+        { id: '1_714', text: 'Another', protectable: false, cells: null },
+      ],
+      selected: false,
+    });
+  });
+
+  it('leaves out a paragraph or a row that is not shaped as expected, and keeps the others', () => {
+    const answer = {
+      status: 'read',
+      paragraphs: [
+        { id: '1:1', text: 'Not a list of cells', protectable: true, cells: 'First' },
+        { id: '1:2', text: 'A cell without a column', protectable: true, cells: [{ text: 'First' }] },
+        { id: '1:3', text: 'A cell at a column that is no number', protectable: true, cells: [{ column: '5', text: 'First' }] },
+        { id: '1:4', text: 'A cell without text', protectable: true, cells: [{ column: 5 }] },
+        { id: 12, text: 'An identifier that is no text', protectable: true, cells: null },
+        { id: '1:5', protectable: true, cells: null },
+        'Not even an object',
+        { id: '1:6', text: 'A row that is fine', protectable: true, cells: [{ column: 0, text: 'A row that is fine' }] },
+      ],
+      selected: true,
+    };
+    const reading = parseBodyParagraphs(answer);
+    assert.deepEqual(reading, {
+      status: 'read',
+      paragraphs: [{ id: '1:6', text: 'A row that is fine', protectable: true, cells: [{ column: 0, text: 'A row that is fine' }] }],
+      selected: true,
+    });
+  });
+
+  it('is nothing read, in a workbook whose author types in a cell', () => {
+    assert.deepEqual(parseBodyParagraphs({ status: 'cell-being-edited' }), { status: 'cell-being-edited' });
+  });
+
+  it('is no usable answer when it is not shaped as expected', () => {
+    for (const answer of [null, undefined, 'read', 12, {}, { status: 'unknown' }, { status: 'read' }, { status: 'read', paragraphs: 'none', selected: false }, { status: 'read', paragraphs: [] }]) {
+      assert.equal(parseBodyParagraphs(answer), null, JSON.stringify(answer));
+    }
+  });
 });
 
 describe('the copies in clear that the panel reports to the portal', () => {
   // A copy the panel found, with the label it shows for the portion copied.
   const found = (portionId: string, paragraphId: string, protectable = true): { copy: CopyInClear; labelCode: string } => ({
-    copy: { portionId, paragraphId, protectable },
+    copy: { portionId, paragraphId, protectable, cells: null },
     labelCode: 'DEMO-FR:2/1.1',
   });
   const named = (reports: { found: { copy: CopyInClear } }[]): string[] =>
@@ -344,7 +551,7 @@ describe('the copies in clear that the panel reports to the portal', () => {
 });
 
 describe('the warning of a copy in clear that offers to protect its paragraph', () => {
-  const copy: CopyInClear = { portionId: 'portion', paragraphId: 'paragraph', protectable: true };
+  const copy: CopyInClear = { portionId: 'portion', paragraphId: 'paragraph', protectable: true, cells: null };
   const GIVABLE = new Set(['DEMO-FR:2/1.1', 'DEMO-FR:2/2.1']);
 
   it('offers it for a paragraph that the protection would take, under a label that the person may give', () => {
