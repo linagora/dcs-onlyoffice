@@ -108,18 +108,21 @@ test('cancelling the confirmation changes nothing and keeps the warning, which s
   await typeCopyInOwnParagraph(page, MOVEMENT_ORDER);
   const warnings = panel.getByTestId('copy-in-clear');
   await expect(warnings).toHaveCount(1);
+  // The form keeps the label of the portion inserted last: the author picks
+  // another one, so that the copy's label cannot pass for the author's pick.
+  await panel.getByRole('radio', { name: DIFFUSION_RESTREINTE, exact: true }).check();
 
   await warnings.getByRole('button', { name: 'Protect', exact: true }).click();
   const confirmation = panel.getByTestId('protection-confirmation');
   await expect(confirmation.getByTestId('protection-preview')).toHaveText(MOVEMENT_ORDER);
+  await expect(confirmation.getByTestId('protection-label-marking')).toHaveText(SPECIAL_FRANCE);
   await confirmation.getByRole('button', { name: 'Cancel' }).click();
 
   // The label of that protection did not stay in the form: a protection that
-  // the author starts next waits for their own pick.
+  // the author starts next is under their own pick.
   await panel.getByRole('button', { name: 'Protect the selection' }).click();
   await expect(confirmation.getByTestId('protection-preview')).toHaveText(MOVEMENT_ORDER);
-  await expect(confirmation.getByTestId('protection-label')).toHaveCount(0);
-  await expect(confirmation.getByText('Pick a label above to protect it.')).toBeVisible();
+  await expect(confirmation.getByTestId('protection-label-marking')).toHaveText(DIFFUSION_RESTREINTE);
   await confirmation.getByRole('button', { name: 'Cancel' }).click();
 
   // The warning stays through the next rereads, with the paragraph it names,
