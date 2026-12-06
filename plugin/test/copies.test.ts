@@ -1,0 +1,238 @@
+import assert from 'node:assert/strict';
+import { describe, it } from 'node:test';
+import type { BodyParagraph } from '../src/commands.ts';
+import { type CopyInClear, findCopiesInClear, sameCopies, type WatchedText, watchedTextsOf } from '../src/copies.ts';
+import type { StoredPortion } from '../src/portions.ts';
+import type { PortionReading } from '../src/readings.ts';
+
+// The numbers of the rule, written out here rather than imported, so that a
+// change of them fails the tests: forty consecutive characters make a copy,
+// and so does the whole text of a portion of twenty to thirty-nine.
+const RUN = 40;
+const SHORTEST = 20;
+
+// A text of fictional words, with spaces, which a copy is cut from.
+const SENTENCE = 'Alpha bravo charlie delta echo foxtrot golf hotel india juliet kilo lima mike november';
+
+// What the panel compares of a text: case folded and whitespace removed.
+function compared(text: string): string {
+  return text.replace(/\s/gu, '').toLowerCase();
+}
+
+// Letters that carry no meaning, one after the other, of the length asked.
+function letters(length: number): string {
+  return 'abcdefghijklmnopqrstuvwxyz'.repeat(Math.ceil(length / 26)).slice(0, length);
+}
+
+// A paragraph that holds a piece of text between other text, which cannot
+// continue the piece: the marks around it are in no portion.
+function paragraphHolding(id: string, piece: string): BodyParagraph {
+  return { id, text: `§§ ${piece} §§` };
+}
+
+function watch(text: string, portionId = 'portion'): WatchedText[] {
+  return [{ portionId, text }];
+}
+
+function copiesIn(paragraphs: BodyParagraph[], watched: WatchedText[]): string[] {
+  return findCopiesInClear(paragraphs, watched).map((copy) => `${copy.portionId} in ${copy.paragraphId}`);
+}
+
+describe('the copies in clear of a portion', () => {
+  const longEnough = compared(SENTENCE);
+
+  it('finds a run of forty consecutive characters, and says the portion and the paragraph that hold it', () => {
+    const paragraphs = [{ id: 'first', text: 'Unrelated words.' }, paragraphHolding('second', longEnough.slice(7, 7 + RUN))];
+    assert.deepEqual(findCopiesInClear(paragraphs, watch(SENTENCE)), [{ portionId: 'portion', paragraphId: 'second' }]);
+  });
+
+  it('finds none in a run of thirty-nine characters', () => {
+    assert.deepEqual(findCopiesInClear([paragraphHolding('only', longEnough.slice(7, 7 + RUN - 1))], watch(SENTENCE)), []);
+  });
+
+  it('finds a run wherever it starts in the portion, and wherever it stands in the paragraph', () => {
+    const run = longEnough.slice(longEnough.length - RUN);
+    assert.deepEqual(copiesIn([{ id: 'only', text: `Before the end ${run}` }], watch(SENTENCE)), ['portion in only']);
+    assert.deepEqual(copiesIn([{ id: 'only', text: `${longEnough.slice(0, RUN)} and what follows` }], watch(SENTENCE)), ['portion in only']);
+  });
+
+  it('compares with the case folded and every whitespace removed on both sides', () => {
+    const retyped = `${SENTENCE.slice(6, 40).toUpperCase().replaceAll(' ', '  \t')}\n${SENTENCE.slice(40, 60).replaceAll(' ', ' ')}`;
+    assert.ok(compared(retyped).length >= RUN);
+    assert.deepEqual(copiesIn([{ id: 'only', text: `§§ ${retyped} §§` }], watch(SENTENCE)), ['portion in only']);
+    // The portion's own spacing and case do not matter either.
+    assert.deepEqual(
+      copiesIn([paragraphHolding('only', longEnough.slice(0, RUN))], watch(SENTENCE.toUpperCase().replaceAll(' ', '\n\n  '))),
+      ['portion in only'],
+    );
+  });
+
+  it('finds no copy in two pieces that the portion does not hold one after the other', () => {
+    const pieces = `${longEnough.slice(0, 25)} §§ ${longEnough.slice(40, 65)}`;
+    assert.deepEqual(copiesIn([{ id: 'only', text: pieces }], watch(SENTENCE)), []);
+    // Nor in two paragraphs, which each hold one piece.
+    assert.deepEqual(
+      copiesIn([paragraphHolding('one', longEnough.slice(0, 25)), paragraphHolding('two', longEnough.slice(25, 50))], watch(SENTENCE)),
+      [],
+    );
+  });
+
+  it('finds a portion of twenty to thirty-nine characters only when its whole text stands in a paragraph', () => {
+    for (const length of [SHORTEST, 30, RUN - 1]) {
+      const portion = letters(length);
+      assert.deepEqual(copiesIn([paragraphHolding('whole', portion)], watch(portion)), ['portion in whole'], `${length} characters`);
+      assert.deepEqual(copiesIn([paragraphHolding('part', portion.slice(0, -1))], watch(portion)), [], `${length - 1} of ${length} characters`);
+      assert.deepEqual(copiesIn([paragraphHolding('part', portion.slice(1))], watch(portion)), [], `the last ${length - 1} of ${length} characters`);
+    }
+  });
+
+  it('finds a portion of exactly forty characters by its whole text, which is a run', () => {
+    const portion = letters(RUN);
+    assert.deepEqual(copiesIn([paragraphHolding('whole', portion)], watch(portion)), ['portion in whole']);
+    assert.deepEqual(copiesIn([paragraphHolding('part', portion.slice(1))], watch(portion)), []);
+  });
+
+  it('finds no portion of fewer than twenty characters, copied whole or not', () => {
+    const portion = letters(SHORTEST - 1);
+    assert.deepEqual(copiesIn([paragraphHolding('whole', portion), { id: 'bare', text: portion }], watch(portion)), []);
+    // Whitespace is no character: a text that only has twenty with it is shorter.
+    const spaced = `${letters(10)} ${letters(9)}   \n`;
+    assert.ok(spaced.length >= SHORTEST);
+    assert.deepEqual(copiesIn([paragraphHolding('whole', spaced)], watch(spaced)), []);
+  });
+
+  it('counts the characters of a portion that holds line breaks as it would without them', () => {
+    const portion = `${letters(15)}\n${letters(15)}\n`;
+    assert.deepEqual(copiesIn([paragraphHolding('whole', letters(15) + letters(15))], watch(portion)), ['portion in whole']);
+  });
+
+  it('counts for nothing a run made only of digits, punctuation and symbols', () => {
+    const figures = '3141592653 5897932384 6264338327 9502884197 1693993751';
+    const rule = '-'.repeat(60);
+    const marks = '+33 (0)1 23 45 67 89 / 00 11 22 33 44 55 66 77 88 99 €£$ ©® ™ — … ?!';
+    for (const portion of [figures, rule, marks, `${figures} ${rule} ${marks}`]) {
+      assert.deepEqual(copiesIn([paragraphHolding('same', portion), { id: 'bare', text: portion }], watch(portion)), [], portion);
+    }
+    // Nor a short portion made only of them.
+    assert.deepEqual(copiesIn([paragraphHolding('same', figures.slice(0, 30))], watch(figures.slice(0, 30))), []);
+  });
+
+  it('counts the runs of a portion that hold a letter, and only those', () => {
+    const figures = '3141592653 5897932384 6264338327 9502884197 1693993751';
+    const portion = `${figures} then words`;
+    // The figures alone are no copy, a run that reaches the words is.
+    assert.deepEqual(copiesIn([paragraphHolding('figures', figures)], watch(portion)), []);
+    assert.deepEqual(copiesIn([paragraphHolding('reaching', `${figures.slice(-39)} then words`)], watch(portion)), ['portion in reaching']);
+    assert.deepEqual(copiesIn([paragraphHolding('short', `${figures.slice(-39)} then`)], watch(portion)), ['portion in short']);
+  });
+
+  it('finds a copy in a paragraph that holds other text, and in every paragraph that holds one', () => {
+    const run = longEnough.slice(3, 3 + RUN + 5);
+    const paragraphs = [paragraphHolding('one', run), { id: 'none', text: 'Nothing of the portion.' }, paragraphHolding('three', run.toUpperCase())];
+    assert.deepEqual(copiesIn(paragraphs, watch(SENTENCE)), ['portion in one', 'portion in three']);
+    // A copy that a paragraph holds twice is one.
+    assert.deepEqual(copiesIn([{ id: 'twice', text: `§§ ${run} §§ ${run} §§` }], watch(SENTENCE)), ['portion in twice']);
+  });
+
+  it('finds the copies of several portions, a paragraph at a time, the portions in the order given', () => {
+    const second = compared('Mike november oscar papa quebec romeo sierra tango uniform victor whiskey');
+    const watched: WatchedText[] = [
+      { portionId: 'first', text: SENTENCE },
+      { portionId: 'second', text: 'Mike november oscar papa quebec romeo sierra tango uniform victor whiskey' },
+      { portionId: 'short', text: letters(25) },
+    ];
+    const paragraphs: BodyParagraph[] = [
+      { id: 'a', text: `§ ${second.slice(0, 45)} § ${letters(25)} § ${longEnough.slice(5, 50)}` },
+      { id: 'b', text: 'Nothing.' },
+      { id: 'c', text: `§ ${longEnough.slice(10, 52)} §` },
+    ];
+    assert.deepEqual(copiesIn(paragraphs, watched), ['first in a', 'second in a', 'short in a', 'first in c']);
+  });
+
+  it('finds the text of a portion typed over two paragraphs only where a paragraph holds forty characters of it', () => {
+    const portion = `${SENTENCE}\n${SENTENCE.split(' ').reverse().join(' ')}`;
+    const whole = compared(portion);
+    assert.deepEqual(copiesIn([paragraphHolding('one', whole.slice(0, 60)), paragraphHolding('two', whole.slice(60))], watch(portion)), ['portion in one', 'portion in two']);
+    assert.deepEqual(copiesIn([paragraphHolding('one', whole.slice(0, 30)), paragraphHolding('two', whole.slice(30, 60))], watch(portion)), []);
+  });
+
+  it('counts a character beyond the Basic Multilingual Plane once', () => {
+    // Deseret capital letters, two UTF-16 code units each.
+    const deseret = (length: number): string => Array.from({ length }, (_, index) => String.fromCodePoint(0x10400 + (index % 40))).join('');
+    const shortest = deseret(SHORTEST);
+    assert.deepEqual(copiesIn([paragraphHolding('whole', shortest)], watch(shortest)), ['portion in whole']);
+    const tooShort = deseret(SHORTEST - 1);
+    assert.deepEqual(copiesIn([paragraphHolding('whole', tooShort)], watch(tooShort)), []);
+    const run = deseret(RUN + 10);
+    assert.deepEqual(copiesIn([paragraphHolding('run', Array.from(run).slice(0, RUN).join(''))], watch(run)), ['portion in run']);
+    assert.deepEqual(copiesIn([paragraphHolding('almost', Array.from(run).slice(0, RUN - 1).join(''))], watch(run)), []);
+  });
+
+  it('finds nothing without portions to watch, or without paragraphs', () => {
+    assert.deepEqual(findCopiesInClear([paragraphHolding('only', longEnough)], []), []);
+    assert.deepEqual(findCopiesInClear([], watch(SENTENCE)), []);
+    assert.deepEqual(findCopiesInClear([{ id: 'empty', text: '' }], watch('')), []);
+  });
+
+  it('tells two lists of copies apart by their portions, their paragraphs and their order', () => {
+    const first: CopyInClear = { portionId: 'a', paragraphId: 'x' };
+    const second: CopyInClear = { portionId: 'b', paragraphId: 'y' };
+    assert.equal(sameCopies([first, second], [{ ...first }, { ...second }]), true);
+    assert.equal(sameCopies([], []), true);
+    assert.equal(sameCopies([first, second], [second, first]), false);
+    assert.equal(sameCopies([first], [first, second]), false);
+    assert.equal(sameCopies([first], [{ ...first, paragraphId: 'z' }]), false);
+  });
+});
+
+describe('the portions the panel watches for copies in clear', () => {
+  const portion = (id: string, labelCode: string): StoredPortion => ({
+    id,
+    labelCode,
+    partLabelCode: labelCode,
+    partLabelXml: null,
+    version: 1,
+    content: null,
+    internalId: `${id}-handle`,
+  });
+  const opened = (text: string): PortionReading => ({
+    status: 'opened',
+    text,
+    boundLabel: { status: 'invalid' },
+    labelSigned: true,
+    partLabel: { status: 'invalid' },
+    checkedLabelCode: 'DEMO-FR:2/1.1',
+  });
+  const MORE_RESTRICTIVE = new Set(['DEMO-FR:2/1.1']);
+
+  it('are those whose label is more restrictive than the base label and whose text the panel holds', () => {
+    const portions = [portion('open', 'DEMO-FR:2/1.1'), portion('old', 'DEMO-FR:2/1.1'), portion('lower', 'DEMO-FR:2')];
+    const readings = new Map<string, PortionReading>([
+      ['open', opened('Text of an opened portion')],
+      ['old', { status: 'unencrypted', text: 'Text of a portion written before encryption' }],
+      ['lower', opened('Text of a portion that is no more restrictive')],
+    ]);
+    assert.deepEqual(watchedTextsOf(portions, readings, MORE_RESTRICTIVE), [
+      { portionId: 'open', text: 'Text of an opened portion' },
+      { portionId: 'old', text: 'Text of a portion written before encryption' },
+    ]);
+  });
+
+  it('are none where the panel cannot read a portion, or has not read it yet', () => {
+    const portions = ['denied', 'failed', 'mislabelled', 'unavailable', 'unreadable', 'waiting'].map((id) => portion(id, 'DEMO-FR:2/1.1'));
+    const readings = new Map<string, PortionReading>([
+      ['denied', { status: 'denied' }],
+      ['failed', { status: 'failed', reason: 'The key service is unreachable', retry: true }],
+      ['mislabelled', { status: 'mislabelled' }],
+      ['unavailable', { status: 'unavailable' }],
+      ['unreadable', { status: 'unencrypted', text: null }],
+    ]);
+    assert.deepEqual(watchedTextsOf(portions, readings, MORE_RESTRICTIVE), []);
+  });
+
+  it('are none while no label is more restrictive than the base label', () => {
+    const portions = [portion('open', 'DEMO-FR:2/1.1')];
+    const readings = new Map<string, PortionReading>([['open', opened('Text of an opened portion')]]);
+    assert.deepEqual(watchedTextsOf(portions, readings, new Set()), []);
+  });
+});

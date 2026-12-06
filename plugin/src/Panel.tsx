@@ -2,11 +2,14 @@ import type { JSX } from 'preact';
 import { useCallback, useMemo, useState } from 'preact/hooks';
 import type { BubbleContent } from './bubble-channel.ts';
 import type { SelectedContent, WriteOutcome } from './commands.ts';
+import { type CopyInClear, watchedTextsOf } from './copies.ts';
 import { copyGuardOf, useCopyGuard } from './copy-guard.ts';
+import { type CopyWarning, CopyWarnings } from './CopyWarnings.tsx';
 import { DocumentLabel } from './DocumentLabel.tsx';
 import { type EnvelopeClient, envelopeClientFor, unavailableOpener } from './envelopes.ts';
 import {
   type EntryPointRequest,
+  useCopiesInClear,
   useDocumentLabel,
   useDocumentState,
   useMenuEntryPoints,
@@ -142,8 +145,23 @@ export function Panel({ pluginReady }: PanelProps): JSX.Element {
         : { policy, baseLabelCode, portionLabelCodes: documentState.portions.map((portion) => portion.labelCode) },
     [policy, baseLabelCode, documentState],
   );
-  const documentLabel = useDocumentLabel(labelRequest, documentState, !readOnly, editorType);
+  const { label: documentLabel, moreRestrictiveLabels } = useDocumentLabel(labelRequest, documentState, !readOnly, editorType);
   useScreenMarking(documentLabel, editorType);
+
+  // The portions whose text a copy in clear would expose: those more
+  // restrictive than the base label, whose text this panel holds. With the
+  // guard off, nothing is looked for.
+  const watched = useMemo(() => watchedTextsOf(portions, readings, moreRestrictiveLabels), [portions, readings, moreRestrictiveLabels]);
+  const { copies, show } = useCopiesInClear(copyGuard ? editorType : null, watched);
+  const copyWarnings = copies.flatMap((copy): CopyWarning[] => {
+    const portion = portions.find((candidate) => candidate.id === copy.portionId);
+    return portion === undefined ? [] : [{ copy, marking: shownLabelOf(portion, readings.get(portion.id) ?? null, labelList).marking.text }];
+  });
+  const showCopy = (copy: CopyInClear): void => {
+    show(copy).catch((error: unknown) => {
+      logProblem('Showing a copy in clear', error);
+    });
+  };
 
   const requestFromMenu = useCallback((request: EntryPointRequest): void => {
     if (request === 'insertion') {
@@ -250,6 +268,7 @@ export function Panel({ pluginReady }: PanelProps): JSX.Element {
           {messages.copyBlocked}
         </p>
       )}
+      <CopyWarnings warnings={copyWarnings} onShow={showCopy} />
       {labels.status === 'loading' && <p class="muted">{messages.loadingPolicy}</p>}
       {labels.status === 'failed' && <p class="error">{messages.policyFailed(labels.reason)}</p>}
       {labels.status === 'loaded' && (

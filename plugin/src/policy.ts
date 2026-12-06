@@ -197,6 +197,9 @@ export function base64urlBytes(text: string): Uint8Array<ArrayBuffer> | null {
 export interface DocumentLabel {
   label: LabelView;
   moreRestrictivePortions: boolean;
+  // Which of the portion label codes it was computed from are more
+  // restrictive than the base label, each once.
+  moreRestrictiveLabels: string[];
   xml: string;
 }
 
@@ -226,11 +229,22 @@ export async function fetchDocumentLabel(request: DocumentLabelRequest, packageK
     !('xml' in body) ||
     typeof body.xml !== 'string' ||
     !('moreRestrictivePortions' in body) ||
-    typeof body.moreRestrictivePortions !== 'boolean'
+    typeof body.moreRestrictivePortions !== 'boolean' ||
+    !('moreRestrictiveLabels' in body) ||
+    !isStringList(body.moreRestrictiveLabels)
   ) {
     throw new Error('Unexpected document label answer');
   }
-  return { label: body.label, moreRestrictivePortions: body.moreRestrictivePortions, xml: body.xml };
+  return {
+    label: body.label,
+    moreRestrictivePortions: body.moreRestrictivePortions,
+    moreRestrictiveLabels: body.moreRestrictiveLabels,
+    xml: body.xml,
+  };
+}
+
+function isStringList(value: unknown): value is string[] {
+  return Array.isArray(value) && value.every((item: unknown) => typeof item === 'string');
 }
 
 export interface LockHolder {

@@ -1,0 +1,134 @@
+import type { BodyParagraph } from './commands.ts';
+import type { StoredPortion } from './portions.ts';
+import type { PortionReading } from './readings.ts';
+
+// What counts as a copy in clear of a portion's text, found in the document's
+// own content: a run of this many consecutive characters of the portion's
+// text, or, for a portion of fewer characters than a run but not fewer than
+// the shortest, the whole of its text. A portion of fewer characters than the
+// shortest is never copied, since a few characters say too little of it. A run
+// made only of digits, punctuation and symbols counts for nothing either, as
+// a table of figures or a rule of dashes may be common to the document and a
+// portion without being a copy. Both sides are compared with the case folded
+// and every whitespace removed, so that a copy that was retyped or reflowed is
+// still one.
+export const COPY_RUN_LENGTH = 40;
+export const SHORTEST_COPIED_PORTION_LENGTH = 20;
+
+// A portion whose text the panel holds, which it watches for copies in clear.
+export interface WatchedText {
+  portionId: string;
+  text: string;
+}
+
+// A copy in clear of a portion's text, with the paragraph that holds it.
+export interface CopyInClear {
+  portionId: string;
+  paragraphId: string;
+}
+
+// A run of text that counts holds a character that is none of a digit, a
+// punctuation mark or a symbol.
+const COUNTS_AS_TEXT = /[^\p{N}\p{P}\p{S}]/u;
+
+// The portions to watch: those whose label is one of the labels more
+// restrictive than the base label, and whose text the panel holds, which it
+// does for a portion that its reader opened, and for one written before
+// encryption.
+export function watchedTextsOf(
+  portions: readonly StoredPortion[],
+  readings: ReadonlyMap<string, PortionReading>,
+  moreRestrictiveLabels: ReadonlySet<string>,
+): WatchedText[] {
+  return portions.flatMap((portion) => {
+    const reading = readings.get(portion.id);
+    const text = reading?.status === 'opened' || reading?.status === 'unencrypted' ? reading.text : null;
+    return text !== null && moreRestrictiveLabels.has(portion.labelCode) ? [{ portionId: portion.id, text }] : [];
+  });
+}
+
+// The copies in clear of the watched portions' texts that the paragraphs hold:
+// one for each portion and each paragraph that holds a copy of it, in the
+// order of the paragraphs and, within a paragraph, of the portions.
+export function findCopiesInClear(paragraphs: readonly BodyParagraph[], watched: readonly WatchedText[]): CopyInClear[] {
+  // The runs of the portions' texts that count, with the portions that hold
+  // each of them, and the texts of the shorter portions, which count whole.
+  const holders = new Map<string, string[]>();
+  const wholes: { portionId: string; text: string }[] = [];
+  for (const { portionId, text } of watched) {
+    const compared = comparedText(text);
+    const length = Array.from(compared).length;
+    if (length < SHORTEST_COPIED_PORTION_LENGTH) {
+      continue;
+    }
+    if (length < COPY_RUN_LENGTH) {
+      if (COUNTS_AS_TEXT.test(compared)) {
+        wholes.push({ portionId, text: compared });
+      }
+      continue;
+    }
+    for (const run of runsOf(compared)) {
+      if (!COUNTS_AS_TEXT.test(run)) {
+        continue;
+      }
+      const holding = holders.get(run);
+      if (holding === undefined) {
+        holders.set(run, [portionId]);
+      } else if (!holding.includes(portionId)) {
+        holding.push(portionId);
+      }
+    }
+  }
+  if (holders.size === 0 && wholes.length === 0) {
+    return [];
+  }
+  const order = [...new Set(watched.map(({ portionId }) => portionId))];
+  const copies: CopyInClear[] = [];
+  for (const paragraph of paragraphs) {
+    const compared = comparedText(paragraph.text);
+    const found = new Set<string>();
+    for (const whole of wholes) {
+      if (compared.includes(whole.text)) {
+        found.add(whole.portionId);
+      }
+    }
+    for (const run of holders.size === 0 ? [] : runsOf(compared)) {
+      for (const portionId of holders.get(run) ?? NO_PORTION_IDS) {
+        found.add(portionId);
+      }
+      if (found.size === order.length) {
+        break;
+      }
+    }
+    for (const portionId of order) {
+      if (found.has(portionId)) {
+        copies.push({ portionId, paragraphId: paragraph.id });
+      }
+    }
+  }
+  return copies;
+}
+
+// Whether two lists give the same copies, in the same order.
+export function sameCopies(left: readonly CopyInClear[], right: readonly CopyInClear[]): boolean {
+  return left.length === right.length && left.every((copy, index) => copy.portionId === right[index]?.portionId && copy.paragraphId === right[index]?.paragraphId);
+}
+
+const NO_PORTION_IDS: readonly string[] = [];
+
+function comparedText(text: string): string {
+  return text.replace(/\s/gu, '').toLowerCase();
+}
+
+// The runs of consecutive characters of a text, one starting at each of its
+// characters that leaves room for a whole run. A character is a code point,
+// so that an emoji counts once.
+function* runsOf(text: string): Generator<string> {
+  const characters = Array.from(text);
+  // Unless the text holds a character beyond the Basic Multilingual Plane, a
+  // run is a slice of the text itself.
+  const plain = characters.length === text.length;
+  for (let start = 0; start + COPY_RUN_LENGTH <= characters.length; start += 1) {
+    yield plain ? text.slice(start, start + COPY_RUN_LENGTH) : characters.slice(start, start + COPY_RUN_LENGTH).join('');
+  }
+}
