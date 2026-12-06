@@ -266,7 +266,7 @@ The Document Server runs the editors and co-editing: ONLYOFFICE Docs by default,
 
 ### Walk through the demo
 
-[docs/walkthrough.md](docs/walkthrough.md) follows the demo scenario step by step, with pictures: a base label, portions, co-editing, a change the co-author sees, a raise to SPÉCIAL FRANCE that shuts the allied officer out, a deletion, the page markings, the signed binding, a revocation, an upload and the protection of a paragraph already written, then, in a workbook, the steps from the base label to the signed binding, with the protection of rows already filled, its page marking showing in the print preview, and last, a portion read on the portion page that its placeholder links to. `pnpm --filter @dcs/e2e demo` replays it with a video of each person's browser, and the CI keeps each run's videos for 14 days.
+[docs/walkthrough.md](docs/walkthrough.md) follows the demo scenario step by step, with pictures: a base label, portions, co-editing, a change the co-author sees, a raise to SPÉCIAL FRANCE that shuts the allied officer out, a deletion, the page markings, the signed binding, a revocation, an upload and the protection of a paragraph already written, then, in a workbook, the steps from the base label to the signed binding, with the protection of rows already filled, its page marking showing in the print preview, a portion read on the portion page that its placeholder links to, a forged label that the panel refuses, and last, a sealed copy that the French officer exports and the allied officer uploads. `pnpm --filter @dcs/e2e demo` replays it with a video of each person's browser, and the CI keeps each run's videos for 14 days.
 
 ### Deploy
 
