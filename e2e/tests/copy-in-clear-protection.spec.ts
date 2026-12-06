@@ -1,7 +1,7 @@
-import type { Page } from '@playwright/test';
 import { DEMO_ACCOUNTS, signedInPage } from './support/accounts.ts';
+import { typeCopyInOwnParagraph } from './support/copy-guard.ts';
 import { documentLogEntries, portalLog } from './support/deployment.ts';
-import { moveCursorToStart, openDocument, openNewDocument, waitForEditorReady } from './support/documents.ts';
+import { openDocument, openNewDocument, waitForEditorReady } from './support/documents.ts';
 import { expect, test } from './support/fixtures.ts';
 import { markedText } from './support/marker.ts';
 import { insertTable, pluginFrame, pluginPanel } from './support/plugin.ts';
@@ -27,16 +27,6 @@ const TWO_REREADS_MS = 7_000;
 
 const WARNING =
   "The selected content already went through the editor in clear: it is protected from now on only, and copies made before, such as the editor's working files of this session, keep it.";
-
-// Types the words at the end of the document, in a paragraph of their own,
-// which the protection of existing content takes whole: the copy is all that
-// the paragraph holds, so that what the confirmation shows is only the copy.
-async function typeCopyInOwnParagraph(page: Page, words: string): Promise<void> {
-  await moveCursorToStart(page);
-  await page.keyboard.press('ControlOrMeta+End');
-  await page.keyboard.press('Enter');
-  await page.keyboard.type(words);
-}
 
 // A document that has no base label counts as the least restrictive: a SPECIAL
 // FRANCE portion is more restrictive than it, and its copy raises a warning.
