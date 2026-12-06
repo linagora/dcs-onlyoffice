@@ -1,6 +1,9 @@
 import { readFile } from 'node:fs/promises';
 import { expect, type Locator, type Page, test } from '@playwright/test';
+import { DEMO_ACCOUNTS } from '../tests/support/accounts.ts';
 import { BOB, BOB_TERMS, saveTerms, yesterday } from '../tests/support/clearances.ts';
+import { copyContentsOf } from '../tests/support/clipboard.ts';
+import { COPY_BLOCKED, COPY_FOUND, copyInClear, typeCopyInOwnParagraph } from '../tests/support/copy-guard.ts';
 import { MARKING_LANGUAGE } from '../tests/support/deployment.ts';
 import { dismissEditorTip, editorDisconnection, moveCursorToStart, openDocument, openedDocumentId, openNewDocument } from '../tests/support/documents.ts';
 import { DOCX_TYPE, labelOfXml, pageMarkingTexts } from '../tests/support/docx.ts';
@@ -11,6 +14,7 @@ import {
   envelopeWithLabelBoundByAuthority,
   labelBindingByKeys,
 } from '../tests/support/envelopes.ts';
+import { journalFields, journalRow } from '../tests/support/journal.ts';
 import type { MarkedText } from '../tests/support/marker.ts';
 import { bubble, insertEnvelope, labelAuthoritySignature, labelXmlOf, pluginFrame, pluginPanel, selectParagraphs } from '../tests/support/plugin.ts';
 import { labelAuthorityKeys, markingOfLabel } from '../tests/support/policy-service.ts';
@@ -107,15 +111,16 @@ export interface DemoOptions {
 }
 
 // The demo scenario, step by step, as docs/walkthrough.md tells it: in a text
-// document, then in a workbook, on a portion page, with a forged label, and
-// last with a sealed copy. It checks each step's outcome, so that a broken
-// demo fails.
+// document, then in a workbook, on a portion page, with a forged label, with a
+// sealed copy, and last with a copy in clear. It checks each step's outcome,
+// so that a broken demo fails.
 export async function playDemo(people: DemoPeople, options: DemoOptions): Promise<void> {
   const raised = await playTextDocumentPart(people, options);
   await playWorkbookPart(people, options);
   await playPortionPagePart(people, options, raised);
   await playForgedLabelPart(people, raised);
   await playSealedCopyPart(people, options, raised);
+  await playCopyInClearPart(people, options, raised);
 }
 
 // Step 22 for a demo played by hand, once the stack is reset: the French
@@ -448,6 +453,65 @@ async function showSealedCopy(
 
 function escapeHtml(text: string): string {
   return text.replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;').replaceAll('"', '&quot;');
+}
+
+// Step 24, back in the text document of the first steps, which holds the
+// paragraph raised to SPECIAL FRANCE alone: the French officer cannot copy it
+// out of her panel, which refuses the copy and says why, so she types it into
+// the body of the document, where anyone who opens the document reads it. Her
+// panel finds the copy at its next reread, warns her of it and offers to
+// protect the paragraph that holds it under the label of the portion she
+// copied, which she does. The panel also reported the copy to the portal, whose
+// journal names the person, the portion and its label, and holds none of the
+// text. The step needs the copy guard on, which is the default: with
+// COPY_GUARD=false, the panel refuses no copy and looks for none.
+async function playCopyInClearPart({ alice }: DemoPeople, options: DemoOptions, raised: RaisedPortion): Promise<void> {
+  const panel = pluginPanel(alice);
+  const warnings = panel.getByTestId('copy-in-clear');
+  await test.step('24. The French officer cannot copy the SPECIAL FRANCE paragraph out of her panel, and her panel warns her of the copy in clear she types into the body, which she protects', async () => {
+    await openDocument(alice, raised.documentId);
+    const portionText = portionItem(alice, raised.portionId).getByTestId('portion-text');
+    await expect(portionText).toHaveText(raised.text);
+
+    // A click on a heading moves the keyboard to the panel and does nothing else.
+    await copyContentsOf(alice, portionText, panel.getByRole('heading', { name: 'Protected portions', exact: true }));
+    await expect(panel.getByTestId('copy-blocked')).toHaveText(COPY_BLOCKED);
+    await options.capture(alice, '24-copy-blocked');
+
+    // The whole paragraph, which holds far more than the forty characters that
+    // make a copy.
+    await typeCopyInOwnParagraph(alice, raised.text);
+    await expect(warnings).toHaveCount(1);
+    await expect(panel.getByTestId('copy-in-clear-message')).toHaveText(copyInClear(SPECIAL_FRANCE));
+    await options.capture(alice, '24-copy-in-clear');
+
+    // Protect gives the paragraph the label of the portion copied, which the
+    // confirmation shows with no choice of another.
+    await warnings.getByRole('button', { name: 'Protect', exact: true }).click();
+    const confirmation = panel.getByTestId('protection-confirmation');
+    await expect(confirmation.getByTestId('protection-preview')).toHaveText(raised.text);
+    await expect(confirmation.getByTestId('protection-label-marking')).toHaveText(SPECIAL_FRANCE);
+    await options.capture(alice, '24-copy-protection');
+    await confirmation.getByRole('button', { name: 'Protect the selection' }).click();
+    // The protection takes the paragraph's text as the editor gives it, with
+    // its break: a text that toHaveText matches ignores the break, which a
+    // pattern anchored at the end of the text would not.
+    await expect(panel.getByTestId('portion-marking')).toHaveText([SPECIAL_FRANCE, SPECIAL_FRANCE]);
+    await expect(panel.getByTestId('portion-text')).toHaveText([raised.text, raised.text]);
+    await expect(warnings).toHaveCount(0);
+
+    // The journal's entry is in the label changes, with the person whose panel
+    // found the copy, the portion and its label, and the editor's identifier
+    // of the paragraph, which names no text. The label and the person's name
+    // do not depend on the stack, as the person's identifier does.
+    const row = await journalRow(alice, { document: raised.documentId, category: 'label' }, COPY_FOUND);
+    await expect(row).toHaveCount(1);
+    await expect(row).toContainText('Label change');
+    await expect(row).toContainText(DEMO_ACCOUNTS.alice.name);
+    expect(await journalFields(row)).toEqual({ portion: raised.portionId, label: SPECIAL_FRANCE_CODE, paragraph: expect.any(String), user: expect.any(String) });
+    await expect(alice.getByRole('table')).not.toContainText(raised.text);
+    await options.capture(alice, '24-journal');
+  });
 }
 
 // Steps 12 to 20, in a workbook: the text document's steps from the base
