@@ -68,6 +68,8 @@ test('with the editor in French, the panel, the Insert tab button and new portio
     `Un paragraphe du document contient en clair du texte d’une portion ${SPECIAL_FRANCE}, que peut lire toute personne qui ouvre le document.`,
   );
   await expect(panel.getByTestId('copy-in-clear').getByRole('button', { name: 'Afficher' })).toBeVisible();
+  // It offers to protect the paragraph that holds the copy, too.
+  await expect(panel.getByTestId('copy-in-clear').getByRole('button', { name: 'Protéger', exact: true })).toBeVisible();
 });
 
 test('with the spreadsheet editor in French, the panel offers and explains the protection of the selection in French', async ({ page }) => {
