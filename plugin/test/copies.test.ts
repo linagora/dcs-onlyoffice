@@ -24,10 +24,16 @@ function letters(length: number): string {
   return 'abcdefghijklmnopqrstuvwxyz'.repeat(Math.ceil(length / 26)).slice(0, length);
 }
 
+// A paragraph of the body, which the protection of existing content would take
+// unless it is said it would not.
+function paragraph(id: string, text: string, protectable = true): BodyParagraph {
+  return { id, text, protectable };
+}
+
 // A paragraph that holds a piece of text between other text, which cannot
 // continue the piece: the marks around it are in no portion.
-function paragraphHolding(id: string, piece: string): BodyParagraph {
-  return { id, text: `§§ ${piece} §§` };
+function paragraphHolding(id: string, piece: string, protectable = true): BodyParagraph {
+  return paragraph(id, `§§ ${piece} §§`, protectable);
 }
 
 function watch(text: string, portionId = 'portion'): WatchedText[] {
@@ -42,8 +48,8 @@ describe('the copies in clear of a portion', () => {
   const longEnough = compared(SENTENCE);
 
   it('finds a run of forty consecutive characters, and says the portion and the paragraph that hold it', () => {
-    const paragraphs = [{ id: 'first', text: 'Unrelated words.' }, paragraphHolding('second', longEnough.slice(7, 7 + RUN))];
-    assert.deepEqual(findCopiesInClear(paragraphs, watch(SENTENCE)), [{ portionId: 'portion', paragraphId: 'second' }]);
+    const paragraphs = [paragraph('first', 'Unrelated words.'), paragraphHolding('second', longEnough.slice(7, 7 + RUN))];
+    assert.deepEqual(findCopiesInClear(paragraphs, watch(SENTENCE)), [{ portionId: 'portion', paragraphId: 'second', protectable: true }]);
   });
 
   it('finds none in a run of thirty-nine characters', () => {
@@ -52,14 +58,14 @@ describe('the copies in clear of a portion', () => {
 
   it('finds a run wherever it starts in the portion, and wherever it stands in the paragraph', () => {
     const run = longEnough.slice(longEnough.length - RUN);
-    assert.deepEqual(copiesIn([{ id: 'only', text: `Before the end ${run}` }], watch(SENTENCE)), ['portion in only']);
-    assert.deepEqual(copiesIn([{ id: 'only', text: `${longEnough.slice(0, RUN)} and what follows` }], watch(SENTENCE)), ['portion in only']);
+    assert.deepEqual(copiesIn([paragraph('only', `Before the end ${run}`)], watch(SENTENCE)), ['portion in only']);
+    assert.deepEqual(copiesIn([paragraph('only', `${longEnough.slice(0, RUN)} and what follows`)], watch(SENTENCE)), ['portion in only']);
   });
 
   it('compares with the case folded and every whitespace removed on both sides', () => {
     const retyped = `${SENTENCE.slice(6, 40).toUpperCase().replaceAll(' ', '  \t')}\n${SENTENCE.slice(40, 60).replaceAll(' ', ' ')}`;
     assert.ok(compared(retyped).length >= RUN);
-    assert.deepEqual(copiesIn([{ id: 'only', text: `§§ ${retyped} §§` }], watch(SENTENCE)), ['portion in only']);
+    assert.deepEqual(copiesIn([paragraph('only', `§§ ${retyped} §§`)], watch(SENTENCE)), ['portion in only']);
     // The portion's own spacing and case do not matter either.
     assert.deepEqual(
       copiesIn([paragraphHolding('only', longEnough.slice(0, RUN))], watch(SENTENCE.toUpperCase().replaceAll(' ', '\n\n  '))),
@@ -77,7 +83,7 @@ describe('the copies in clear of a portion', () => {
 
   it('finds no copy in two pieces that the portion does not hold one after the other', () => {
     const pieces = `${longEnough.slice(0, 25)} §§ ${longEnough.slice(40, 65)}`;
-    assert.deepEqual(copiesIn([{ id: 'only', text: pieces }], watch(SENTENCE)), []);
+    assert.deepEqual(copiesIn([paragraph('only', pieces)], watch(SENTENCE)), []);
     // Nor in two paragraphs, which each hold one piece.
     assert.deepEqual(
       copiesIn([paragraphHolding('one', longEnough.slice(0, 25)), paragraphHolding('two', longEnough.slice(25, 50))], watch(SENTENCE)),
@@ -102,7 +108,7 @@ describe('the copies in clear of a portion', () => {
 
   it('finds no portion of fewer than twenty characters, copied whole or not', () => {
     const portion = letters(SHORTEST - 1);
-    assert.deepEqual(copiesIn([paragraphHolding('whole', portion), { id: 'bare', text: portion }], watch(portion)), []);
+    assert.deepEqual(copiesIn([paragraphHolding('whole', portion), paragraph('bare', portion)], watch(portion)), []);
     // Whitespace is no character: a text that only has twenty with it is shorter.
     const spaced = `${letters(10)} ${letters(9)}   \n`;
     assert.ok(spaced.length >= SHORTEST);
@@ -119,7 +125,7 @@ describe('the copies in clear of a portion', () => {
     const rule = '-'.repeat(60);
     const marks = '+33 (0)1 23 45 67 89 / 00 11 22 33 44 55 66 77 88 99 €£$ ©® ™ — … ?!';
     for (const portion of [figures, rule, marks, `${figures} ${rule} ${marks}`]) {
-      assert.deepEqual(copiesIn([paragraphHolding('same', portion), { id: 'bare', text: portion }], watch(portion)), [], portion);
+      assert.deepEqual(copiesIn([paragraphHolding('same', portion), paragraph('bare', portion)], watch(portion)), [], portion);
     }
     // Nor a short portion made only of them.
     assert.deepEqual(copiesIn([paragraphHolding('same', figures.slice(0, 30))], watch(figures.slice(0, 30))), []);
@@ -136,10 +142,10 @@ describe('the copies in clear of a portion', () => {
 
   it('finds a copy in a paragraph that holds other text, and in every paragraph that holds one', () => {
     const run = longEnough.slice(3, 3 + RUN + 5);
-    const paragraphs = [paragraphHolding('one', run), { id: 'none', text: 'Nothing of the portion.' }, paragraphHolding('three', run.toUpperCase())];
+    const paragraphs = [paragraphHolding('one', run), paragraph('none', 'Nothing of the portion.'), paragraphHolding('three', run.toUpperCase())];
     assert.deepEqual(copiesIn(paragraphs, watch(SENTENCE)), ['portion in one', 'portion in three']);
     // A copy that a paragraph holds twice is one.
-    assert.deepEqual(copiesIn([{ id: 'twice', text: `§§ ${run} §§ ${run} §§` }], watch(SENTENCE)), ['portion in twice']);
+    assert.deepEqual(copiesIn([paragraph('twice', `§§ ${run} §§ ${run} §§`)], watch(SENTENCE)), ['portion in twice']);
   });
 
   it('finds the copies of several portions, a paragraph at a time, the portions in the order given', () => {
@@ -150,9 +156,9 @@ describe('the copies in clear of a portion', () => {
       { portionId: 'short', text: letters(25) },
     ];
     const paragraphs: BodyParagraph[] = [
-      { id: 'a', text: `§ ${second.slice(0, 45)} § ${letters(25)} § ${longEnough.slice(5, 50)}` },
-      { id: 'b', text: 'Nothing.' },
-      { id: 'c', text: `§ ${longEnough.slice(10, 52)} §` },
+      paragraph('a', `§ ${second.slice(0, 45)} § ${letters(25)} § ${longEnough.slice(5, 50)}`),
+      paragraph('b', 'Nothing.'),
+      paragraph('c', `§ ${longEnough.slice(10, 52)} §`),
     ];
     assert.deepEqual(copiesIn(paragraphs, watched), ['first in a', 'second in a', 'short in a', 'first in c']);
   });
@@ -179,17 +185,43 @@ describe('the copies in clear of a portion', () => {
   it('finds nothing without portions to watch, or without paragraphs', () => {
     assert.deepEqual(findCopiesInClear([paragraphHolding('only', longEnough)], []), []);
     assert.deepEqual(findCopiesInClear([], watch(SENTENCE)), []);
-    assert.deepEqual(findCopiesInClear([{ id: 'empty', text: '' }], watch('')), []);
+    assert.deepEqual(findCopiesInClear([paragraph('empty', '')], watch('')), []);
   });
 
-  it('tells two lists of copies apart by their portions, their paragraphs and their order', () => {
-    const first: CopyInClear = { portionId: 'a', paragraphId: 'x' };
-    const second: CopyInClear = { portionId: 'b', paragraphId: 'y' };
+  it('says for each copy whether its paragraph would pass the checks of the protection of existing content', () => {
+    const run = longEnough.slice(3, 3 + RUN + 5);
+    const paragraphs = [paragraphHolding('free', run), paragraphHolding('refused', run, false), paragraph('none', 'Nothing of the portion.', true)];
+    assert.deepEqual(findCopiesInClear(paragraphs, watch(SENTENCE)), [
+      { portionId: 'portion', paragraphId: 'free', protectable: true },
+      { portionId: 'portion', paragraphId: 'refused', protectable: false },
+    ]);
+  });
+
+  it('does not take for protectable a paragraph of more characters than a portion holds', () => {
+    // The text of a portion has at most so many characters, which the
+    // protection counts as the author would.
+    const limit = 20_000;
+    const filler = (length: number): string => 'x'.repeat(length - RUN);
+    const protectables = [limit - 1, limit, limit + 1].map(
+      (length) => findCopiesInClear([paragraph('long', longEnough.slice(0, RUN) + filler(length))], watch(SENTENCE))[0]?.protectable,
+    );
+    assert.deepEqual(protectables, [true, true, false]);
+    // A character beyond the Basic Multilingual Plane counts once.
+    const astral = '\u{10400}'.repeat(limit - RUN);
+    assert.equal(findCopiesInClear([paragraph('astral', longEnough.slice(0, RUN) + astral)], watch(SENTENCE))[0]?.protectable, true);
+    // A paragraph that the editor would refuse stays refused, however short.
+    assert.equal(findCopiesInClear([paragraph('refused', longEnough.slice(0, RUN), false)], watch(SENTENCE))[0]?.protectable, false);
+  });
+
+  it('tells two lists of copies apart by their portions, their paragraphs, whether they are protectable and their order', () => {
+    const first: CopyInClear = { portionId: 'a', paragraphId: 'x', protectable: true };
+    const second: CopyInClear = { portionId: 'b', paragraphId: 'y', protectable: false };
     assert.equal(sameCopies([first, second], [{ ...first }, { ...second }]), true);
     assert.equal(sameCopies([], []), true);
     assert.equal(sameCopies([first, second], [second, first]), false);
     assert.equal(sameCopies([first], [first, second]), false);
     assert.equal(sameCopies([first], [{ ...first, paragraphId: 'z' }]), false);
+    assert.equal(sameCopies([first], [{ ...first, protectable: false }]), false);
   });
 });
 

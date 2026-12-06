@@ -1,5 +1,5 @@
 import type { BodyParagraph } from './commands.ts';
-import type { StoredPortion } from './portions.ts';
+import { exceedsPortionTextLimit, type StoredPortion } from './portions.ts';
 import type { PortionReading } from './readings.ts';
 
 // What counts as a copy in clear of a portion's text, found in the document's
@@ -22,10 +22,13 @@ export interface WatchedText {
   text: string;
 }
 
-// A copy in clear of a portion's text, with the paragraph that holds it.
+// A copy in clear of a portion's text, with the paragraph that holds it, and
+// whether that paragraph would pass the checks of the protection of existing
+// content, so that the panel may offer to protect it.
 export interface CopyInClear {
   portionId: string;
   paragraphId: string;
+  protectable: boolean;
 }
 
 // A run of text that counts holds a character that is none of a digit, a
@@ -50,7 +53,9 @@ export function watchedTextsOf(
 
 // The copies in clear of the watched portions' texts that the paragraphs hold:
 // one for each portion and each paragraph that holds a copy of it, in the
-// order of the paragraphs and, within a paragraph, of the portions.
+// order of the paragraphs and, within a paragraph, of the portions, each with
+// whether its paragraph would pass the checks of the protection of existing
+// content.
 export function findCopiesInClear(paragraphs: readonly BodyParagraph[], watched: readonly WatchedText[]): CopyInClear[] {
   // The runs of the portions' texts that count, with the portions that hold
   // each of them, and the texts of the shorter portions, which count whole.
@@ -101,18 +106,31 @@ export function findCopiesInClear(paragraphs: readonly BodyParagraph[], watched:
         break;
       }
     }
+    if (found.size === 0) {
+      continue;
+    }
+    // A portion holds at most so many characters, which the protection
+    // would refuse the paragraph for.
+    const protectable = paragraph.protectable && !exceedsPortionTextLimit(paragraph.text);
     for (const portionId of order) {
       if (found.has(portionId)) {
-        copies.push({ portionId, paragraphId: paragraph.id });
+        copies.push({ portionId, paragraphId: paragraph.id, protectable });
       }
     }
   }
   return copies;
 }
 
-// Whether two lists give the same copies, in the same order.
+// Whether two lists give the same copies, in the same order, each as
+// protectable as in the other.
 export function sameCopies(left: readonly CopyInClear[], right: readonly CopyInClear[]): boolean {
-  return left.length === right.length && left.every((copy, index) => copy.portionId === right[index]?.portionId && copy.paragraphId === right[index]?.paragraphId);
+  return (
+    left.length === right.length &&
+    left.every((copy, index) => {
+      const other = right[index];
+      return copy.portionId === other?.portionId && copy.paragraphId === other.paragraphId && copy.protectable === other.protectable;
+    })
+  );
 }
 
 const NO_PORTION_IDS: readonly string[] = [];

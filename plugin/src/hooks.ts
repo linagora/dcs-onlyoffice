@@ -356,8 +356,10 @@ export function usePortionReadings(portions: StoredPortion[], reader: PortionRea
 
 export interface CopiesInClearView {
   copies: readonly CopyInClear[];
-  // Selects the paragraph that holds a copy, in the document.
-  show: (copy: CopyInClear) => Promise<void>;
+  // Selects the paragraph that holds a copy, in the document, and tells
+  // whether it still held the copy when the editor selected it: the
+  // paragraph may be gone, or the copy removed since the last look.
+  show: (copy: CopyInClear) => Promise<boolean>;
 }
 
 const NO_COPIES: readonly CopyInClear[] = [];
@@ -422,17 +424,19 @@ export function useCopiesInClear(editor: EditorType | null, watched: readonly Wa
 
   // The paragraph is looked for again by its handle as it is selected, and
   // what that reading holds goes to the copies: a paragraph that is gone
-  // takes its copy with it.
+  // takes its copy with it, and so does one that no longer holds it.
   const show = useCallback(
-    async (copy: CopyInClear): Promise<void> => {
+    async (copy: CopyInClear): Promise<boolean> => {
       if (editor === null) {
-        return;
+        return false;
       }
       const body = await readBodyParagraphs(editor, copy.paragraphId);
       if (body === null) {
         throw new Error('The editor gave no usable answer');
       }
-      keep(findCopiesInClear(body.paragraphs, watched));
+      const found = findCopiesInClear(body.paragraphs, watched);
+      keep(found);
+      return body.selected && found.some((candidate) => candidate.portionId === copy.portionId && candidate.paragraphId === copy.paragraphId);
     },
     [editor, watched, keep],
   );

@@ -82,6 +82,7 @@ const ENGLISH = {
   copyInClear: (marking: string): string =>
     `A paragraph of the document holds text of a ${marking} portion in clear, where anyone who opens the document can read it.`,
   showCopyButton: 'Show',
+  protectCopyButton: 'Protect',
   labelMismatch: "The label in clear does not match the label bound to this portion's envelope, shown above.",
   boundLabelUnreadable: "The label bound to this portion's envelope cannot be read.",
   boundLabelUnsigned: "The label authority did not sign the label bound to this portion's envelope.",
@@ -196,6 +197,7 @@ const FRENCH: Messages = {
   copyInClear: (marking: string): string =>
     `Un paragraphe du document contient en clair du texte d’une portion ${marking}, que peut lire toute personne qui ouvre le document.`,
   showCopyButton: 'Afficher',
+  protectCopyButton: 'Protéger',
   labelMismatch: 'L’étiquette en clair ne correspond pas à celle liée à l’enveloppe de cette portion, affichée ci-dessus.',
   boundLabelUnreadable: 'L’étiquette liée à l’enveloppe de cette portion est illisible.',
   boundLabelUnsigned: 'L’autorité des étiquettes n’a pas signé l’étiquette liée à l’enveloppe de cette portion.',

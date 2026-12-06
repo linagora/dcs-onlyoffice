@@ -38,10 +38,12 @@ declare const Asc: { scope: CommandScope & BodyParagraphsScope };
 // The paragraphs of the body, and of the tables in it, that no portion holds,
 // in document order, where the panel looks for the text of the portions it
 // watches: the editor's handle on each, which names it again, and its plain
-// text, without the list numbering, which is formatting. A portion's block is
-// left out, and any other content control looked into. The paragraph that
-// `Asc.scope.select` names by its handle is selected as the command goes, and
-// the answer says whether it was found.
+// text, without the list numbering, which is formatting, and whether the
+// protection of existing content would take it, by the checks that
+// readParagraphsCommand makes of the paragraphs of a selection. A portion's
+// block is left out, and any other content control looked into. The paragraph
+// that `Asc.scope.select` names by its handle is selected as the command
+// goes, and the answer says whether it was found.
 // Whatever the editor's version lacks must not leave the panel without an
 // answer, which would hold up its other commands: the answer is null then.
 export function readBodyParagraphsCommand(): BodyParagraphsReading | null {
@@ -76,7 +78,22 @@ export function readBodyParagraphsCommand(): BodyParagraphsReading | null {
       throw error;
     }
   };
-  const readElements = (content: ApiElements): void => {
+  // Comments and notes have their marks among a paragraph's elements, as
+  // readParagraphsCommand finds them, since a command can share nothing with
+  // another.
+  const holds = (elements: InternalParagraphElement[], mark: 'CommentId' | 'Footnote'): boolean =>
+    elements.some((element) => element[mark] !== undefined || (Array.isArray(element.Content) && holds(element.Content, mark)));
+  // The protection of existing content refuses the paragraphs of a table or of
+  // a content control, and any that hold an image or a shape, a comment or a
+  // note; a paragraph of the body itself is the only one it takes. Whatever
+  // else it refuses, it tells when the author asks.
+  const passesProtection = (paragraph: ApiParagraph, inBody: boolean): boolean =>
+    inBody &&
+    paragraph.GetAllDrawingObjects().length === 0 &&
+    !holds(paragraph.Paragraph.Content, 'CommentId') &&
+    !holds(paragraph.Paragraph.Content, 'Footnote');
+  // `inBody` is whether the elements are those of the body itself.
+  const readElements = (content: ApiElements, inBody: boolean): void => {
     for (let position = 0; position < content.GetElementsCount(); position += 1) {
       const element = content.GetElement(position);
       if (isParagraph(element)) {
@@ -84,7 +101,11 @@ export function readBodyParagraphsCommand(): BodyParagraphsReading | null {
         // A merged cell may give its content twice.
         if (!known.has(id)) {
           known.add(id);
-          paragraphs.push({ id, text: element.GetText({ Numbering: false, NewLineSeparator: '\n' }) });
+          paragraphs.push({
+            id,
+            text: element.GetText({ Numbering: false, NewLineSeparator: '\n' }),
+            protectable: passesProtection(element, inBody),
+          });
           if (id === wanted) {
             wantedParagraphs.push(element);
           }
@@ -95,18 +116,18 @@ export function readBodyParagraphsCommand(): BodyParagraphsReading | null {
           for (let cellPosition = 0; row !== null && cellPosition < row.GetCellsCount(); cellPosition += 1) {
             const cell = row.GetCell(cellPosition);
             if (cell !== null) {
-              readElements(cell.GetContent());
+              readElements(cell.GetContent(), false);
             }
           }
         }
       } else if (isBlock(element) && !holdsPortion(element)) {
-        readElements(element.GetContent());
+        readElements(element.GetContent(), false);
       }
     }
   };
 
   try {
-    readElements(Api.GetDocument());
+    readElements(Api.GetDocument(), true);
     const range = wantedParagraphs[0]?.GetRange() ?? null;
     range?.Select();
     return { paragraphs, selected: range !== null };

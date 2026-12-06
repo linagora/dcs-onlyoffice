@@ -132,7 +132,7 @@ export function PortionForm({ labels: allLabels, unreadable, purpose, onSubmit }
           </p>
         )}
       </form>
-      {purpose.kind === 'insertion' && <SelectionProtection label={selected} {...purpose.protection} />}
+      {purpose.kind === 'insertion' && <SelectionProtection label={selected} onPickLabel={setCode} {...purpose.protection} />}
     </>
   );
 }
@@ -149,7 +149,7 @@ export interface PortionDeletionFormProps {
 export function PortionDeletionForm({ onConfirm, onCancel }: PortionDeletionFormProps): JSX.Element {
   const [busy, setBusy] = useState(false);
   const [failure, setFailure] = useState<string | null>(null);
-  const form = useShownForm(true);
+  const form = useShownForm<HTMLFormElement>(true);
 
   const confirm = async (event: Event): Promise<void> => {
     event.preventDefault();
@@ -186,10 +186,12 @@ export function PortionDeletionForm({ onConfirm, onCancel }: PortionDeletionForm
 }
 
 // What the panel offers to protect selected content: how it reads the
-// selection and protects it, and how many times the editor's context menu
-// asked for it.
+// selection and protects it, how many times the editor's context menu or the
+// warning of a copy in clear asked for it, and under which label the latest
+// request asked for it, null when it leaves the choice to the author.
 export interface ProtectionOffer {
   requests: number;
+  requestedLabelCode: string | null;
   onRead: () => Promise<SelectionReading | null>;
   onProtect: (label: LabelView, content: SelectedContent) => Promise<WriteResult>;
 }
@@ -197,20 +199,27 @@ export interface ProtectionOffer {
 interface SelectionProtectionProps extends ProtectionOffer {
   // The label picked in the form above, null until the author picks one.
   label: LabelView | null;
+  // Picks a label in the form above.
+  onPickLabel: (code: string) => void;
 }
 
 // Content already in the document becomes a portion once its author has seen
 // it, with the warning that it went through the Document Server in clear,
 // and confirmed. The panel reads the selection when the author asks, in the
-// panel or in the editor's context menu, and protects what it read under the
-// label picked above, where the document must still hold it.
-function SelectionProtection({ label, requests, onRead, onProtect }: SelectionProtectionProps): JSX.Element {
+// panel, in the editor's context menu or from the warning of a copy in clear,
+// which also picks the label of the portion the copy came from, and protects
+// what it read under the label picked above, which the confirmation shows,
+// where the document must still hold it.
+function SelectionProtection({ label, requests, requestedLabelCode, onRead, onProtect, onPickLabel }: SelectionProtectionProps): JSX.Element {
   const [content, setContent] = useState<SelectedContent | null>(null);
   const [busy, setBusy] = useState(false);
   const [failure, setFailure] = useState<string | null>(null);
   // Requests made before the form showed are not the author's latest wish.
   const handledRequests = useRef(requests);
-  const confirmation = useShownForm(content);
+  const confirmation = useShownForm<HTMLFormElement>(content);
+  // Whatever stops a protection that a request started says so where the
+  // author looks: the warning that asked for it sits at the panel's top.
+  const failureShown = useShownForm<HTMLParagraphElement>(failure);
 
   // The selection's content shows for confirmation, or why the panel refuses
   // it; a selection that cannot be read shows as unreadable.
@@ -239,6 +248,9 @@ function SelectionProtection({ label, requests, onRead, onProtect }: SelectionPr
   useEffect(() => {
     if (requests > handledRequests.current) {
       handledRequests.current = requests;
+      if (requestedLabelCode !== null) {
+        onPickLabel(requestedLabelCode);
+      }
       read();
     }
   }, [requests]);
@@ -273,6 +285,12 @@ function SelectionProtection({ label, requests, onRead, onProtect }: SelectionPr
       {content !== null && (
         <form ref={confirmation} class="portion-form" data-testid="protection-confirmation" onSubmit={confirm}>
           <p>{messages.protectionQuestion}</p>
+          {label !== null && (
+            <p class="portion-marking" data-testid="protection-label">
+              <span class="label-swatch" style={{ backgroundColor: label.marking.color ?? 'transparent' }} />
+              <span data-testid="protection-label-marking">{label.marking.text}</span>
+            </p>
+          )}
           <p class="warning" data-testid="protection-warning">
             {messages.protectionWarning}
           </p>
@@ -298,7 +316,7 @@ function SelectionProtection({ label, requests, onRead, onProtect }: SelectionPr
         </form>
       )}
       {failure !== null && (
-        <p class="error" data-testid="protection-failure">
+        <p ref={failureShown} class="error" data-testid="protection-failure">
           {failure}
         </p>
       )}
@@ -340,13 +358,14 @@ function refusalOf(reason: SelectionRefusal): string {
 }
 
 // A confirmation shows below the forms and the list, often beyond the panel's
-// bottom: it scrolls into view whenever what it confirms changes.
-function useShownForm(confirmed: unknown): RefObject<HTMLFormElement> {
-  const form = useRef<HTMLFormElement>(null);
+// bottom: it scrolls into view whenever what it confirms changes. So does what
+// tells why a protection failed.
+function useShownForm<Shown extends HTMLElement>(confirmed: unknown): RefObject<Shown> {
+  const shown = useRef<Shown>(null);
   useEffect(() => {
-    form.current?.scrollIntoView({ block: 'nearest' });
+    shown.current?.scrollIntoView({ block: 'nearest' });
   }, [confirmed]);
-  return form;
+  return shown;
 }
 
 // What went wrong with an insertion, a protection of selected content, a
