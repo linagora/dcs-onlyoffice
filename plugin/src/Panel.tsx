@@ -1,5 +1,5 @@
 import type { JSX } from 'preact';
-import { useCallback, useMemo, useState } from 'preact/hooks';
+import { useCallback, useEffect, useMemo, useState } from 'preact/hooks';
 import type { BubbleContent } from './bubble-channel.ts';
 import type { SelectedContent, WriteOutcome } from './commands.ts';
 import { type CopyInClear, offersToProtect, watchedTextsOf } from './copies.ts';
@@ -184,8 +184,14 @@ export function Panel({ pluginReady }: PanelProps): JSX.Element {
   const copyWarnings = foundCopies.map((found): CopyWarning => ({ ...found, protectOffered: offersToProtect(found.copy, found.labelCode, givable) }));
   // Whether the editor held back the last selection of a copy, as the author
   // types in a cell, which a selection would end: the panel says why for as
-  // long as they type.
+  // long as they type, and no longer once they have left the cell.
+  const typing = documentState?.cellBeingEdited === true;
   const [selectionHeldBack, setSelectionHeldBack] = useState(false);
+  useEffect(() => {
+    if (!typing) {
+      setSelectionHeldBack(false);
+    }
+  }, [typing]);
   const selectCopy = async (copy: CopyInClear): Promise<boolean> => {
     const shown = await show(copy);
     setSelectionHeldBack(shown === 'cell-being-edited');
@@ -317,7 +323,7 @@ export function Panel({ pluginReady }: PanelProps): JSX.Element {
         </p>
       )}
       <CopyWarnings warnings={copyWarnings} inCells={editorType === 'cell'} onShow={showCopy} onProtect={protectCopy} />
-      {selectionHeldBack && documentState?.cellBeingEdited === true && (
+      {selectionHeldBack && typing && (
         <p class="warning" role="status" data-testid="copy-selection-held-back">
           {messages.cellBeingEdited}
         </p>
