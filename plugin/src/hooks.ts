@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'preact/hooks';
 import type { BubbleContent } from './bubble-channel.ts';
 import { PortionBubble } from './bubble.ts';
-import { type CopyInClear, CopyReports, findCopiesInClear, sameCopies, type WatchedText } from './copies.ts';
+import { type CopyInClear, CopyReports, findCopiesInClear, sameCells, sameCopies, SHORTEST_COPIED_PORTION_LENGTH, type WatchedText } from './copies.ts';
 import { describeError, logProblem } from './log.ts';
 import { messages } from './messages.ts';
 import {
@@ -354,12 +354,17 @@ export function usePortionReadings(portions: StoredPortion[], reader: PortionRea
   return readings;
 }
 
+// What showing a copy in clear came to: the editor selected the paragraph or
+// the cells that hold it, which still held the copy; or it did not, the
+// paragraph being gone, or the copy removed or moved since the last look; or it
+// selected nothing, as the author types in a cell, which a selection would end.
+export type ShownCopy = 'shown' | 'gone' | 'cell-being-edited';
+
 export interface CopiesInClearView {
   copies: readonly CopyInClear[];
-  // Selects the paragraph that holds a copy, in the document, and tells
-  // whether it still held the copy when the editor selected it: the
-  // paragraph may be gone, or the copy removed since the last look.
-  show: (copy: CopyInClear) => Promise<boolean>;
+  // Selects the paragraph, or the cells of a workbook's row, that hold a copy,
+  // in the document.
+  show: (copy: CopyInClear) => Promise<ShownCopy>;
 }
 
 const NO_COPIES: readonly CopyInClear[] = [];
@@ -368,6 +373,8 @@ const NO_COPIES: readonly CopyInClear[] = [];
 // content holds, looked for again as often as the document is reread: a copy
 // goes once it is removed. The content stays in the panel, which reads it
 // only while it watches a text, and only in an editor that has some to read.
+// While the author types in a cell of a workbook, nothing is read: the copies
+// found before stay as they were until the next look, which may find them gone.
 // `editor` is null while the panel does not look for copies in clear.
 export function useCopiesInClear(editor: EditorType | null, watched: readonly WatchedText[]): CopiesInClearView {
   const [copies, setCopies] = useState<readonly CopyInClear[]>(NO_COPIES);
@@ -398,11 +405,11 @@ export function useCopiesInClear(editor: EditorType | null, watched: readonly Wa
       }
       reading.current = true;
       try {
-        const body = await readBodyParagraphs(editor, null);
+        const body = await readBodyParagraphs(editor, null, SHORTEST_COPIED_PORTION_LENGTH);
         if (body === null) {
           throw new Error('The editor gave no usable answer');
         }
-        if (!cancelled) {
+        if (body.status === 'read' && !cancelled) {
           keep(findCopiesInClear(body.paragraphs, latestWatched.current));
         }
       } finally {
@@ -422,21 +429,29 @@ export function useCopiesInClear(editor: EditorType | null, watched: readonly Wa
     };
   }, [editor, watching, keep]);
 
-  // The paragraph is looked for again by its handle as it is selected, and
-  // what that reading holds goes to the copies: a paragraph that is gone
-  // takes its copy with it, and so does one that no longer holds it.
+  // The paragraph or the row is looked for again by its handle as it is
+  // selected, and what that reading holds goes to the copies: a paragraph that
+  // is gone takes its copy with it, and so does one that no longer holds it.
+  // The cells of a row are selected as the panel last found them, so the copy
+  // counts as shown only if it stands in those very cells still: a column
+  // inserted since would have the editor select others, which nothing may
+  // protect.
   const show = useCallback(
-    async (copy: CopyInClear): Promise<boolean> => {
+    async (copy: CopyInClear): Promise<ShownCopy> => {
       if (editor === null) {
-        return false;
+        return 'gone';
       }
-      const body = await readBodyParagraphs(editor, copy.paragraphId);
+      const body = await readBodyParagraphs(editor, { id: copy.paragraphId, cells: copy.cells }, SHORTEST_COPIED_PORTION_LENGTH);
       if (body === null) {
         throw new Error('The editor gave no usable answer');
       }
+      if (body.status === 'cell-being-edited') {
+        return 'cell-being-edited';
+      }
       const found = findCopiesInClear(body.paragraphs, watched);
       keep(found);
-      return body.selected && found.some((candidate) => candidate.portionId === copy.portionId && candidate.paragraphId === copy.paragraphId);
+      const now = found.find((candidate) => candidate.portionId === copy.portionId && candidate.paragraphId === copy.paragraphId);
+      return body.selected && now !== undefined && sameCells(now.cells, copy.cells) ? 'shown' : 'gone';
     },
     [editor, watched, keep],
   );
@@ -459,8 +474,10 @@ export interface FoundCopy {
 // whose reading failed for a while, reports a copy it finds once more. A
 // report that fails is logged and sent again at the next reread, for as long
 // as the copy stays: the journal would otherwise miss it. Nothing is reported
-// where the panel does not know the document.
-export function useCopyReports(documentId: string | null, found: readonly FoundCopy[]): void {
+// where the panel does not know the document. A copy in a workbook is named by
+// its row's handle, a text document's by its paragraph's: the portal takes
+// neither as text.
+export function useCopyReports(documentId: string | null, editor: EditorType | null, found: readonly FoundCopy[]): void {
   const [reports] = useState(() => new CopyReports());
   // A reread sets the copies only when they changed, so that nothing would
   // send a failed report again for as long as they stay: the failure asks for
@@ -470,12 +487,13 @@ export function useCopyReports(documentId: string | null, found: readonly FoundC
   const mounted = useRef(true);
 
   useEffect(() => {
-    if (documentId === null) {
+    if (documentId === null || editor === null) {
       return;
     }
     for (const { attempt, found: reported } of reports.next(found)) {
       const { copy, labelCode } = reported;
-      reportCopyInClear(documentId, copy.portionId, labelCode, copy.paragraphId).catch((error: unknown) => {
+      const place = editor === 'cell' ? { row: copy.paragraphId } : { paragraph: copy.paragraphId };
+      reportCopyInClear(documentId, copy.portionId, labelCode, place).catch((error: unknown) => {
         logProblem('Reporting a copy in clear', error);
         reports.failed(attempt);
         if (mounted.current && retry.current === null) {
@@ -486,7 +504,7 @@ export function useCopyReports(documentId: string | null, found: readonly FoundC
         }
       });
     }
-  }, [documentId, found, retries, reports]);
+  }, [documentId, editor, found, retries, reports]);
 
   useEffect(() => {
     mounted.current = true;

@@ -146,30 +146,68 @@ export interface SelectionScope {
   rangeTitle: string;
 }
 
+// A cell of a workbook's row that no portion holds: its column, counted from
+// 0, and the text the grid shows in it.
+export interface RowCell {
+  column: number;
+  text: string;
+}
+
+// The cells of a workbook's row that hold a copy in clear, from the first to
+// the last, by their columns counted from 0.
+export interface CellSpan {
+  first: number;
+  last: number;
+}
+
 // A paragraph of a text document's body, or of a table in it, that no portion
 // holds: the editor's handle on it, which names it again, its plain text, and
 // whether the checks of the protection of existing content that only the
 // editor can make would let it through: it is an element of the body itself,
 // not of a table or of a content control, and holds no image, shape, comment
 // or note. The panel's own checks, such as the size of the text, come after.
+//
+// In a workbook, the same stands for a row of a sheet, whose text is that of
+// the cells of the row that no portion holds, one after the other, and whose
+// checks are those of the cells from the first to the last of them. Its
+// handle holds the sheet's position among the workbook's and the row's number,
+// both counted from 1 and divided by a colon, such as 1:12: it names the row
+// and says nothing of its text, which a sheet's name may. `cells` lists those
+// cells with their columns, so that the cells that hold a copy can be told;
+// it is null for a paragraph.
 export interface BodyParagraph {
   id: string;
   text: string;
   protectable: boolean;
+  cells: readonly RowCell[] | null;
 }
 
-// What reading the body's paragraphs takes: the handle of the one to select,
-// null to select none.
+// What the panel selects to show a copy in clear: the paragraph or the row
+// that holds it, by its handle, and in a row the cells that hold the copy, or
+// null for all those of the row that hold text.
+export interface BodyParagraphSelection {
+  id: string;
+  cells: CellSpan | null;
+}
+
+// What reading the body's paragraphs, or a workbook's rows, takes: what to
+// select, null to select nothing. A workbook's reading also leaves out the
+// rows of fewer characters than `shortestRow`, which hold no copy, and looks
+// at no more cells than `readingCellLimit`, since it blocks the editor while
+// it reads.
 export interface BodyParagraphsScope {
-  select: string | null;
+  select: BodyParagraphSelection | null;
+  shortestRow: number;
+  readingCellLimit: number;
 }
 
-// What reading the body's paragraphs gives: the paragraphs, in document order,
-// and whether the one to select was found and selected.
-export interface BodyParagraphsReading {
-  paragraphs: BodyParagraph[];
-  selected: boolean;
-}
+// What reading the body's paragraphs, or a workbook's rows, gives: the
+// paragraphs or rows, in document order, and whether the one to select was
+// found and selected. In a workbook, the reading does nothing while the author
+// types in a cell, which neither selecting nor reading may interrupt.
+export type BodyParagraphsReading =
+  | { status: 'read'; paragraphs: BodyParagraph[]; selected: boolean }
+  | { status: 'cell-being-edited' };
 
 // What a command that writes gives: whether it wrote, or that the content to
 // protect changed since the panel read it, or, in a workbook, that it refused

@@ -46,17 +46,19 @@ export interface ExistingContentProtection {
   after: PortionState;
 }
 
+// Where a copy in clear stands, by an identifier that names the place and
+// says nothing of its content: the editor's identifier of the paragraph of a
+// text document that holds it, or the row of a workbook's sheet that does,
+// by the position of the sheet in the workbook and the row's own number, both
+// counted from 1, such as 2:14. A sheet's name is a text its author chose,
+// which the journal never holds.
+export type CopyPlace = { paragraph: string } | { row: string };
+
 // The text of a protected portion that a panel found in clear in the
 // document's own content, where anyone who may open the document reads it:
-// the portion and the label it shows, and the editor's identifier of the
-// paragraph that holds the copy, which names it and says nothing of its
-// content. The journal never holds the text.
-export interface CopyInClear {
-  documentId: string;
-  portion: string;
-  label: string;
-  paragraph: string;
-}
+// the portion and the label it shows, and where the copy stands. The journal
+// never holds the text.
+export type CopyInClear = { documentId: string; portion: string; label: string } & CopyPlace;
 
 // A DOCX a person brought into the portal as a new document: the base label
 // it got, the label the file carried, as a base label, and where that came

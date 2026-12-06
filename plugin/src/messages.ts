@@ -83,6 +83,8 @@ const ENGLISH = {
   copyBlocked: "Copying is blocked: a copy would hold this portion's text in clear.",
   copyInClear: (marking: string): string =>
     `A paragraph of the document holds text of a ${marking} portion in clear, where anyone who opens the document can read it.`,
+  copyInClearInCells: (marking: string): string =>
+    `A row of a sheet holds text of a ${marking} portion in clear, where anyone who opens the document can read it.`,
   showCopyButton: 'Show',
   protectCopyButton: 'Protect',
   labelMismatch: "The label in clear does not match the label bound to this portion's envelope, shown above.",
@@ -200,6 +202,8 @@ const FRENCH: Messages = {
   copyBlocked: 'La copie est bloquée : une copie garderait le texte de cette portion en clair.',
   copyInClear: (marking: string): string =>
     `Un paragraphe du document contient en clair du texte d’une portion ${marking}, que peut lire toute personne qui ouvre le document.`,
+  copyInClearInCells: (marking: string): string =>
+    `Une ligne d’une feuille contient en clair du texte d’une portion ${marking}, que peut lire toute personne qui ouvre le document.`,
   showCopyButton: 'Afficher',
   protectCopyButton: 'Protéger',
   labelMismatch: 'L’étiquette en clair ne correspond pas à celle liée à l’enveloppe de cette portion, affichée ci-dessus.',

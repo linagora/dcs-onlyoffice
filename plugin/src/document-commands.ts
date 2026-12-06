@@ -47,7 +47,7 @@ declare const Asc: { scope: CommandScope & BodyParagraphsScope };
 // Whatever the editor's version lacks must not leave the panel without an
 // answer, which would hold up its other commands: the answer is null then.
 export function readBodyParagraphsCommand(): BodyParagraphsReading | null {
-  const wanted = Asc.scope.select;
+  const wanted = Asc.scope.select?.id ?? null;
   const paragraphs: BodyParagraph[] = [];
   const known = new Set<string>();
   const wantedParagraphs: ApiParagraph[] = [];
@@ -120,6 +120,7 @@ export function readBodyParagraphsCommand(): BodyParagraphsReading | null {
             id,
             text: element.GetText({ Numbering: false, NewLineSeparator: '\n' }),
             protectable: passesProtection(element, inBody),
+            cells: null,
           });
           if (id === wanted) {
             wantedParagraphs.push(element);
@@ -145,7 +146,7 @@ export function readBodyParagraphsCommand(): BodyParagraphsReading | null {
     readElements(Api.GetDocument(), true);
     const range = wantedParagraphs[0]?.GetRange() ?? null;
     range?.Select();
-    return { paragraphs, selected: range !== null };
+    return { status: 'read', paragraphs, selected: range !== null };
   } catch {
     // The panel says that the editor gave no usable answer.
     return null;

@@ -5,7 +5,7 @@ import { expect, test } from './support/fixtures.ts';
 import { markedText } from './support/marker.ts';
 import { pluginPanel } from './support/plugin.ts';
 import { forceSavedDocx, placeholderLinks } from './support/portions.ts';
-import { selectCells, SUPPLY_ROWS } from './support/workbooks.ts';
+import { selectCells, SUPPLY_ROWS, typeIntoCell } from './support/workbooks.ts';
 
 const SPECIAL_FRANCE = 'DIFFUSION RESTREINTE – SPÉCIAL FRANCE';
 // The words of the portion that the test retypes into the body, to raise the
@@ -93,4 +93,28 @@ test('with the spreadsheet editor in French, the panel offers and explains the p
   await expect(panel.getByTestId('protection-failure')).toHaveText(
     'Les cellules sélectionnées sont vides : saisissez le texte de la portion et insérez-la.',
   );
+});
+
+test('with the spreadsheet editor in French, the warning of a copy in clear in the cells of a row is in French', async ({ page }) => {
+  const documentId = await openNewDocument(page, 'exercise-northwind-logistics.xlsx');
+  await page.goto(`/documents/${documentId}/edit?lang=fr`);
+  await waitForEditorReady(page);
+  const panel = pluginPanel(page);
+
+  await panel.getByRole('radio', { name: SPECIAL_FRANCE, exact: true }).check();
+  await panel.getByRole('textbox', { name: 'Texte de la portion' }).fill(markedText(PORTION_WORDS));
+  await selectCells(page, 'F4:G4');
+  await panel.getByRole('button', { name: 'Insérer la portion protégée' }).click();
+  await expect(panel.getByTestId('portion-item')).toHaveCount(1);
+
+  // The words of the portion typed into two cells of a row, neither of which
+  // holds the forty characters of a copy, are a copy in clear, which the panel
+  // says in French.
+  await typeIntoCell(page, 'F12', PORTION_WORDS.slice(0, 38));
+  await typeIntoCell(page, 'G12', PORTION_WORDS.slice(39));
+  await expect(panel.getByTestId('copy-in-clear-message')).toHaveText(
+    `Une ligne d’une feuille contient en clair du texte d’une portion ${SPECIAL_FRANCE}, que peut lire toute personne qui ouvre le document.`,
+  );
+  await expect(panel.getByTestId('copy-in-clear').getByRole('button', { name: 'Afficher' })).toBeVisible();
+  await expect(panel.getByTestId('copy-in-clear').getByRole('button', { name: 'Protéger', exact: true })).toBeVisible();
 });

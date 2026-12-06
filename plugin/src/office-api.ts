@@ -213,6 +213,11 @@ export interface InternalHeaderFooter {
 
 export interface InternalWorksheet {
   userProtectedRanges: InternalUserProtectedRange[] | null;
+  // How many rows and columns the sheet holds a value or a format in, counted
+  // from the first: its used range, which the editor keeps as it goes, where
+  // `GetUsedRange` looks at every cell of the sheet to find it, at each call.
+  getRowsCount(): number;
+  getColsCount(): number;
   // The cell the selection starts from, from 0.
   selectionRange: { activeCell: { row: number; col: number } };
   // Changes a range, or removes it without `to`, in the editor's history.
@@ -285,7 +290,10 @@ export interface ApiWorksheet {
   GetCustomXmlParts(): ApiCustomXmlParts;
   GetName(): string;
   GetSelection(): ApiRange;
-  GetRange(address: string): ApiRange;
+  // The cells of an address, or those between two cells given as ranges.
+  GetRange(first: string | ApiRange, last?: ApiRange): ApiRange;
+  // A single cell, by its row and column, both given from 0.
+  GetRangeByNumber(row: number, column: number): ApiRange;
   SetActive(): unknown;
   // The current user becomes the range's only editor.
   AddProtectedRange(title: string, reference: string): ApiProtectedRange;

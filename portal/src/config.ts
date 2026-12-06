@@ -29,8 +29,8 @@ export interface PortalConfig {
   sealedCopyExport: boolean;
   // Whether the labelling panel, its bubble and the portion pages refuse to
   // copy a protected portion's text out, and whether the panel looks in a text
-  // document for copies in clear of it; the editor's configuration tells the
-  // panel, and the portion page tells its script.
+  // document or a workbook for copies in clear of it; the editor's
+  // configuration tells the panel, and the portion page tells its script.
   copyGuard: boolean;
   documentsDirectory: string;
   templatesDirectory: string;

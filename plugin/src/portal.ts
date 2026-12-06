@@ -47,12 +47,19 @@ export async function reportExistingContentProtection(documentId: string, portio
   await postReport(documentId, 'existing-content-protection', { portion: portionId, after });
 }
 
+// Where a copy in clear stands, as the editor names it: a paragraph of a text
+// document by the editor's identifier for it, or a row of a workbook's sheet by
+// the position of the sheet and the row's number, both counted from 1 and
+// divided by a colon, such as 1:12. Neither holds any text: a sheet's name is
+// one, which its author chose, and is never sent.
+export type CopyPlace = { paragraph: string } | { row: string };
+
 // Tells the portal about a copy in clear that the panel found: the portion
-// whose text a paragraph of the document holds, the code of the label the
-// panel shows for it, and the editor's identifier of the paragraph, which the
-// portal logs with the signed-in person. The report never holds the text.
-export async function reportCopyInClear(documentId: string, portionId: string, labelCode: string, paragraphId: string): Promise<void> {
-  await postReport(documentId, 'copy-in-clear', { portion: portionId, label: labelCode, paragraph: paragraphId });
+// whose text a paragraph or a row of the document holds, the code of the label
+// the panel shows for it, and where the copy stands, which the portal logs
+// with the signed-in person. The report never holds the text.
+export async function reportCopyInClear(documentId: string, portionId: string, labelCode: string, place: CopyPlace): Promise<void> {
+  await postReport(documentId, 'copy-in-clear', { portion: portionId, label: labelCode, ...place });
 }
 
 // What the panel tells the portal's page around a workbook's editor: the

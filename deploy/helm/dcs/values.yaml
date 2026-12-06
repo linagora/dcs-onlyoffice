@@ -62,9 +62,9 @@ portal:
   sealedCopyExport: true
   # Whether the panel, the window it opens at the cursor and the portion pages
   # refuse to copy, cut or drag the text of a protected portion out of the
-  # page, and say why, and whether the panel warns, in a text document, of
-  # such text that the document's own content holds in clear; false lets
-  # people copy it and looks for nothing.
+  # page, and say why, and whether the panel warns, in a text document or a
+  # workbook, of such text that the document's own content holds in clear;
+  # false lets people copy it and looks for nothing.
   copyGuard: true
   # Copies the demo documents of deploy/demo/documents into the storage, those
   # it does not hold yet, at each start.

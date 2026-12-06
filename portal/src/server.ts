@@ -13,7 +13,7 @@ import { registerClearanceAdmin } from './clearance-admin.ts';
 import type { PortalConfig } from './config.ts';
 import { Journal } from './journal.ts';
 import { registerJournalAdmin } from './journal-admin.ts';
-import { LabelJournal, type PortionState } from './label-journal.ts';
+import { type CopyPlace, LabelJournal, type PortionState } from './label-journal.ts';
 import { type DocumentDecision, DocumentAccessCheck } from './document-access.ts';
 import { StoredLabels, storedPortionPartOf } from './document-labels.ts';
 import { registerDocumentServerRoutes } from './document-server-routes.ts';
@@ -363,8 +363,9 @@ export function buildServer(config: PortalConfig): FastifyInstance {
   });
   // Each copy in clear of a portion's text that a panel finds in the
   // document's own content, which names the portion, its label and the
-  // paragraph, never the text.
-  reportRoute('copy-in-clear', readCopyInClear, '{ portion, label, paragraph }', (copy, user) => {
+  // paragraph of a text document or the row of a workbook's sheet that holds
+  // it, never the text.
+  reportRoute('copy-in-clear', readCopyInClear, '{ portion, label, paragraph } or { portion, label, row }', (copy, user) => {
     labelJournal.recordCopyInClear(copy, user);
   });
 
@@ -431,32 +432,50 @@ function readExistingContentProtection(body: unknown): { portion: string; after:
 // a sentence. The portion is named by the UUID the panel gave it, the label by
 // its code as the policy service writes it, the policy's name, the
 // classification's number and the numbers of the categories ("DEMO-FR:2/1.1"),
-// and the paragraph by the editor's identifier for it: a counter alone for a
+// and the place of the copy by one of two identifiers, never both: the
+// editor's identifier of a text document's paragraph, a counter alone for a
 // paragraph read from the file ("713"), and the number of the editing session
-// and a counter for one written since ("1_713").
+// and a counter for one written since ("1_713"); or a workbook's row, by the
+// position of its sheet in the workbook and its own number, both counted from
+// 1 ("2:14"). A sheet is never named by its name, a text its author chose.
 const PORTION_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const LABEL_CODE = /^[A-Za-z0-9][A-Za-z0-9._-]{0,31}:\d{1,4}(?:\/\d{1,9}\.\d{1,4}(?:\+\d{1,4})*)*$/;
 const LABEL_CODE_MAXIMUM_LENGTH = 200;
 const PARAGRAPH_ID = /^(?:[A-Za-z0-9]{1,16}_)?\d{1,12}$/;
+const ROW_ID = /^[1-9]\d{0,3}:[1-9]\d{0,6}$/;
 
-function readCopyInClear(body: unknown): { portion: string; label: string; paragraph: string } | null {
-  if (typeof body !== 'object' || body === null || !('portion' in body) || !('label' in body) || !('paragraph' in body)) {
+function readCopyInClear(body: unknown): ({ portion: string; label: string } & CopyPlace) | null {
+  if (typeof body !== 'object' || body === null || !('portion' in body) || !('label' in body)) {
     return null;
   }
-  const { portion, label, paragraph } = body;
+  const { portion, label } = body;
   if (
     typeof portion !== 'string' ||
     !PORTION_ID.test(portion) ||
     typeof label !== 'string' ||
     label.length > LABEL_CODE_MAXIMUM_LENGTH ||
-    !LABEL_CODE.test(label) ||
-    typeof paragraph !== 'string' ||
-    !PARAGRAPH_ID.test(paragraph)
+    !LABEL_CODE.test(label)
   ) {
     return null;
   }
-  // Only these three fields go on: what else a client adds is dropped.
-  return { portion, label, paragraph };
+  const place = readCopyPlace(body);
+  // Only these fields go on: what else a client adds is dropped.
+  return place === null ? null : { portion, label, ...place };
+}
+
+// The paragraph or the row that holds a copy, exactly one of the two: a
+// report that names both, or neither, or one that is not an identifier, is
+// refused.
+function readCopyPlace(body: object): CopyPlace | null {
+  const paragraph: unknown = 'paragraph' in body ? body.paragraph : undefined;
+  const row: unknown = 'row' in body ? body.row : undefined;
+  if (row === undefined && paragraph !== undefined) {
+    return typeof paragraph === 'string' && PARAGRAPH_ID.test(paragraph) ? { paragraph } : null;
+  }
+  if (paragraph === undefined && row !== undefined) {
+    return typeof row === 'string' && ROW_ID.test(row) ? { row } : null;
+  }
+  return null;
 }
 
 function readPortionState(value: unknown): PortionState | null {
