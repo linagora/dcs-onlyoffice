@@ -147,10 +147,15 @@ export interface SelectionScope {
 }
 
 // A paragraph of a text document's body, or of a table in it, that no portion
-// holds: the editor's handle on it, which names it again, and its plain text.
+// holds: the editor's handle on it, which names it again, its plain text, and
+// whether the checks of the protection of existing content that only the
+// editor can make would let it through: it is an element of the body itself,
+// not of a table or of a content control, and holds no image, shape, comment
+// or note. The panel's own checks, such as the size of the text, come after.
 export interface BodyParagraph {
   id: string;
   text: string;
+  protectable: boolean;
 }
 
 // What reading the body's paragraphs takes: the handle of the one to select,

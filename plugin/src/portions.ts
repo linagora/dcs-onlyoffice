@@ -296,9 +296,10 @@ function parseBodyParagraphs(result: unknown): BodyParagraphsReading | null {
   if (typeof result !== 'object' || result === null || !('paragraphs' in result) || !Array.isArray(result.paragraphs) || !('selected' in result)) {
     return null;
   }
+  // A paragraph that the editor does not say it would protect is one it would not.
   const paragraphs = result.paragraphs.flatMap((paragraph: unknown) =>
     typeof paragraph === 'object' && paragraph !== null && 'id' in paragraph && typeof paragraph.id === 'string' && 'text' in paragraph && typeof paragraph.text === 'string'
-      ? [{ id: paragraph.id, text: paragraph.text }]
+      ? [{ id: paragraph.id, text: paragraph.text, protectable: 'protectable' in paragraph && paragraph.protectable === true }]
       : [],
   );
   return { paragraphs, selected: result.selected === true };

@@ -61,7 +61,7 @@ A part of a document whose text is typed in the labelling panel, never in the do
 _Avoid_: secret paragraph, encrypted block, protected cell
 
 **Protection of existing content**:
-Making a protected portion of content already in the document, which its author selected, saw and confirmed, warned that it went through the Document Server in clear: the content is protected from then on only, and copies made before keep it.
+Making a protected portion of content already in the document, which its author selected, or which the panel selected from its warning of a copy in clear, and which the author saw and confirmed, warned that it went through the Document Server in clear: the content is protected from then on only, and copies made before keep it.
 _Avoid_: retroactive protection, encryption in place
 
 **Placeholder**:

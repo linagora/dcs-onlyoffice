@@ -74,12 +74,8 @@ h2 {
   z-index: 1;
 }
 
-/* A copy in clear: its warning, and the button that selects it in the document. */
+/* A copy in clear: its warning, and the buttons that select it in the document and protect it. */
 .copy-in-clear {
-  display: flex;
-  align-items: flex-start;
-  justify-content: space-between;
-  gap: 8px;
   margin-top: 4px;
 }
 
@@ -87,8 +83,11 @@ h2 {
   margin: 0;
 }
 
-.copy-in-clear button {
-  flex: none;
+.copy-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 6px;
 }
 
 fieldset {
