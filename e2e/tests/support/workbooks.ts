@@ -81,8 +81,10 @@ interface SpreadsheetEditorWindow {
       asc_addWorksheet(name: string): void;
       asc_closeCellEditor(cancel: boolean): void;
       asc_findCell(reference: string): void;
+      asc_showWorksheet(index: number): void;
       wbModel: {
         getActiveWs(): {
+          getName(): string;
           getRange2(reference: string): { getValue(): string };
           selectionRange: { activeCell: { row: number; col: number } };
         };
@@ -108,11 +110,27 @@ interface EditorHeaderFooterString {
   getStr(): string;
 }
 
-// Adds a sheet, as the editor's "+" button does.
+// Adds a sheet, as the editor's "+" button does: after the active sheet, which
+// the new one becomes.
 export async function addSheet(page: Page, name: string): Promise<void> {
   await editorFrame(page).evaluate((sheet) => {
     (window as unknown as SpreadsheetEditorWindow).Asc.editor.asc_addWorksheet(sheet); // SAFETY: the spreadsheet editor's frame
   }, name);
+}
+
+// Shows a sheet by its position among the workbook's, counted from 0, as
+// clicking its tab does.
+export async function showSheet(page: Page, index: number): Promise<void> {
+  await editorFrame(page).evaluate((position) => {
+    (window as unknown as SpreadsheetEditorWindow).Asc.editor.asc_showWorksheet(position); // SAFETY: the spreadsheet editor's frame
+  }, index);
+}
+
+// The name of the sheet that shows.
+export async function activeSheetName(page: Page): Promise<string> {
+  return editorFrame(page).evaluate(
+    () => (window as unknown as SpreadsheetEditorWindow).Asc.editor.wbModel.getActiveWs().getName(), // SAFETY: the spreadsheet editor's frame
+  );
 }
 
 // Selects a cell or a range, as the name box does.
