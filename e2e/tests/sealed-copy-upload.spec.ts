@@ -4,7 +4,7 @@ import { DEMO_ACCOUNTS, signedInPage } from './support/accounts.ts';
 import { documentLogEntries, portalLog, portalLogEntries } from './support/deployment.ts';
 import { browserFetch, openedDocumentId, openNewDocument } from './support/documents.ts';
 import { DOCX_TYPE } from './support/docx.ts';
-import { DOCUMENT_LABEL_ASSERTION_ID, envelopeManifestOf, envelopeNamingKas, envelopeWithLabelBoundByOwnKey } from './support/envelopes.ts';
+import { boundLabelXml, DOCUMENT_LABEL_ASSERTION_ID, envelopeNamingKas, envelopeWithLabelBoundByOwnKey } from './support/envelopes.ts';
 import { expect, test } from './support/fixtures.ts';
 import { journalRow } from './support/journal.ts';
 import { field, stringField } from './support/json.ts';
@@ -56,16 +56,6 @@ async function labelXml(page: Page, code: string): Promise<string> {
   const xml = stringField(body, 'xml');
   if (answer.status !== 200 || xml === null) {
     throw new Error(`The policy service gave no XML for label ${code}`);
-  }
-  return xml;
-}
-
-// The label that a sealed copy binds to its document, as its XML.
-async function boundLabelXml(copy: Buffer): Promise<string> {
-  const { assertions } = await envelopeManifestOf(copy.toString('base64'));
-  const xml = assertions.find((assertion) => assertion.id === DOCUMENT_LABEL_ASSERTION_ID)?.statementValue ?? null;
-  if (xml === null) {
-    throw new Error('The sealed copy binds no label to its document');
   }
   return xml;
 }
