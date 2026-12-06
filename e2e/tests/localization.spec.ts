@@ -1,3 +1,4 @@
+import { copyContentsOf } from './support/clipboard.ts';
 import { openNewDocument, waitForEditorReady } from './support/documents.ts';
 import { parsedTag } from './support/docx.ts';
 import { expect, test } from './support/fixtures.ts';
@@ -36,6 +37,10 @@ test('with the editor in French, the panel, the Insert tab button and new portio
   await panel.getByRole('textbox', { name: 'Texte de la portion' }).fill(markedText('Fictional French portion'));
   await panel.getByRole('button', { name: 'Insérer la portion protégée' }).click();
   await expect(panel.getByTestId('portion-item')).toHaveCount(1);
+
+  // The panel refuses to copy the portion's text, and says why in French.
+  await copyContentsOf(page, panel.getByTestId('portion-text'), panel.getByRole('heading', { name: 'Portions protégées', exact: true }));
+  await expect(panel.getByTestId('copy-blocked')).toHaveText('La copie est bloquée : une copie garderait le texte de cette portion en clair.');
 
   const docx = await forceSavedDocx(page, documentId, (saved) => saved.contentControls.length === 1);
   const placeholder = `${SPECIAL_FRANCE} – portion protégée`;
