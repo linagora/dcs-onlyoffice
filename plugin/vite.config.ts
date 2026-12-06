@@ -12,12 +12,12 @@ export default defineConfig({
     emptyOutDir: true,
     rolldownOptions: {
       // The panel, the page of the window it opens at the cursor, and the
-      // script of the portal's portion pages. The portal renders those pages
-      // itself and cannot know the build's hashes: their script keeps a fixed
-      // name.
-      input: { index: 'index.html', bubble: 'bubble.html', portion: 'src/portion-page.tsx' },
+      // scripts of the portal's portion pages and of its upload form. The
+      // portal renders those pages itself and cannot know the build's hashes:
+      // their scripts keep a fixed name.
+      input: { index: 'index.html', bubble: 'bubble.html', portion: 'src/portion-page.tsx', upload: 'src/upload-page.ts' },
       output: {
-        entryFileNames: (chunk) => (chunk.name === 'portion' ? 'portion.js' : 'assets/[name]-[hash].js'),
+        entryFileNames: (chunk) => (chunk.name === 'portion' || chunk.name === 'upload' ? '[name].js' : 'assets/[name]-[hash].js'),
       },
     },
   },

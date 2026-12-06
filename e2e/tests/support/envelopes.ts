@@ -109,13 +109,40 @@ export async function labelBindingOf(envelope: string, certificate: string, asse
 // bound again as anyone able to edit the file could: with an ES256 key of
 // their own, which the label authority does not publish, under a JWS header
 // that names that key, or that names no key, as the label authority's does.
-export async function envelopeWithLabelBoundByOwnKey(envelope: string, labelXml: string, header: 'naming the key' | 'naming no key'): Promise<string> {
-  return relabelledEnvelope(envelope, labelXml, async (_assertion, payload) => {
-    const { privateKey, publicKey } = generateKeyPairSync('ec', { namedCurve: 'P-256' });
-    const encodedHeader = base64urlJson(header === 'naming the key' ? { alg: 'ES256', jwk: publicKey.export({ format: 'jwk' }) } : { alg: 'ES256' });
-    const signature = sign('sha256', Buffer.from(`${encodedHeader}.${payload}`), { key: privateKey, dsaEncoding: 'ieee-p1363' }).toString('base64url');
-    return `${encodedHeader}.${payload}.${signature}`;
-  });
+// The assertion is a portion's, unless told the id of another, such as a
+// sealed copy's.
+export async function envelopeWithLabelBoundByOwnKey(
+  envelope: string,
+  labelXml: string,
+  header: 'naming the key' | 'naming no key',
+  { assertionId = LABEL_ASSERTION_ID }: { assertionId?: string } = {},
+): Promise<string> {
+  return relabelledEnvelope(
+    envelope,
+    labelXml,
+    async (_assertion, payload) => {
+      const { privateKey, publicKey } = generateKeyPairSync('ec', { namedCurve: 'P-256' });
+      const encodedHeader = base64urlJson(header === 'naming the key' ? { alg: 'ES256', jwk: publicKey.export({ format: 'jwk' }) } : { alg: 'ES256' });
+      const signature = sign('sha256', Buffer.from(`${encodedHeader}.${payload}`), { key: privateKey, dsaEncoding: 'ieee-p1363' }).toString('base64url');
+      return `${encodedHeader}.${payload}.${signature}`;
+    },
+    { assertionId },
+  );
+}
+
+// The envelope, as base64 ZTDF, whose key access objects name the KAS at
+// `url`, as anyone able to edit the file could write them: the label's
+// binding does not cover them.
+export async function envelopeNamingKas(envelope: string, url: string): Promise<string> {
+  const zip = await JSZip.loadAsync(Buffer.from(envelope, 'base64'));
+  const manifest = await manifestOf(zip);
+  for (const keyAccess of arrayField(field(manifest, 'encryptionInformation'), 'keyAccess')) {
+    if (typeof keyAccess === 'object' && keyAccess !== null) {
+      Object.assign(keyAccess, { url });
+    }
+  }
+  zip.file(MANIFEST, JSON.stringify(manifest));
+  return zip.generateAsync({ type: 'base64' });
 }
 
 // Has the label authority sign the binding of a label assertion, given all
@@ -142,7 +169,7 @@ export async function envelopeWithLabelBoundByAuthority(
       const fields = Object.fromEntries(Object.entries(assertion).filter(([name]) => name !== 'binding'));
       return `${signingInput}.${await labelAuthoritySignature(fields, signingInput)}`;
     },
-    format,
+    { format },
   );
 }
 
@@ -159,16 +186,17 @@ export async function envelopeWithoutLabelAssertion(envelope: string): Promise<s
 
 // The envelope, as base64 ZTDF, whose label assertion holds another label, in
 // another statement format when given one, bound again with the JWS that
-// `bind` gives for the assertion and the binding's payload, base64url.
+// `bind` gives for the assertion and the binding's payload, base64url. The
+// assertion is a portion's unless told another's id.
 async function relabelledEnvelope(
   envelope: string,
   labelXml: string,
   bind: (assertion: object, payload: string) => Promise<string>,
-  format: string | null = null,
+  { format = null, assertionId = LABEL_ASSERTION_ID }: { format?: string | null; assertionId?: string } = {},
 ): Promise<string> {
   const zip = await JSZip.loadAsync(Buffer.from(envelope, 'base64'));
   const manifest = await manifestOf(zip);
-  const assertion = labelAssertionOf(manifest);
+  const assertion = labelAssertionOf(manifest, assertionId);
   const statement = field(assertion, 'statement');
   if (typeof assertion !== 'object' || assertion === null || typeof statement !== 'object' || statement === null) {
     throw new Error('The envelope holds no label assertion');

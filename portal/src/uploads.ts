@@ -28,6 +28,16 @@ export interface UploadOptions {
 // the portal stores the result as a new document of the format its main part
 // gives, named after the uploaded file, and logs it. Only this route reads
 // multipart bodies.
+//
+// A file may come in a sealed copy, which the person's browser opened for
+// them: it asked the KAS for the key, so the portal never sees a copy, nor a
+// key, and the form sends the file inside, as any upload, with the document
+// label bound to the copy. The browser checked that label (the label
+// authority's signature, the attribute values the KAS decided on); the portal
+// only requires that the file carries that very document label in its own
+// binding, read as any upload's, and takes the form's word that a copy had
+// it. The file is then stored as any other, and the journal says that it came
+// in a sealed copy.
 export function registerUploads(app: FastifyInstance, options: UploadOptions): void {
   app.register(async (scope) => {
     await scope.register(multipart, { limits: { fileSize: UPLOAD_LIMIT_MEGABYTES * 1024 * 1024, files: 1 } });
@@ -35,11 +45,14 @@ export function registerUploads(app: FastifyInstance, options: UploadOptions): v
     scope.post('/documents/upload', async (request, reply) => {
       const { user } = requireSession(request);
       let base = '';
+      let sealedCopyLabel: string | null = null;
       let upload: { fileName: string; content: Buffer } | null = null;
       try {
         for await (const part of request.parts()) {
           if (part.type === 'field' && part.fieldname === 'base' && typeof part.value === 'string') {
             base = part.value;
+          } else if (part.type === 'field' && part.fieldname === 'sealedCopyLabel' && typeof part.value === 'string') {
+            sealedCopyLabel = part.value;
           } else if (part.type === 'file' && part.fieldname === 'file') {
             upload = { fileName: part.filename, content: await part.toBuffer() };
           } else if (part.type === 'file') {
@@ -60,6 +73,12 @@ export function registerUploads(app: FastifyInstance, options: UploadOptions): v
       const reading = await options.signatures.readUpload(upload.content, namedFormat);
       if (!reading.ok) {
         return refuse(reply, reading.status, reading.message);
+      }
+      // A sealed copy bound a document label to the file inside it: the file
+      // must carry that label, whole, which a copy of a stored document does,
+      // or it is not what the copy sealed.
+      if (sealedCopyLabel !== null && reading.value.documentLabel !== sealedCopyLabel) {
+        return refuse(reply, 422, 'The file inside the sealed copy does not carry the document label bound to the copy.');
       }
       const carried = reading.value.label;
       // The form's first option, empty, keeps the label the file carries.
@@ -94,7 +113,7 @@ export function registerUploads(app: FastifyInstance, options: UploadOptions): v
         return refuse(reply, 503, 'The policy service could not sign the document. Try again later.');
       }
       await storeNewDocument(options.documentsDirectory, documentId, signed.content, prepared.value.format, name, signed.signatureValue);
-      options.labelJournal.recordUpload({ documentId, base: kept, read: carried, signature: reading.value.signature }, lowering, user);
+      options.labelJournal.recordUpload({ documentId, base: kept, read: carried, signature: reading.value.signature }, lowering, user, sealedCopyLabel);
       return reply.redirect(`/documents/${documentId}/edit`, 303);
     });
   });
