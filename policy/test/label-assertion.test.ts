@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { createHash, randomBytes, verify } from 'node:crypto';
+import { randomBytes, verify } from 'node:crypto';
 import { mkdtemp, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
@@ -8,13 +8,13 @@ import { after, before, describe, it } from 'node:test';
 import type { FastifyInstance } from 'fastify';
 import type { BindingSigner } from '../src/binding-signature.ts';
 import { buildPolicyServer } from '../src/server.ts';
+import { type Assertion, LABEL_SCHEMA, signingInputOf } from './assertion-signing-input.ts';
 import { type Authority, authority, DAY_MS, issued, NOW, revocationList, type Signer } from './certificates.ts';
 import { MemoryClearanceStore } from './clearance-store.ts';
 
 const DEMO_SPIFS = path.join(import.meta.dirname, '..', '..', 'deploy', 'spif');
 const DEMO_SEEDS = path.join(import.meta.dirname, '..', '..', 'deploy', 'directory', 'seeds');
 const SECRET = 'fictional-label-assertion-secret';
-const LABEL_SCHEMA = 'urn:nato:stanag:4774:confidentialitymetadatalabel:1:0';
 
 // Codes of the demo SPIF's labels.
 const DIFFUSION_RESTREINTE = 'DEMO-FR:2';
@@ -25,14 +25,6 @@ const SPECIAL_FRANCE = 'DEMO-FR:2/1.1';
 const ALICE = { id: 'alice', name: 'Alice Martin', email: 'alice.martin@dcs.test' };
 const BOB = { id: 'bob', name: 'Bob Walker', email: 'bob.walker@dcs.test' };
 type Person = typeof ALICE;
-
-interface Assertion {
-  id: string;
-  type: string;
-  scope: string;
-  appliesToState: string;
-  statement: { format: string; schema: string; value: string };
-}
 
 function identity(person: Person): Record<string, string> {
   return {
@@ -46,26 +38,6 @@ function identity(person: Person): Record<string, string> {
 // it writes, xml-structured, or in xml, which panels wrote before.
 function labelAssertion(labelXml: string, format: 'xml-structured' | 'xml' = 'xml-structured'): Assertion {
   return { id: 'portion-label', type: 'handling', scope: 'tdo', appliesToState: 'unencrypted', statement: { format, schema: LABEL_SCHEMA, value: labelXml } };
-}
-
-// RFC 8785 for the JSON an assertion holds, objects and strings: members in
-// the order of their names' UTF-16 code units.
-function canonicalJson(value: unknown): string {
-  if (typeof value === 'string') {
-    return JSON.stringify(value);
-  }
-  assert.ok(typeof value === 'object' && value !== null && !Array.isArray(value), 'expected an object or a string');
-  const members = Object.entries(value).sort(([first], [second]) => (first < second ? -1 : first > second ? 1 : 0));
-  return `{${members.map(([name, item]) => `${JSON.stringify(name)}:${canonicalJson(item)}`).join(',')}}`;
-}
-
-function base64url(text: string): string {
-  return Buffer.from(text, 'utf8').toString('base64url');
-}
-
-interface Payload {
-  assertionHash: string;
-  assertionSig: string;
 }
 
 // The binding settings of a policy service besides its key, its certificate
@@ -84,21 +56,6 @@ interface Started {
 }
 
 const SET_ASIDE_FIELDS = ['position', 'subject', 'serialNumber', 'reason'];
-
-interface SigningInputChanges {
-  header?: string;
-  aggregateHash?: Buffer;
-  change?: (payload: Payload) => Record<string, string>;
-}
-
-// The signing input the OpenTDF SDK (4.3.0) writes for an assertion's binding:
-// the JWS header and a payload holding the assertion's hash, and the
-// envelope's aggregate hash followed by that hash, which `change` may alter.
-function signingInputOf(assertion: Assertion, { header = '{"alg":"ES256"}', aggregateHash = randomBytes(32), change = (payload) => ({ ...payload }) }: SigningInputChanges = {}): string {
-  const assertionHash = createHash('sha256').update(canonicalJson(assertion)).digest('hex');
-  const assertionSig = Buffer.concat([aggregateHash, Buffer.from(assertionHash, 'hex')]).toString('base64');
-  return `${base64url(header)}.${base64url(JSON.stringify(change({ assertionHash, assertionSig })))}`;
-}
 
 describe('the signature of portion label assertions', () => {
   let server: FastifyInstance;

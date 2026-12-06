@@ -19,3 +19,12 @@ export function readTextField(body: unknown, name: string): string | null {
 export function readField(body: unknown, name: string): unknown {
   return typeof body === 'object' && body !== null && name in body ? (body as Record<string, unknown>)[name] : null; // SAFETY: object checked just before
 }
+
+// Whether a JSON object holds those fields and no other.
+export function hasExactly(value: unknown, names: readonly string[]): boolean {
+  if (typeof value !== 'object' || value === null || Array.isArray(value)) {
+    return false;
+  }
+  const fields = Object.keys(value);
+  return fields.length === names.length && names.every((name) => fields.includes(name));
+}
