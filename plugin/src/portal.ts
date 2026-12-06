@@ -47,6 +47,14 @@ export async function reportExistingContentProtection(documentId: string, portio
   await postReport(documentId, 'existing-content-protection', { portion: portionId, after });
 }
 
+// Tells the portal about a copy in clear that the panel found: the portion
+// whose text a paragraph of the document holds, the code of the label the
+// panel shows for it, and the editor's identifier of the paragraph, which the
+// portal logs with the signed-in person. The report never holds the text.
+export async function reportCopyInClear(documentId: string, portionId: string, labelCode: string, paragraphId: string): Promise<void> {
+  await postReport(documentId, 'copy-in-clear', { portion: portionId, label: labelCode, paragraph: paragraphId });
+}
+
 // What the panel tells the portal's page around a workbook's editor: the
 // marking of the document label, which the page shows as its screen marking.
 export interface ScreenMarkingMessage {

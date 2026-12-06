@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'preact/hooks';
 import type { BubbleContent } from './bubble-channel.ts';
 import { PortionBubble } from './bubble.ts';
-import { type CopyInClear, findCopiesInClear, sameCopies, type WatchedText } from './copies.ts';
+import { type CopyInClear, copiesToReport, findCopiesInClear, sameCopies, type WatchedText } from './copies.ts';
 import { describeError, logProblem } from './log.ts';
 import { messages } from './messages.ts';
 import {
@@ -26,7 +26,7 @@ import {
   releasePortionLockOnLeave,
   takePortionLock,
 } from './policy.ts';
-import { reportPortionChange, reportPortionDeletion, sendScreenMarking } from './portal.ts';
+import { reportCopyInClear, reportPortionChange, reportPortionDeletion, sendScreenMarking } from './portal.ts';
 import { writeFailureOf } from './PortionForm.tsx';
 import {
   changePortion,
@@ -442,6 +442,36 @@ export function useCopiesInClear(editor: EditorType | null, watched: readonly Wa
   );
 
   return { copies, show };
+}
+
+// A copy in clear the panel found, with the code of the label it shows for
+// the portion copied.
+export interface FoundCopy {
+  copy: CopyInClear;
+  labelCode: string;
+}
+
+// Tells the portal about each copy in clear that this panel finds, as the
+// panel tells it about its other changes, for the document's journal: once
+// while the copy stays, and again if it comes back after it was gone. Each
+// panel reports the copies it finds itself, so that two panels on a document
+// report a copy they both read once each. A report that fails is logged, and
+// not tried again while the copy stays. Nothing is reported where the panel
+// does not know the document.
+export function useCopyReports(documentId: string | null, found: readonly FoundCopy[]): void {
+  const reported = useRef<ReadonlySet<string>>(new Set());
+  useEffect(() => {
+    if (documentId === null) {
+      return;
+    }
+    const reporting = copiesToReport(found, reported.current);
+    reported.current = reporting.reported;
+    for (const { copy, labelCode } of reporting.fresh) {
+      reportCopyInClear(documentId, copy.portionId, labelCode, copy.paragraphId).catch((error: unknown) => {
+        logProblem('Reporting a copy in clear', error);
+      });
+    }
+  }, [documentId, found]);
 }
 
 const INSERT_ENTRY_ID = 'dcs-insert-portion';

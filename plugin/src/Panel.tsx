@@ -10,6 +10,7 @@ import { type EnvelopeClient, envelopeClientFor, unavailableOpener } from './env
 import {
   type EntryPointRequest,
   useCopiesInClear,
+  useCopyReports,
   useDocumentLabel,
   useDocumentState,
   useMenuEntryPoints,
@@ -156,15 +157,20 @@ export function Panel({ pluginReady }: PanelProps): JSX.Element {
   const watched = useMemo(() => watchedTextsOf(portions, readings, moreRestrictiveLabels), [portions, readings, moreRestrictiveLabels]);
   const { copies, show } = useCopiesInClear(copyGuard ? editorType : null, watched);
   // The label that a copy's warning names is that of the portion it copies,
-  // which a protection of the copy picks.
-  const copyWarnings = copies.flatMap((copy): CopyWarning[] => {
-    const portion = portions.find((candidate) => candidate.id === copy.portionId);
-    if (portion === undefined) {
-      return [];
-    }
-    const shown = shownLabelOf(portion, readings.get(portion.id) ?? null, labelList);
-    return [{ copy, marking: shown.marking.text, labelCode: shown.label?.code ?? portion.labelCode }];
-  });
+  // which a protection of the copy picks, and the portal's journal records.
+  const copyWarnings = useMemo(
+    () =>
+      copies.flatMap((copy): CopyWarning[] => {
+        const portion = portions.find((candidate) => candidate.id === copy.portionId);
+        if (portion === undefined) {
+          return [];
+        }
+        const shown = shownLabelOf(portion, readings.get(portion.id) ?? null, labelList);
+        return [{ copy, marking: shown.marking.text, labelCode: shown.label?.code ?? portion.labelCode }];
+      }),
+    [copies, portions, readings, labelList],
+  );
+  useCopyReports(documentId, copyWarnings);
   const showCopy = (copy: CopyInClear): void => {
     show(copy).catch((error: unknown) => {
       logProblem('Showing a copy in clear', error);

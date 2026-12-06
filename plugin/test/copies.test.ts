@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 import type { BodyParagraph } from '../src/commands.ts';
-import { type CopyInClear, findCopiesInClear, sameCopies, type WatchedText, watchedTextsOf } from '../src/copies.ts';
+import { type CopyInClear, copiesToReport, findCopiesInClear, sameCopies, type WatchedText, watchedTextsOf } from '../src/copies.ts';
 import type { StoredPortion } from '../src/portions.ts';
 import type { PortionReading } from '../src/readings.ts';
 
@@ -222,6 +222,72 @@ describe('the copies in clear of a portion', () => {
     assert.equal(sameCopies([first], [first, second]), false);
     assert.equal(sameCopies([first], [{ ...first, paragraphId: 'z' }]), false);
     assert.equal(sameCopies([first], [{ ...first, protectable: false }]), false);
+  });
+});
+
+describe('the copies in clear that the panel reports to the portal', () => {
+  // A copy the panel found, with the label it shows for the portion copied.
+  const found = (portionId: string, paragraphId: string, protectable = true): { copy: CopyInClear; labelCode: string } => ({
+    copy: { portionId, paragraphId, protectable },
+    labelCode: 'DEMO-FR:2/1.1',
+  });
+  // What the panel reports at each look, with what it keeps between them.
+  const reportsOver = (looks: { copy: CopyInClear; labelCode: string }[][]): string[][] => {
+    let reported: ReadonlySet<string> = new Set();
+    return looks.map((look) => {
+      const reporting = copiesToReport(look, reported);
+      reported = reporting.reported;
+      return reporting.fresh.map(({ copy }) => `${copy.portionId} in ${copy.paragraphId}`);
+    });
+  };
+
+  it('reports a copy when it is first found, and not again while later looks find it still', () => {
+    const copy = found('portion', 'paragraph');
+    assert.deepEqual(reportsOver([[copy], [copy], [copy]]), [['portion in paragraph'], [], []]);
+  });
+
+  it('reports a copy again when it comes back after a look that did not find it', () => {
+    const copy = found('portion', 'paragraph');
+    assert.deepEqual(reportsOver([[copy], [], [copy], [copy]]), [['portion in paragraph'], [], ['portion in paragraph'], []]);
+  });
+
+  it('knows a copy by its portion and its paragraph: another of either is another copy', () => {
+    const first = found('portion', 'paragraph');
+    const otherParagraph = found('portion', 'other');
+    const otherPortion = found('other', 'paragraph');
+    assert.deepEqual(reportsOver([[first], [first, otherParagraph], [first, otherParagraph, otherPortion]]), [
+      ['portion in paragraph'],
+      ['portion in other'],
+      ['other in paragraph'],
+    ]);
+  });
+
+  it('keeps reporting only the copies that are new, whichever of several leaves and returns', () => {
+    const first = found('portion', 'one');
+    const second = found('portion', 'two');
+    assert.deepEqual(reportsOver([[first, second], [second], [first, second]]), [['portion in one', 'portion in two'], [], ['portion in one']]);
+  });
+
+  it('does not report a copy again because its paragraph became protectable or stopped being so', () => {
+    assert.deepEqual(reportsOver([[found('portion', 'paragraph', true)], [found('portion', 'paragraph', false)], [found('portion', 'paragraph', true)]]), [
+      ['portion in paragraph'],
+      [],
+      [],
+    ]);
+  });
+
+  it('reports a copy once however many times a look lists it', () => {
+    const copy = found('portion', 'paragraph');
+    assert.deepEqual(reportsOver([[copy, copy]]), [['portion in paragraph']]);
+  });
+
+  it('reports nothing for a panel that finds no copy', () => {
+    assert.deepEqual(reportsOver([[], []]), [[], []]);
+  });
+
+  it('gives each copy to report with what the panel knows of it, so that the report names the label', () => {
+    const copy = { ...found('portion', 'paragraph'), labelCode: 'DEMO-FR:2/2.1' };
+    assert.deepEqual(copiesToReport([copy], new Set()).fresh, [copy]);
   });
 });
 

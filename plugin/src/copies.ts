@@ -133,6 +133,33 @@ export function sameCopies(left: readonly CopyInClear[], right: readonly CopyInC
   );
 }
 
+// A copy is known by the portion it copies and the paragraph that holds it,
+// for as long as it stays: whether its paragraph is protectable may change.
+function copyKeyOf(copy: CopyInClear): string {
+  return JSON.stringify([copy.portionId, copy.paragraphId]);
+}
+
+// What the panel tells the portal of the copies in clear that it found at its
+// latest look: those to report now, and the keys of the copies the next look
+// is compared with. A copy is reported when first found, not again while
+// later looks find it still, and once more if it comes back after a look that
+// did not find it. `reported` is what the previous look left.
+export function copiesToReport<Found extends { copy: CopyInClear }>(
+  found: readonly Found[],
+  reported: ReadonlySet<string>,
+): { fresh: Found[]; reported: Set<string> } {
+  const staying = new Set<string>();
+  const fresh: Found[] = [];
+  for (const candidate of found) {
+    const key = copyKeyOf(candidate.copy);
+    if (!staying.has(key) && !reported.has(key)) {
+      fresh.push(candidate);
+    }
+    staying.add(key);
+  }
+  return { fresh, reported: staying };
+}
+
 const NO_PORTION_IDS: readonly string[] = [];
 
 function comparedText(text: string): string {
