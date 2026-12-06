@@ -40,6 +40,21 @@ export async function upload(page: Page, file: UploadedFile, label: RequestedLab
   return (await response).status();
 }
 
+// A sealed copy as the export names it for download: after its document's
+// file name, with the extension .tdf.
+export function sealedCopyFile(copy: Buffer, documentFileName: string): UploadedFile {
+  return { name: `${documentFileName}.tdf`, mimeType: 'application/octet-stream', buffer: copy };
+}
+
+// Chooses a sealed copy in the form of the portal's home page and submits it,
+// the label the file carries as its base label. The page's script opens the
+// copy in the browser; it has the form send the file inside only when the copy
+// opens, and says on the page what became of the copy otherwise.
+export async function submitSealedCopy(page: Page, copy: UploadedFile): Promise<void> {
+  await fillUploadForm(page, copy, 'carried');
+  await page.getByRole('button', { name: 'Upload', exact: true }).click();
+}
+
 // Uploads a file with a base label, by its code, as the form of the portal's
 // home page sends it, but without opening the editor that the portal's
 // answer leads to: no editing session saves the document afterwards. Gives

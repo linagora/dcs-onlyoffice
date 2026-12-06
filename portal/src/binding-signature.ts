@@ -81,10 +81,12 @@ export interface CarriedLabel {
 }
 
 // What the policy service reads in an uploaded file: the label it carries,
-// null for none, and whether its binding signature matched the platform's
-// certificate.
+// null for none; the document label its binding holds, with the informative
+// categories that the label it carries leaves out, null when it holds none;
+// and whether its binding signature matched the platform's certificate.
 export interface UploadReading {
   label: CarriedLabel | null;
+  documentLabel: string | null;
   signature: 'matched' | 'not-matched' | 'absent';
 }
 
@@ -357,18 +359,21 @@ function writtenPartOf(value: unknown): WrittenPart | null {
 }
 
 function readUploadReading(body: unknown): UploadReading | null {
-  if (typeof body !== 'object' || body === null || !('label' in body) || !('signature' in body)) {
+  if (typeof body !== 'object' || body === null || !('label' in body) || !('documentLabel' in body) || !('signature' in body)) {
     return null;
   }
-  const { label, signature } = body;
+  const { label, documentLabel, signature } = body;
   if (signature !== 'matched' && signature !== 'not-matched' && signature !== 'absent') {
     return null;
   }
+  if (documentLabel !== null && typeof documentLabel !== 'string') {
+    return null;
+  }
   if (label === null) {
-    return { label: null, signature };
+    return { label: null, documentLabel, signature };
   }
   const code: unknown = typeof label === 'object' && 'code' in label ? label.code : null;
   const source: unknown = typeof label === 'object' && label !== null && 'source' in label ? label.source : null;
   const known = LABEL_SOURCES.find((candidate) => candidate === source);
-  return typeof code === 'string' && known !== undefined ? { label: { code, source: known }, signature } : null;
+  return typeof code === 'string' && known !== undefined ? { label: { code, source: known }, documentLabel, signature } : null;
 }
