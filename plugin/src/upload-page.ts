@@ -75,12 +75,12 @@ async function uploadCopy(copy: File): Promise<void> {
     return;
   }
   choice += 1;
-  const mine = choice;
+  const choiceAtStart = choice;
   submitButton.disabled = true;
   show('working', messages.openingCopy);
   const { openSealedCopy } = await import('./open-sealed-copy.ts');
   const reading = await openSealedCopy(new Uint8Array(await copy.arrayBuffer()), opentdfUrl);
-  if (mine !== choice) {
+  if (choiceAtStart !== choice) {
     return;
   }
   submitButton.disabled = false;

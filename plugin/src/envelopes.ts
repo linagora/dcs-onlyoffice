@@ -221,15 +221,17 @@ export class EnvelopeClient implements EnvelopeOpener, SealedCopyOpener {
   }
 
   // A sealed copy opens as an envelope does, for the platform's KAS only, and
-  // gives the file it holds as bytes, which the caller sends on without the
-  // platform ever seeing them in clear.
+  // gives the file it holds as bytes, which the caller uploads as any file: the
+  // portal receives that file in clear, its protected portions still in their
+  // own envelopes, and never the copy nor its key.
   async openCopy(copy: Uint8Array): Promise<OpenedSealedCopy> {
     const opened = await this.#open(copy, SEALED_COPY, async (stream) => new Uint8Array(await new Response(stream).arrayBuffer()));
     if (opened.status !== 'opened') {
       return opened;
     }
-    // The check of the manifest found the copy's label assertion: no label
-    // here is for the type's sake.
+    // The check of the manifest, before the key request, refused a copy that
+    // does not hold exactly one label assertion: a reading without a bound
+    // label cannot reach this point, and the branch only narrows the type.
     return opened.boundLabel === null
       ? { status: 'failed', reason: messages.copyLabelAssertions, retry: false }
       : { status: 'opened', file: opened.content, attributes: opened.attributes, boundLabel: opened.boundLabel };
