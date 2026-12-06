@@ -113,4 +113,4 @@ fix(deploy): Load ONLYOFFICE's analytics module under a name ad blockers allow
 
 ## License
 
-By contributing, you agree that your contributions are licensed under the [GNU Affero General Public License v3.0](LICENSE), the license of the project.
+By contributing, you agree that your contributions are licensed under the [GNU Affero General Public License v3.0](LICENSE), the license of the project. The one exception is the text of the format specification, under [docs/specification](docs/specification/protected-portions-in-ooxml.md): contributions to it are licensed under [Creative Commons Attribution 4.0 International](https://creativecommons.org/licenses/by/4.0/) (CC BY 4.0), as the specification states at its top.

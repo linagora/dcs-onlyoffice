@@ -19,3 +19,4 @@ Anyone who may download a document can export a sealed copy of it: the stored fi
 - Each export and each refusal is in the journal; a service that could not answer, as opposed to a stored file that does not verify, is in the portal's log only, and the person is told to try later.
 - `SEALED_COPY_EXPORT=false` hides the export for a deployment that does not let a document leave the platform sealed, and its address then answers 404.
 - The portal runs the OpenTDF SDK, which writes to its console where the portal logs JSON, and the vendored build of the SDK is now a dependency of the portal too.
+- [Protected Portions in Office Open XML](../specification/protected-portions-in-ooxml.md) specifies the format of a sealed copy (Section 11) and what opens it (Section 12), for other implementations.

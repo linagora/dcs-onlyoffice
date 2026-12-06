@@ -39,8 +39,14 @@ export interface ShownPortion {
 // notice that stands in for it. Portions inserted at the same place keep no
 // predictable order.
 export async function shownPortions(reader: Page): Promise<ShownPortion[]> {
+  const panel = pluginPanel(reader);
+  // The editor loads the panel's page only once the document is ready. A
+  // snapshot taken while that page loads fails with the navigation, and
+  // expect.poll does not retry an error: wait for the identity section, which
+  // the panel always shows.
+  await panel.getByTestId('identity').waitFor({ state: 'attached' });
   // One snapshot of the list: it re-renders while envelopes are opened.
-  const shown = await pluginPanel(reader)
+  const shown = await panel
     .getByTestId('portion-item')
     .evaluateAll((items) =>
       items.map((item) => {
