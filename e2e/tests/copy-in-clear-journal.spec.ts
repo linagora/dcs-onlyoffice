@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { DEMO_ACCOUNTS, signedInPage } from './support/accounts.ts';
+import { COPY_FOUND } from './support/copy-guard.ts';
 import { documentLogEntries, portalLog } from './support/deployment.ts';
 import { browserFetch, moveCursorToStart, openDocument, openNewDocument } from './support/documents.ts';
 import { expect, test } from './support/fixtures.ts';
@@ -20,9 +21,6 @@ const RELEASABLE_TO_NATO_CODE = 'DEMO-FR:2/2.1';
 // the body must not be what they find. The words hold more than the forty
 // characters that make a copy.
 const MOVEMENT_ORDER = 'Fictional movement order for the northern convoy crossing the river at dawn';
-
-// What the journal calls the entry that a panel's report of a copy writes.
-const COPY_FOUND = 'Copy in clear found by the panel';
 
 // What a panel reports for a copy: the portion's identifier, the code of its
 // label, and the editor's identifier of the paragraph, which is the number of

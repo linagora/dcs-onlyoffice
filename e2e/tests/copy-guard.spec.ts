@@ -1,5 +1,6 @@
 import { DEMO_ACCOUNTS, signedInPage } from './support/accounts.ts';
 import { clipboardText, copyContentsOf } from './support/clipboard.ts';
+import { COPY_BLOCKED } from './support/copy-guard.ts';
 import { withPortalSettings } from './support/deployment.ts';
 import { openDocument, openNewDocument } from './support/documents.ts';
 import { expect, test } from './support/fixtures.ts';
@@ -8,7 +9,6 @@ import { bubble, pluginPanel } from './support/plugin.ts';
 import { documentWithPortion, insertPortion, portionPagePath } from './support/portions.ts';
 
 const SPECIAL_FRANCE = 'DIFFUSION RESTREINTE – SPÉCIAL FRANCE';
-const COPY_BLOCKED = "Copying is blocked: a copy would hold this portion's text in clear.";
 const ALICE = DEMO_ACCOUNTS.alice;
 const CLIPBOARD = ['clipboard-read', 'clipboard-write'];
 

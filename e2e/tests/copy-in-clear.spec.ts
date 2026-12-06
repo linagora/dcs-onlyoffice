@@ -1,4 +1,5 @@
 import { DEMO_ACCOUNTS, signedInPage } from './support/accounts.ts';
+import { copyInClear } from './support/copy-guard.ts';
 import { withPortalSettings } from './support/deployment.ts';
 import { moveCursorToStart, openDocument, openNewDocument, readDocumentText } from './support/documents.ts';
 import { expect, test } from './support/fixtures.ts';
@@ -22,10 +23,6 @@ const CONTACT = 12;
 
 // The panel looks in the document every three seconds.
 const TWO_REREADS_MS = 7_000;
-
-function copyInClear(marking: string): string {
-  return `A paragraph of the document holds text of a ${marking} portion in clear, where anyone who opens the document can read it.`;
-}
 
 // A document that has no base label counts as the least restrictive: a SPECIAL
 // FRANCE portion is more restrictive than it.
