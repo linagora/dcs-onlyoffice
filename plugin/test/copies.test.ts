@@ -67,6 +67,14 @@ describe('the copies in clear of a portion', () => {
     );
   });
 
+  it('compares a text whose accents are composed with one whose accents are written apart', () => {
+    const accented = "Zoë Brontë's naïve café façade résumé, déjà vu, and the piñata of São Tomé";
+    const apart = accented.normalize('NFD');
+    assert.notEqual(apart, accented);
+    assert.deepEqual(copiesIn([paragraphHolding('only', apart)], watch(accented)), ['portion in only']);
+    assert.deepEqual(copiesIn([paragraphHolding('only', accented)], watch(apart)), ['portion in only']);
+  });
+
   it('finds no copy in two pieces that the portion does not hold one after the other', () => {
     const pieces = `${longEnough.slice(0, 25)} §§ ${longEnough.slice(40, 65)}`;
     assert.deepEqual(copiesIn([{ id: 'only', text: pieces }], watch(SENTENCE)), []);

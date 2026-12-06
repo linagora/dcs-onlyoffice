@@ -9,9 +9,10 @@ import type { PortionReading } from './readings.ts';
 // shortest is never copied, since a few characters say too little of it. A run
 // made only of digits, punctuation and symbols counts for nothing either, as
 // a table of figures or a rule of dashes may be common to the document and a
-// portion without being a copy. Both sides are compared with the case folded
-// and every whitespace removed, so that a copy that was retyped or reflowed is
-// still one.
+// portion without being a copy. Both sides are compared in one Unicode form,
+// with the case folded and every whitespace removed, so that a copy that was
+// retyped, reflowed or pasted from a source that writes accents apart is still
+// one.
 export const COPY_RUN_LENGTH = 40;
 export const SHORTEST_COPIED_PORTION_LENGTH = 20;
 
@@ -117,7 +118,7 @@ export function sameCopies(left: readonly CopyInClear[], right: readonly CopyInC
 const NO_PORTION_IDS: readonly string[] = [];
 
 function comparedText(text: string): string {
-  return text.replace(/\s/gu, '').toLowerCase();
+  return text.normalize('NFC').toLowerCase().replace(/\s/gu, '');
 }
 
 // The runs of consecutive characters of a text, one starting at each of its
