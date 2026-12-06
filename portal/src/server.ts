@@ -327,8 +327,9 @@ export function buildServer(config: PortalConfig): FastifyInstance {
     return reply.code(outcome === 'failed' ? 502 : 202).send({ outcome });
   });
 
-  // The panel reports what it does to portions, which the portal logs with
-  // the person who did it, from a person who may open the document.
+  // The panel reports what it does to portions, and the copies in clear of
+  // their texts that it finds in the document, which the portal logs with the
+  // person whose panel it is, from a person who may open the document.
   const reportRoute = <Report extends object>(
     report: string,
     read: (body: unknown) => Report | null,
