@@ -96,7 +96,12 @@ export function buildServer(config: PortalConfig): FastifyInstance {
     latestSignatureOf(config.documentsDirectory, id),
   );
   const sealedCopies = new SealedCopies(
-    { policyInternalUrl: config.policyInternalUrl, opentdfInternalUrl: config.opentdfInternalUrl, secret: config.bindingSignatureSecret },
+    {
+      policyInternalUrl: config.policyInternalUrl,
+      opentdfInternalUrl: config.opentdfInternalUrl,
+      opentdfPublicUrl: config.opentdfPublicUrl,
+      secret: config.bindingSignatureSecret,
+    },
     journal,
     app.log,
     async (id) => latestSignatureOf(config.documentsDirectory, id),

@@ -51,6 +51,9 @@ export type SealedCopyOutcome = { status: 'sealed'; content: Uint8Array } | { st
 export interface SealedCopySettings {
   policyInternalUrl: string;
   opentdfInternalUrl: string;
+  // The platform as browsers reach it, whose KAS a sealed copy must name, as
+  // the envelopes the panel seals do.
+  opentdfPublicUrl: string;
   // Held to have the label authority, the policy service, vouch for a stored
   // file's label and sign its binding to the copy.
   secret: string;
@@ -73,6 +76,7 @@ const withoutToken: Interceptor = (next) => async (request) => next(request);
 export class SealedCopies {
   #policyUrl: string;
   #opentdfUrl: string;
+  #publicKasUrl: string;
   #secret: string;
   #journal: Journal;
   #log: FastifyBaseLogger;
@@ -87,6 +91,7 @@ export class SealedCopies {
   ) {
     this.#policyUrl = settings.policyInternalUrl;
     this.#opentdfUrl = settings.opentdfInternalUrl;
+    this.#publicKasUrl = `${settings.opentdfPublicUrl}/kas`;
     this.#secret = settings.secret;
     this.#journal = journal;
     this.#log = log;
@@ -202,12 +207,27 @@ export class SealedCopies {
         SEALING_TIMEOUT_MS,
         'The platform did not answer',
       );
-      return { status: 'sealed', content: new Uint8Array(await new Response(stream).arrayBuffer()) };
+      const content = new Uint8Array(await new Response(stream).arrayBuffer());
+      await this.#checkKeyAccess(client, content);
+      return { status: 'sealed', content };
     } catch (error: unknown) {
       if (declined.refusal !== null) {
         return declined.refusal;
       }
       throw error;
+    }
+  }
+
+  // When the platform's well-known configuration gives no base key, the SDK
+  // falls back, with nothing but a log line, on the KAS it was given, at the
+  // platform's internal address: no reader outside could open that copy, and
+  // the upload of a sealed copy refuses any KAS but the platform's. Such a
+  // copy is not given, nor recorded as exported.
+  async #checkKeyAccess(client: OpenTDF, content: Uint8Array): Promise<void> {
+    const manifest = await client.open({ source: { type: 'buffer', location: content } }).manifest();
+    const keyAccess = manifest.encryptionInformation.keyAccess.map(({ type, url }) => ({ type, url }));
+    if (keyAccess.length !== 1 || keyAccess[0]?.url !== this.#publicKasUrl) {
+      throw new Error(`The copy does not name the platform's KAS at its public address: ${JSON.stringify(keyAccess)}`);
     }
   }
 
