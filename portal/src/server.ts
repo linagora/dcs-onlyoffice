@@ -327,8 +327,9 @@ export function buildServer(config: PortalConfig): FastifyInstance {
     return reply.code(outcome === 'failed' ? 502 : 202).send({ outcome });
   });
 
-  // The panel reports what it does to portions, which the portal logs with
-  // the person who did it, from a person who may open the document.
+  // The panel reports what it does to portions, and the copies in clear of
+  // their texts that it finds in the document, which the portal logs with the
+  // person whose panel it is, from a person who may open the document.
   const reportRoute = <Report extends object>(
     report: string,
     read: (body: unknown) => Report | null,
@@ -359,6 +360,12 @@ export function buildServer(config: PortalConfig): FastifyInstance {
   // Each protection of content already in the document, as a new portion.
   reportRoute('existing-content-protection', readExistingContentProtection, '{ portion, after }', (protection, user) => {
     labelJournal.recordExistingContentProtection(protection, user);
+  });
+  // Each copy in clear of a portion's text that a panel finds in the
+  // document's own content, which names the portion, its label and the
+  // paragraph, never the text.
+  reportRoute('copy-in-clear', readCopyInClear, '{ portion, label, paragraph }', (copy, user) => {
+    labelJournal.recordCopyInClear(copy, user);
   });
 
   // The panel reports the base label changes it makes, which the portal logs
@@ -416,6 +423,40 @@ function readExistingContentProtection(body: unknown): { portion: string; after:
   const { portion } = body;
   const after = readPortionState(body.after);
   return typeof portion === 'string' && after !== null ? { portion, after } : null;
+}
+
+// A report of a copy in clear holds identifiers and nothing else, whatever a
+// client sends, since the journal never holds a document's text: each field
+// has the shape of what the panel puts in it, and a length too short to carry
+// a sentence. The portion is named by the UUID the panel gave it, the label by
+// its code as the policy service writes it, the policy's name, the
+// classification's number and the numbers of the categories ("DEMO-FR:2/1.1"),
+// and the paragraph by the editor's identifier for it: a counter alone for a
+// paragraph read from the file ("713"), and the number of the editing session
+// and a counter for one written since ("1_713").
+const PORTION_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+const LABEL_CODE = /^[A-Za-z0-9][A-Za-z0-9._-]{0,31}:\d{1,4}(?:\/\d{1,9}\.\d{1,4}(?:\+\d{1,4})*)*$/;
+const LABEL_CODE_MAXIMUM_LENGTH = 200;
+const PARAGRAPH_ID = /^(?:[A-Za-z0-9]{1,16}_)?\d{1,12}$/;
+
+function readCopyInClear(body: unknown): { portion: string; label: string; paragraph: string } | null {
+  if (typeof body !== 'object' || body === null || !('portion' in body) || !('label' in body) || !('paragraph' in body)) {
+    return null;
+  }
+  const { portion, label, paragraph } = body;
+  if (
+    typeof portion !== 'string' ||
+    !PORTION_ID.test(portion) ||
+    typeof label !== 'string' ||
+    label.length > LABEL_CODE_MAXIMUM_LENGTH ||
+    !LABEL_CODE.test(label) ||
+    typeof paragraph !== 'string' ||
+    !PARAGRAPH_ID.test(paragraph)
+  ) {
+    return null;
+  }
+  // Only these three fields go on: what else a client adds is dropped.
+  return { portion, label, paragraph };
 }
 
 function readPortionState(value: unknown): PortionState | null {

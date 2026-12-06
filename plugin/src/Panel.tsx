@@ -10,6 +10,7 @@ import { type EnvelopeClient, envelopeClientFor, unavailableOpener } from './env
 import {
   type EntryPointRequest,
   useCopiesInClear,
+  useCopyReports,
   useDocumentLabel,
   useDocumentState,
   useMenuEntryPoints,
@@ -163,16 +164,24 @@ export function Panel({ pluginReady }: PanelProps): JSX.Element {
   // no other to choose: without that label to give, the warning only shows.
   const givable = canProtect && offeredLabels !== null ? new Set(offeredLabels.map((label) => label.code).filter((code) => !unreadable.has(code))) : null;
   // The label that a copy's warning names is that of the portion it copies,
-  // which a protection of the copy is made under.
-  const copyWarnings = copies.flatMap((copy): CopyWarning[] => {
-    const portion = portions.find((candidate) => candidate.id === copy.portionId);
-    if (portion === undefined) {
-      return [];
-    }
-    const shown = shownLabelOf(portion, readings.get(portion.id) ?? null, labelList);
-    const labelCode = shown.label?.code ?? portion.labelCode;
-    return [{ copy, marking: shown.marking.text, labelCode, protectOffered: offersToProtect(copy, labelCode, givable) }];
-  });
+  // which a protection of the copy is made under, and the portal's journal
+  // records. The list keeps its identity while nothing it shows changes, which
+  // the reports to the journal depend on: what the warnings offer is computed
+  // apart.
+  const foundCopies = useMemo(
+    () =>
+      copies.flatMap((copy): Omit<CopyWarning, 'protectOffered'>[] => {
+        const portion = portions.find((candidate) => candidate.id === copy.portionId);
+        if (portion === undefined) {
+          return [];
+        }
+        const shown = shownLabelOf(portion, readings.get(portion.id) ?? null, labelList);
+        return [{ copy, marking: shown.marking.text, labelCode: shown.label?.code ?? portion.labelCode }];
+      }),
+    [copies, portions, readings, labelList],
+  );
+  useCopyReports(documentId, foundCopies);
+  const copyWarnings = foundCopies.map((found): CopyWarning => ({ ...found, protectOffered: offersToProtect(found.copy, found.labelCode, givable) }));
   const showCopy = (copy: CopyInClear): void => {
     show(copy).catch((error: unknown) => {
       logProblem('Showing a copy in clear', error);

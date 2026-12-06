@@ -347,7 +347,7 @@ export function renderJournalPage(user: UserIdentity, query: JournalQuery, journ
     `${renderHeader(user)}
 <main>
   <h2>Journal</h2>
-  <p>Every change of labels and of access, every alert on a stored file, and every sealed copy exported or refused, newest first. Entries are only ever added. Times are UTC.</p>
+  <p>Every change of labels and of access, every copy in clear that a labelling panel finds, every alert on a stored file, and every sealed copy exported or refused, newest first. Entries are only ever added, and never hold a portion's text. Times are UTC.</p>
   <form class="journal-filters" method="get" action="/admin/journal" aria-label="Journal filters">
     <label>Document <input name="document" value="${escapeHtml(query.document)}"></label>
     <label>Person <input name="person" value="${escapeHtml(query.person)}"></label>
