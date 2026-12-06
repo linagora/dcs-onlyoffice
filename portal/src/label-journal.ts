@@ -46,6 +46,18 @@ export interface ExistingContentProtection {
   after: PortionState;
 }
 
+// The text of a protected portion that a panel found in clear in the
+// document's own content, where anyone who may open the document reads it:
+// the portion and the label it shows, and the editor's identifier of the
+// paragraph that holds the copy, which names it and says nothing of its
+// content. The journal never holds the text.
+export interface CopyInClear {
+  documentId: string;
+  portion: string;
+  label: string;
+  paragraph: string;
+}
+
 // A DOCX a person brought into the portal as a new document: the base label
 // it got, the label the file carried, as a base label, and where that came
 // from, null for none, and whether the file's binding signature matched.
@@ -62,7 +74,9 @@ export interface DocumentUpload {
 // protections of existing content, with the person who made them; a save
 // that lowers a label or removes a portion is recorded too, with the people
 // of its editing session, whatever made the change. Removing the base label
-// counts as lowering it.
+// counts as lowering it. The panel also reports each copy in clear it finds,
+// with the person whose panel found it: it is a finding, not a change, kept
+// beside the changes for the people who read them.
 export class LabelJournal {
   #policyUrl: string;
   #journal: Journal;
@@ -90,6 +104,12 @@ export class LabelJournal {
 
   recordExistingContentProtection({ documentId, ...protection }: ExistingContentProtection, author: UserIdentity): void {
     this.#recordAuthored('label', 'info', 'Existing content protected in the panel', documentId, { ...protection, user: author.id }, author);
+  }
+
+  // A warning: whoever may open the document reads the copy, whatever the
+  // clearance that the portion's label asks for.
+  recordCopyInClear({ documentId, ...copy }: CopyInClear, author: UserIdentity): void {
+    this.#recordAuthored('label', 'warn', 'Copy in clear found by the panel', documentId, { ...copy, user: author.id }, author);
   }
 
   // An upload is recorded as a change of the label the file carried, which

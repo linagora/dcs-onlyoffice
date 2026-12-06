@@ -360,6 +360,12 @@ export function buildServer(config: PortalConfig): FastifyInstance {
   reportRoute('existing-content-protection', readExistingContentProtection, '{ portion, after }', (protection, user) => {
     labelJournal.recordExistingContentProtection(protection, user);
   });
+  // Each copy in clear of a portion's text that a panel finds in the
+  // document's own content, which names the portion, its label and the
+  // paragraph, never the text.
+  reportRoute('copy-in-clear', readCopyInClear, '{ portion, label, paragraph }', (copy, user) => {
+    labelJournal.recordCopyInClear(copy, user);
+  });
 
   // The panel reports the base label changes it makes, which the portal logs
   // with the person who made them, and saves the document at once: until
@@ -416,6 +422,14 @@ function readExistingContentProtection(body: unknown): { portion: string; after:
   const { portion } = body;
   const after = readPortionState(body.after);
   return typeof portion === 'string' && after !== null ? { portion, after } : null;
+}
+
+function readCopyInClear(body: unknown): { portion: string; label: string; paragraph: string } | null {
+  if (typeof body !== 'object' || body === null || !('portion' in body) || !('label' in body) || !('paragraph' in body)) {
+    return null;
+  }
+  const { portion, label, paragraph } = body;
+  return typeof portion === 'string' && typeof label === 'string' && typeof paragraph === 'string' ? { portion, label, paragraph } : null;
 }
 
 function readPortionState(value: unknown): PortionState | null {
