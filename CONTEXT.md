@@ -73,7 +73,7 @@ The page of the portal that shows the text of one protected portion of a stored 
 _Avoid_: viewer, reading page
 
 **Copy guard**:
-The refusal, in the labelling panel, the bubble and the portion pages, to let a copy, a cut or a drag take a protected portion's text out of the page, and the panel's search for copies in clear. A courtesy of those pages, not an access control: whoever reads a portion can still retype or photograph it.
+The refusal, in the labelling panel, the bubble and the portion pages, to let a copy, a cut or a drag take a protected portion's text out of the page, and the panel's search for copies in clear. A courtesy of those pages, not an access control: whoever reads a portion can still photograph the screen, or retype the text, in this document or in another, which the guard does not stop.
 _Avoid_: copy protection, DLP
 
 **Portion label**:
