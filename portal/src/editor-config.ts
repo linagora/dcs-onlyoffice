@@ -31,7 +31,8 @@ export interface EditorConfig {
 // What the labelling plugin reads from the editor: the OpenTDF platform whose
 // KAS address goes into every envelope, the stored document, whose base
 // label changes it reports to the portal, and whether the panel and its
-// bubble refuse to copy a protected portion's text out.
+// bubble refuse to copy a protected portion's text out and the panel looks
+// for copies in clear of it.
 export interface PluginOptions {
   opentdfUrl: string;
   documentId: string;

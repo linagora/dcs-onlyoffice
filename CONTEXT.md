@@ -134,6 +134,10 @@ _Avoid_: document envelope, ZTDF export, TDF file
 A protected portion created before encryption existed, whose text sits in clear in the file; it can still be read, but no longer created.
 _Avoid_: legacy portion, clear portion
 
+**Copy in clear**:
+All or part of the text of a protected portion whose label is more restrictive than the base label, found in the unprotected content of the portion's own document, where it is stored in clear for anyone who may open the document.
+_Avoid_: leak, leaked text, duplicate, unencrypted portion
+
 ### People and access
 
 **Clearance**:
