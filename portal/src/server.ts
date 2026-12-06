@@ -431,12 +431,13 @@ function readExistingContentProtection(body: unknown): { portion: string; after:
 // a sentence. The portion is named by the UUID the panel gave it, the label by
 // its code as the policy service writes it, the policy's name, the
 // classification's number and the numbers of the categories ("DEMO-FR:2/1.1"),
-// and the paragraph by the editor's identifier for it, the number of the
-// editing session and a counter ("1_713").
+// and the paragraph by the editor's identifier for it: a counter alone for a
+// paragraph read from the file ("713"), and the number of the editing session
+// and a counter for one written since ("1_713").
 const PORTION_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const LABEL_CODE = /^[A-Za-z0-9][A-Za-z0-9._-]{0,31}:\d{1,4}(?:\/\d{1,9}\.\d{1,4}(?:\+\d{1,4})*)*$/;
 const LABEL_CODE_MAXIMUM_LENGTH = 200;
-const PARAGRAPH_ID = /^[A-Za-z0-9]{1,16}_\d{1,12}$/;
+const PARAGRAPH_ID = /^(?:[A-Za-z0-9]{1,16}_)?\d{1,12}$/;
 
 function readCopyInClear(body: unknown): { portion: string; label: string; paragraph: string } | null {
   if (typeof body !== 'object' || body === null || !('portion' in body) || !('label' in body) || !('paragraph' in body)) {

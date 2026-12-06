@@ -26,7 +26,8 @@ const COPY_FOUND = 'Copy in clear found by the panel';
 
 // What a panel reports for a copy: the portion's identifier, the code of its
 // label, and the editor's identifier of the paragraph, which is the number of
-// the editing session and a counter.
+// the editing session and a counter for a paragraph written since the document
+// was opened.
 const REPORTED_COPY = { portion: randomUUID(), label: SPECIAL_FRANCE_CODE, paragraph: '1_713' };
 
 // The panel looks in the document every three seconds.
@@ -135,6 +136,17 @@ test('the portal writes the three identifiers of a report of a copy and none of 
   expect((await browserFetch(page, `/documents/${documentId}/copy-in-clear`, 'POST', { ...REPORTED_COPY, text, paragraphText: text })).status).toBe(204);
   expect(documentLogEntries(since, COPY_FOUND, documentId)).toEqual([expect.objectContaining({ ...REPORTED_COPY, user: 'alice' })]);
   expect(portalLog(since)).not.toContain(text);
+});
+
+// The editor gives a paragraph read from the file a counter alone for its
+// identifier: a copy that the document already held when it was opened.
+test('the portal writes a report of a copy in a paragraph read from the file', async ({ page }) => {
+  const since = new Date();
+  const documentId = await openNewDocument(page, 'exercise-northwind.docx');
+  const copy = { ...REPORTED_COPY, paragraph: '713' };
+
+  expect((await browserFetch(page, `/documents/${documentId}/copy-in-clear`, 'POST', copy)).status).toBe(204);
+  expect(documentLogEntries(since, COPY_FOUND, documentId)).toEqual([expect.objectContaining({ ...copy, user: 'alice' })]);
 });
 
 test('two co-editing panels that read the portion write one entry each', async ({ page, browser }) => {
