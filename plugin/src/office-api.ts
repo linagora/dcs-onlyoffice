@@ -27,6 +27,8 @@ export interface ApiParagraph {
   GetParentContentControl(): unknown;
   // Its images, shapes and charts.
   GetAllDrawingObjects(): unknown[];
+  // The content controls it holds.
+  GetAllContentControls(): ApiContentControl[];
   // Its whole text, null when it holds none.
   GetRange(): ApiTextRange | null;
   // The editor's own paragraph, which no public API reaches: its elements,
@@ -126,6 +128,7 @@ export interface ApiSection {
 export interface ApiInlineLvlSdt {
   GetClassType(): 'inlineLvlSdt';
   GetTag(): string;
+  GetLock(): ContentControlLock;
   GetInternalId(): string;
 }
 
