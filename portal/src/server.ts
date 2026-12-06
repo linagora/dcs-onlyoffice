@@ -290,9 +290,14 @@ export function buildServer(config: PortalConfig): FastifyInstance {
     if (!decision.open) {
       return refuse(reply, user, decision);
     }
-    return reply
-      .type('text/html; charset=utf-8')
-      .send(renderPortionPage(user, { document, portionId: request.params.portion, opentdfUrl: config.opentdfPublicUrl }));
+    return reply.type('text/html; charset=utf-8').send(
+      renderPortionPage(user, {
+        document,
+        portionId: request.params.portion,
+        opentdfUrl: config.opentdfPublicUrl,
+        copyGuard: config.copyGuard,
+      }),
+    );
   });
 
   app.get<{ Params: PortionParams }>('/documents/:id/portions/:portion/part', async (request, reply) => {

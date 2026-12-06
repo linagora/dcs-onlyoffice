@@ -423,6 +423,8 @@ export interface PortionPageOptions {
   portionId: string;
   // The OpenTDF platform that the page's script asks for the portion's key.
   opentdfUrl: string;
+  // Whether the page's script refuses to copy the portion's text out.
+  copyGuard: boolean;
 }
 
 // The page's script comes from the plugin's build: it reads the portion's
@@ -436,7 +438,7 @@ export function renderPortionPage(user: UserIdentity, options: PortionPageOption
 <main>
   <h2>Protected portion</h2>
   <p>A portion of ${escapeHtml(options.document.fileName)}. This page shows it as the platform stores it now: a copy of the document you hold may differ.</p>
-  <div id="portion" class="portion" aria-live="polite" data-document="${escapeHtml(options.document.id)}" data-portion="${escapeHtml(options.portionId)}" data-opentdf="${escapeHtml(options.opentdfUrl)}"></div>
+  <div id="portion" class="portion" aria-live="polite" data-document="${escapeHtml(options.document.id)}" data-portion="${escapeHtml(options.portionId)}" data-opentdf="${escapeHtml(options.opentdfUrl)}" data-copy-guard="${options.copyGuard ? 'true' : 'false'}"></div>
   <script type="module" src="/plugin/portion.js"></script>
 </main>`,
   );

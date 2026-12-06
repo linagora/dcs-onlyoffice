@@ -29,11 +29,13 @@ export interface EditorConfig {
 }
 
 // What the labelling plugin reads from the editor: the OpenTDF platform whose
-// KAS address goes into every envelope, and the stored document, whose base
-// label changes it reports to the portal.
+// KAS address goes into every envelope, the stored document, whose base
+// label changes it reports to the portal, and whether the panel and its
+// bubble refuse to copy a protected portion's text out.
 export interface PluginOptions {
   opentdfUrl: string;
   documentId: string;
+  copyGuard: boolean;
 }
 
 export interface EditorPlugin {
@@ -98,7 +100,9 @@ export function buildEditorConfig(
       plugins: {
         autostart: [plugin.guid],
         pluginsData: [mode === 'view' ? plugin.viewConfigUrl : plugin.configUrl],
-        options: { [plugin.guid]: { opentdfUrl: config.opentdfPublicUrl, documentId: document.id } },
+        options: {
+          [plugin.guid]: { opentdfUrl: config.opentdfPublicUrl, documentId: document.id, copyGuard: config.copyGuard },
+        },
       },
     },
   };
