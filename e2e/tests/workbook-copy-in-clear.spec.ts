@@ -102,10 +102,13 @@ test('the halves of a portion typed into two cells of a row raise a warning, Sho
   await confirmation.getByRole('button', { name: 'Protect the selection' }).click();
 
   // The cells are a portion beside the one they copied, and the warning goes,
-  // for good: the next rereads find no copy.
+  // for good: the next rereads find no copy. Matched as a string, a text has its
+  // whitespace collapsed, and the tab between the cells' texts would match the
+  // space of the portion copied, the only text shown until the new portion is
+  // read.
   await expect(panel.getByTestId('portion-item')).toHaveCount(2);
   await expect(panel.getByTestId('portion-marking')).toHaveText([SPECIAL_FRANCE, SPECIAL_FRANCE]);
-  await expect(panel.getByTestId('portion-text').filter({ hasText: BOTH_CELLS })).toHaveCount(1);
+  await expect(panel.getByTestId('portion-text').filter({ hasText: new RegExp(`^${BOTH_CELLS}$`) })).toHaveCount(1);
   await expect.poll(() => cellValue(page, 'F12')).toBe(`${SPECIAL_FRANCE} – protected portion`);
   await expect(warnings).toHaveCount(0);
   await page.waitForTimeout(TWO_REREADS_MS);
