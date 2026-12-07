@@ -85,7 +85,11 @@ test('the wheel scrolls the panel down to the buttons of its last portion', asyn
     });
   }
   const panel = pluginPanel(page);
-  const lastDelete = panel.getByTestId('portion-item').last().getByRole('button', { name: 'Delete', exact: true });
+  // The panel shows a portion's text and buttons once it has read the portion:
+  // a portion read after the wheel would push the last buttons back down.
+  const deleteButtons = panel.getByTestId('portion-item').getByRole('button', { name: 'Delete', exact: true });
+  await expect(deleteButtons).toHaveCount(4);
+  const lastDelete = deleteButtons.last();
   await expect(lastDelete).not.toBeInViewport();
 
   const box = await panel.owner().boundingBox();
