@@ -28,6 +28,8 @@ interface AscPlugin {
   button?: ButtonHandler;
   info?: PluginInfo;
   callCommand?: (command: () => unknown, isClose: boolean, isCalc: boolean, callback: CommandCallback) => void;
+  // The command "close" closes the plugin, its panel and its windows.
+  executeCommand?: (type: string, data: string) => void;
   executeMethod?: (name: string, parameters: unknown[], callback: CommandCallback) => boolean;
   attachEvent?: (name: string, handler: (payload: unknown) => void) => void;
   detachEvent?: (name: string) => void;
@@ -85,6 +87,8 @@ export function editorTypeOf(info: PluginInfo): EditorType {
 let ready: Promise<PluginInfo> | null = null;
 let buttonHandler: ButtonHandler = () => {};
 let reinitHandler: () => void = () => {};
+// The ids of the windows the plugin has opened.
+const windowIds = new Set<string>();
 
 // Must run before the editor answers the plugin's handshake, hence at module
 // load: a late `init` handler would never be called.
@@ -106,8 +110,15 @@ export function whenPluginReady(): Promise<PluginInfo> {
           resolve(plugin.info ?? {});
         }
       };
-      // The panel has no buttons, but its windows do.
+      // The panel has no buttons, but its windows do. The close box of the
+      // panel sends -1 too, with the id of the panel's frame, which is no
+      // window of the plugin: the editor then leaves the closing to the
+      // plugin, which closes itself.
       plugin.button = (id, windowId) => {
+        if (id === -1 && !(typeof windowId === 'string' && windowIds.has(windowId))) {
+          plugin.executeCommand?.('close', '');
+          return;
+        }
         buttonHandler(id, windowId);
       };
     });
@@ -169,7 +180,12 @@ export function onEditorMouseUp(handler: () => void): void {
 // A window not shown yet, so that its page can be prepared for its id.
 export function newPluginWindow(): PluginWindow | null {
   const PluginWindowClass = window.Asc?.PluginWindow;
-  return PluginWindowClass === undefined ? null : new PluginWindowClass();
+  if (PluginWindowClass === undefined) {
+    return null;
+  }
+  const opened = new PluginWindowClass();
+  windowIds.add(opened.id);
+  return opened;
 }
 
 // Events must also be listed in config.json for the editor to send them.

@@ -1,7 +1,7 @@
 import { openDocument, openNewDocument } from './support/documents.ts';
 import { expect, test } from './support/fixtures.ts';
 import { markedText } from './support/marker.ts';
-import { breakEditorCommands, pluginFrame, pluginInfoIdentity, pluginPanel, restoreEditorCommands } from './support/plugin.ts';
+import { breakEditorCommands, pluginFrame, pluginInfoIdentity, pluginPanel, pluginPanelCloseBox, restoreEditorCommands } from './support/plugin.ts';
 import { insertPortion } from './support/portions.ts';
 
 const DIFFUSION_RESTREINTE = 'DIFFUSION RESTREINTE';
@@ -59,6 +59,17 @@ test('the panel warns while the document cannot be reread, until a reread succee
 
   await restoreEditorCommands(frame);
   await expect(panel.getByTestId('reread-warning')).toHaveCount(0);
+});
+
+// The editor leaves the close box of the panel to the plugin: it sends the
+// plugin -1 with the id of the panel's frame, which names none of its windows.
+test('the close box of the panel closes it', async ({ page }) => {
+  await openDocument(page, 'exercise-northwind');
+  const panel = pluginPanel(page);
+  await expect(panel.getByTestId('identity-name')).toHaveText('Alice Martin');
+
+  await pluginPanelCloseBox(page).click();
+  await expect(panel.owner()).toHaveCount(0);
 });
 
 // The editor shows the panel in a frame that its reader cannot scroll
