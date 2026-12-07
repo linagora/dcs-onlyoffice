@@ -1,6 +1,6 @@
 import { openDocument } from './support/documents.ts';
 import { expect, test } from './support/fixtures.ts';
-import { breakEditorCommands, pluginFrame, pluginInfoIdentity, pluginPanel, restoreEditorCommands } from './support/plugin.ts';
+import { breakEditorCommands, pluginFrame, pluginInfoIdentity, pluginPanel, pluginPanelCloseBox, restoreEditorCommands } from './support/plugin.ts';
 
 test('the labelling panel opens with the document and shows who is signed in', async ({ page }) => {
   await openDocument(page, 'exercise-northwind');
@@ -55,4 +55,15 @@ test('the panel warns while the document cannot be reread, until a reread succee
 
   await restoreEditorCommands(frame);
   await expect(panel.getByTestId('reread-warning')).toHaveCount(0);
+});
+
+// The editor leaves the close box of the panel to the plugin: it sends the
+// plugin -1 with the id of the panel's frame, which names none of its windows.
+test('the close box of the panel closes it', async ({ page }) => {
+  await openDocument(page, 'exercise-northwind');
+  const panel = pluginPanel(page);
+  await expect(panel.getByTestId('identity-name')).toHaveText('Alice Martin');
+
+  await pluginPanelCloseBox(page).click();
+  await expect(panel.owner()).toHaveCount(0);
 });

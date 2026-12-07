@@ -90,6 +90,16 @@ export function pluginPanel(page: Page): FrameLocator {
   return page.frameLocator('iframe[name="frameEditor"]').frameLocator(`iframe[src*="${PLUGIN_PAGE}"]`);
 }
 
+// The close box that the editor draws at the top of the panel holding the
+// plugin's page.
+export function pluginPanelCloseBox(page: Page): Locator {
+  const editor = page.frameLocator('iframe[name="frameEditor"]');
+  return editor
+    .locator('.current-plugin-box')
+    .filter({ has: editor.locator(`iframe[src*="${PLUGIN_PAGE}"]`) })
+    .locator('.plugin-close button');
+}
+
 // Opens the editor's Insert tab and clicks the panel's button there, found by
 // its icon: when the tab is too wide for the window, the toolbar hides the
 // captions of its last buttons, and their names with them. The panel's
