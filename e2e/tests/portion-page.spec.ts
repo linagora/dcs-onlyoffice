@@ -105,6 +105,29 @@ test('a reader who may open the document but not read the portion gets "Access d
   await chloe.context().close();
 });
 
+// The stack's editor language is English: the address asks for French, as an
+// editor's may.
+test('a portion page speaks the language its address asks for, in the portal\'s texts and in its script\'s', async ({ page, browser }) => {
+  const text = markedText('Fictional paragraph read on a French portion page');
+  const portion = await documentWithPortion(page, { marking: SPECIAL_FRANCE, text });
+  await openDocument(page, portion.documentId);
+  await pluginPanel(page).getByLabel('Base label').selectOption({ label: DIFFUSION_RESTREINTE });
+  await forceSavedDocx(page, portion.documentId, (saved) => saved.baseLabel === DIFFUSION_RESTREINTE_CODE);
+  const bob = await signedInPage(browser, DEMO_ACCOUNTS.bob);
+
+  await page.goto(`${portionPagePath(portion)}?lang=fr`);
+  await bob.goto(`${portionPagePath(portion)}?lang=fr`);
+
+  await expect(page.locator('html')).toHaveAttribute('lang', 'fr');
+  await expect(page.getByRole('heading', { name: 'Portion protégée' })).toBeVisible();
+  await expect(page.getByText('telle que la plateforme la stocke maintenant')).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Se déconnecter' })).toBeVisible();
+  expect(await shownPortion(page)).toEqual({ marking: SPECIAL_FRANCE, text, notice: null });
+  expect(await shownPortion(bob)).toEqual({ marking: SPECIAL_FRANCE, text: null, notice: 'Accès refusé' });
+  expect((await page.goto(`${portionPagePath(portion)}?lang=de`))?.status()).toBe(400);
+  await bob.context().close();
+});
+
 test('a reader who is not signed in signs in, and comes back to the portion page', async ({ page, browser }) => {
   const text = markedText('Fictional paragraph read after signing in');
   const portion = await documentWithPortion(page, { marking: DIFFUSION_RESTREINTE, text });

@@ -59,6 +59,12 @@ interface EditorRoute {
   Querystring: { lang?: unknown };
 }
 
+interface PortionPageRoute {
+  Params: PortionParams;
+  // Unchecked input, as for an editor page.
+  Querystring: { lang?: unknown };
+}
+
 const SESSION_LIFETIME_MS = 12 * 60 * 60 * 1000;
 const FORCE_SAVE_ATTEMPTS = 10;
 const FORCE_SAVE_RETRY_MS = 500;
@@ -280,7 +286,13 @@ export function buildServer(config: PortalConfig): FastifyInstance {
   // portal decides on the document as it does to open it, and hands the page
   // the portion's part as stored, envelope and all: the reader's browser
   // opens the envelope, and OpenTDF decides on the portion at each opening.
-  app.get<{ Params: PortionParams }>('/documents/:id/portions/:portion', async (request, reply) => {
+  app.get<PortionPageRoute>('/documents/:id/portions/:portion', async (request, reply) => {
+    // The page speaks the editor's language, or the one its address names,
+    // as an editor page does.
+    const language = request.query.lang ?? config.editorLanguage;
+    if (!isEditorLanguage(language)) {
+      return reply.code(400).send({ error: 'Unsupported language' });
+    }
     const document = await findDocument(config.documentsDirectory, request.params.id);
     if (document === null) {
       return reply.code(404).send({ error: 'Document not found' });
@@ -296,6 +308,7 @@ export function buildServer(config: PortalConfig): FastifyInstance {
         portionId: request.params.portion,
         opentdfUrl: config.opentdfPublicUrl,
         copyGuard: config.copyGuard,
+        language,
       }),
     );
   });

@@ -170,7 +170,7 @@ Then sign in with an account of the provider, open a demo document and check tha
 - `DEMO_PASSWORD_ALICE` and `DEMO_PASSWORD_BOB`: their passwords at the provider, when these are not their logins;
 - `SIGN_IN_MODULE`: for a provider whose sign-in page differs from the local IdP's, the absolute path of a module that exports `signInAtProvider(page, account)`. The replay calls it once the portal has led the browser's `page` to the provider, to sign `account.login` in with `account.password`; the portal then greets the persona by name.
 
-The replay opens its editors in English, as `?lang=en` does, whatever `EDITOR_LANGUAGE`: its checks read the editor's English texts.
+The replay opens its editors and portion pages in English, as `?lang=en` does, whatever `EDITOR_LANGUAGE`: its checks read their English texts.
 
 Its upload of [step 10](walkthrough.md#10-an-upload) keeps the label the file carries, which only the example label mapping pairs with a label of the demo policy: on a stack without it, the portal refuses the upload and the replay stops there. Replay on a stack whose `LABEL_MAPPING_FILE` is `/spif/demo-fr.label-mapping.json`, as `deploy/.env.example` sets it; after changing it, run `docker compose up -d policy`, which recreates the policy service with it.
 
