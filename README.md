@@ -363,6 +363,16 @@ Iterations 6 to 9 are done: workbooks, uploaded or created on the platform, with
 | 10 | Portion pages linked from placeholders, Microsoft 365 protection tried | In progress |
 | 11 | Microsoft 365 protection with DLP rules and portion pages | Planned |
 
+Beside the iterations, five pieces of work are done, each from its own issue: Euro-Office and ElixirOffice, two forks of ONLYOFFICE Docs, as Document Servers; labels bound to portions, which the label authority signs and readers check against the envelope attributes ([ADR 0010](docs/adr/0010-readers-check-the-bound-label-against-the-envelope-attributes.md)); markings in English as well as French; whole documents exchanged as ZTDF sealed copies ([ADR 0011](docs/adr/0011-a-sealed-copy-carries-its-document-labels-attributes.md)), with the specification of the files, [Protected Portions in Office Open XML](docs/specification/protected-portions-in-ooxml.md), where only the walkthrough's pictures of the sealed copy remain (#244); and the copy guard, which keeps a portion's text from being copied out of the panel and finds the copies in clear that a document holds.
+
+| Issue | Scope | Status |
+| --- | --- | --- |
+| #179 | Euro-Office and ElixirOffice as Document Servers beside ONLYOFFICE Docs, in the CI and the Helm chart | Done |
+| #193 | Bound labels signed by the label authority and checked against the envelope attributes, with the label authority's previous keys | Done |
+| #218 | Markings in English or French, from the SPIF | Done |
+| #232 | Whole documents exchanged as ZTDF sealed copies, and the format specification, version 1 | Done, but for the walkthrough's pictures of the sealed copy (#244) |
+| #237 | Copy guard: copies of a portion's text refused, copies in clear found, protected and journaled, in text documents and workbooks | Done |
+
 ## Standards
 
 - **STANAG 4774 / ADatP-4774.** Confidentiality metadata label syntax.
