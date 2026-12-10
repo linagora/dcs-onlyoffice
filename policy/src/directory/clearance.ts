@@ -1,3 +1,4 @@
+import { categoryMarkingText, classificationMarkingText } from '../marking.ts';
 import { categoryNamed, classificationNamed, policyNamed, tagSetNamed } from '../spif/lookup.ts';
 import type { SecurityPolicy } from '../spif/model.ts';
 
@@ -97,15 +98,30 @@ export function clearanceView(clearance: Clearance): ClearanceView {
   };
 }
 
+// A choice of the administration page: the name the directory keeps, and how
+// a marking in the page's language words it, since the names of a SPIF need
+// not be those its markings show.
+export interface ClearanceChoice {
+  name: string;
+  marking: string;
+}
+
 // What a clearance under a policy can hold: its classifications from the
-// lowest, and the categories of its restrictive and permissive tag sets, as
-// the directory writes them.
-export function clearanceChoicesOf(policy: SecurityPolicy): { classifications: string[]; categories: string[] } {
+// lowest, and the categories of its restrictive and permissive tag sets, named
+// as the directory writes them.
+export function clearanceChoicesOf(policy: SecurityPolicy, language: string): { classifications: ClearanceChoice[]; categories: ClearanceChoice[] } {
   return {
-    classifications: [...policy.classifications].sort((left, right) => left.hierarchy - right.hierarchy).map((classification) => classification.name),
+    classifications: [...policy.classifications]
+      .sort((left, right) => left.hierarchy - right.hierarchy)
+      .map((classification) => ({ name: classification.name, marking: classificationMarkingText(classification, language) })),
     categories: policy.tagSets
       .filter((tagSet) => tagSet.type !== 'INFORMATIVE')
-      .flatMap((tagSet) => tagSet.categories.map((category) => categoryText({ tagSet: tagSet.name, name: category.name }))),
+      .flatMap((tagSet) =>
+        tagSet.categories.map((category) => ({
+          name: categoryText({ tagSet: tagSet.name, name: category.name }),
+          marking: categoryMarkingText(tagSet, category, language),
+        })),
+      ),
   };
 }
 

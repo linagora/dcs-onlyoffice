@@ -126,7 +126,7 @@ The platform and Microsoft 365 exchange the classification of documents, both wa
 
 ![Change of a protected portion in the labelling panel](docs/screenshots/portion-change.png)
 
-**Clearances.** Administrators edit every clearance of the clearance directory, among the choices of the security policy.
+**Clearances.** Administrators edit every clearance of the clearance directory, among the choices of the security policy, which the page words as the markings do, in their language.
 
 ![Clearance administration page](docs/screenshots/clearances.png)
 

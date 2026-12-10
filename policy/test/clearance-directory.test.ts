@@ -325,13 +325,35 @@ describe('clearance directory administration', () => {
     });
   });
 
-  it('offers what a clearance under a policy can hold', async () => {
+  it('offers what a clearance under a policy can hold, each choice as the directory writes it and as a marking words it', async () => {
     const response = await server.inject({ method: 'GET', url: '/policies/DEMO-FR/clearance-choices' });
 
     assert.equal(response.statusCode, 200);
     assert.deepEqual(response.json(), {
-      classifications: ['NON PROTEGE', 'DIFFUSION RESTREINTE'],
-      categories: ['Special Handling:SPECIAL FRANCE', 'Releasable To:NATO'],
+      classifications: [
+        { name: 'NON PROTEGE', marking: 'NOT PROTECTED' },
+        { name: 'DIFFUSION RESTREINTE', marking: 'RESTRICTED' },
+      ],
+      categories: [
+        { name: 'Special Handling:SPECIAL FRANCE', marking: 'SPECIAL FRANCE' },
+        { name: 'Releasable To:NATO', marking: 'RELEASABLE TO NATO' },
+      ],
+    });
+  });
+
+  it('words the choices in the language a request asks for', async () => {
+    const response = await server.inject({ method: 'GET', url: '/policies/DEMO-FR/clearance-choices?lang=fr' });
+
+    assert.equal(response.statusCode, 200);
+    assert.deepEqual(response.json(), {
+      classifications: [
+        { name: 'NON PROTEGE', marking: 'NON PROTÉGÉ' },
+        { name: 'DIFFUSION RESTREINTE', marking: 'DIFFUSION RESTREINTE' },
+      ],
+      categories: [
+        { name: 'Special Handling:SPECIAL FRANCE', marking: 'SPÉCIAL FRANCE' },
+        { name: 'Releasable To:NATO', marking: 'DIFFUSION OTAN' },
+      ],
     });
   });
 

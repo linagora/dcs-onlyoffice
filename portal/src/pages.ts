@@ -19,10 +19,18 @@ export interface ClearanceEntry {
   validUntil: string;
 }
 
+// A choice of the clearances page: the name the directory keeps, and how a
+// marking words it, which is what the page shows.
+export interface ClearanceChoice {
+  name: string;
+  marking: string;
+}
+
 // What a clearance under one policy can hold.
 export interface ClearanceChoices {
-  classifications: string[];
-  categories: string[];
+  classifications: ClearanceChoice[];
+  // Each named "<tag set>:<category>".
+  categories: ClearanceChoice[];
 }
 
 // What the clearances page reports after a save.
@@ -277,14 +285,20 @@ export function renderClearancesPage(
 ): string {
   const rows = entries
     .map((entry) => {
-      const offered = choices.get(entry.policy) ?? { classifications: [entry.classification], categories: entry.categories };
+      const offered = choices.get(entry.policy) ?? {
+        classifications: [{ name: entry.classification, marking: entry.classification }],
+        categories: entry.categories.map((name) => ({ name, marking: name.replace(':', ': ') })),
+      };
       const classifications = offered.classifications
-        .map((name) => `<option${name === entry.classification ? ' selected' : ''}>${escapeHtml(name)}</option>`)
+        .map(
+          (choice) =>
+            `<option value="${escapeHtml(choice.name)}"${choice.name === entry.classification ? ' selected' : ''}>${escapeHtml(choice.marking)}</option>`,
+        )
         .join('');
       const categories = offered.categories
         .map(
-          (category) =>
-            `<label><input type="checkbox" name="category" value="${escapeHtml(category)}"${entry.categories.includes(category) ? ' checked' : ''}> ${escapeHtml(category.replace(':', ': '))}</label>`,
+          (choice) =>
+            `<label><input type="checkbox" name="category" value="${escapeHtml(choice.name)}"${entry.categories.includes(choice.name) ? ' checked' : ''}> ${escapeHtml(choice.marking)}</label>`,
         )
         .join('<br>');
       return `<tr>

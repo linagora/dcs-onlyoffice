@@ -53,6 +53,20 @@ test('the administration page lists every clearance of the directory', async ({ 
   });
 });
 
+// The demo SPIF names its lowest classification NON PROTEGE, without accents,
+// and its markings word it NON PROTÉGÉ: the page shows the markings, in the
+// stack's marking language, and saves the names.
+test('the administration page words its choices as the markings do, and keeps the names of the SPIF', async ({ page }) => {
+  await page.goto('/admin/clearances');
+  const chloe = entryForm(page, CHLOE);
+
+  await expect(chloe.getByLabel('Highest classification').getByRole('option')).toHaveText([NON_PROTEGE, DIFFUSION_RESTREINTE]);
+  await expect(chloe.getByRole('checkbox')).toHaveCount(2);
+  await expect(chloe.getByRole('checkbox', { name: 'SPÉCIAL FRANCE', exact: true })).toHaveAttribute('value', 'Special Handling:SPECIAL FRANCE');
+  await expect(chloe.getByRole('checkbox', { name: 'DIFFUSION OTAN', exact: true })).toHaveAttribute('value', 'Releasable To:NATO');
+  expect(await shownTerms(page, CHLOE)).toEqual(CHLOE_TERMS);
+});
+
 // The Document Server's host is a sibling of the portal's: the browser sends
 // the session cookie with a form it submits to the portal.
 test('a write submitted from another host is refused, even with an administrator session @cross-browser', async ({ page }) => {
