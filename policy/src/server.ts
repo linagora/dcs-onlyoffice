@@ -466,9 +466,11 @@ export async function buildPolicyServer(options: PolicyServerOptions): Promise<F
   });
 
   // What a clearance under the policy can hold, for the administration page.
-  app.get<{ Params: PolicyParams }>('/policies/:policy/clearance-choices', async (request, reply) => {
+  app.get<{ Params: PolicyParams; Querystring: LanguageQuery }>('/policies/:policy/clearance-choices', async (request, reply) => {
     const policy = findPolicy(request.params.policy);
-    return policy === null ? reply.code(404).send({ error: `Unknown policy ${request.params.policy}` }) : clearanceChoicesOf(policy);
+    return policy === null
+      ? reply.code(404).send({ error: `Unknown policy ${request.params.policy}` })
+      : clearanceChoicesOf(policy, request.query.lang ?? defaultLanguage);
   });
 
   // The code of the label an ADatP-4774 originator label element designates,

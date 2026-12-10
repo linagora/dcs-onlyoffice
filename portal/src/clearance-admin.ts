@@ -5,7 +5,7 @@ import { requireSession } from './auth/routes.ts';
 import type { UserIdentity } from './auth/sessions.ts';
 import type { EditingSessions } from './editing-sessions.ts';
 import { type Journal, journalPerson } from './journal.ts';
-import { type ClearanceChoices, type ClearanceEntry, type PageNotice, renderClearancesPage } from './pages.ts';
+import { type ClearanceChoice, type ClearanceChoices, type ClearanceEntry, type PageNotice, renderClearancesPage } from './pages.ts';
 import { identityHeaders } from './policy-relay.ts';
 import { firstInstant, instantAfter } from './validity-period.ts';
 
@@ -156,10 +156,20 @@ function choicesOf(body: unknown): ClearanceChoices {
     throw new Error('Unexpected clearance choices');
   }
   const { classifications, categories } = body;
-  if (!isStringList(classifications) || !isStringList(categories)) {
+  if (!isChoiceList(classifications) || !isChoiceList(categories)) {
     throw new Error('Unexpected clearance choices');
   }
   return { classifications, categories };
+}
+
+function isChoiceList(value: unknown): value is ClearanceChoice[] {
+  return (
+    Array.isArray(value) &&
+    value.every(
+      (item: unknown) =>
+        typeof item === 'object' && item !== null && 'name' in item && typeof item.name === 'string' && 'marking' in item && typeof item.marking === 'string',
+    )
+  );
 }
 
 function isStringList(value: unknown): value is string[] {

@@ -1,5 +1,13 @@
 import { requireCategory, requireClassification, requireTagSet, type Label } from './labels.ts';
-import type { MarkingPhrase, MarkingQualifier, QualifierCode, SecurityPolicy } from './spif/model.ts';
+import type {
+  CategoryTagSet,
+  MarkingPhrase,
+  MarkingQualifier,
+  QualifierCode,
+  SecurityClassification,
+  SecurityPolicy,
+  TagCategory,
+} from './spif/model.ts';
 
 export interface Marking {
   text: string;
@@ -33,6 +41,26 @@ export function renderMarking(policy: SecurityPolicy, label: Label, language: st
     }
   }
   return { text: parts.join(qualifierFor(policy.qualifiers, 'separator', language) ?? ' '), color: classification.color };
+}
+
+// How a marking words a classification, for a choice offered to an
+// administrator: its name stands in for a phrase the marking leaves out, so
+// that no choice is blank.
+export function classificationMarkingText(classification: SecurityClassification, language: string): string {
+  return phraseFor(classification.markings, classification.name, language) || classification.name;
+}
+
+// How a marking that holds one category alone words it, between its tag set's
+// prefix and suffix, for a choice offered to an administrator; the tag set and
+// category names stand in for a phrase the marking leaves out.
+export function categoryMarkingText(tagSet: CategoryTagSet, category: TagCategory, language: string): string {
+  const phrase = hasCode(category.markings, 'noMarkingDisplay') ? '' : phraseFor(category.markings, category.name, language);
+  if (phrase === '') {
+    return `${tagSet.name}: ${category.name}`;
+  }
+  const prefix = qualifierFor(tagSet.qualifiers, 'prefix', language) ?? '';
+  const suffix = qualifierFor(tagSet.qualifiers, 'suffix', language) ?? '';
+  return `${prefix}${phrase}${suffix}`;
 }
 
 // A phrase in the requested language wins, then a language-neutral phrase, then
