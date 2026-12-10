@@ -52,7 +52,7 @@ groups:
   users: dcs-maquette
 
 portal:
-  # Language editors open in: en or fr.
+  # Language editors and portion pages open in: en or fr.
   editorLanguage: en
   # How often the portal checks the clearances of the people editing.
   clearanceCheckSeconds: 60

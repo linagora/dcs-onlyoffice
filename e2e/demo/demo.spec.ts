@@ -12,8 +12,8 @@ const SIZE = { width: 1280, height: 800 };
 // bob.webm, in this test's folder of test-results/demo. A step that fails
 // fails the replay, and the videos stop there. The portion texts carry no
 // marker, which would show in the videos. The scenario reads the editor's
-// English texts: the editors open in English, whatever the stack's
-// EDITOR_LANGUAGE.
+// English texts: the editors and the portion pages open in English, whatever
+// the stack's EDITOR_LANGUAGE.
 test('the demo, replayed with a video of each person', async ({ browser }, testInfo) => {
   const recording = { viewport: SIZE, recordVideo: { dir: testInfo.outputPath('recording'), size: SIZE } };
   const people = {

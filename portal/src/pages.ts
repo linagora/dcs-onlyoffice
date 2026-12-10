@@ -2,7 +2,7 @@ import { isAdministrator } from './auth/administrators.ts';
 import type { UserIdentity } from './auth/sessions.ts';
 import type { DocumentDecision, Marking } from './document-access.ts';
 import { DOCUMENT_FORMATS, type DocumentTemplate, FORMAT_NAMES, type StoredDocument } from './documents.ts';
-import type { SignedEditorConfig } from './editor-config.ts';
+import type { EditorLanguage, SignedEditorConfig } from './editor-config.ts';
 import { JOURNAL_CATEGORIES, type JournalCategory, type JournalPage, type JournalPerson, type StoredJournalEntry } from './journal.ts';
 import { firstDayOf, lastDayOf } from './validity-period.ts';
 
@@ -451,37 +451,69 @@ export interface PortionPageOptions {
   opentdfUrl: string;
   // Whether the page's script refuses to copy the portion's text out.
   copyGuard: boolean;
+  // The editor's language, which the page and its script speak.
+  language: EditorLanguage;
 }
+
+interface HeaderTexts {
+  clearances: string;
+  journal: string;
+  signedInAs: string;
+  signOut: string;
+}
+
+// The portal's pages are in English; a portion page, read from a document,
+// speaks the editor's language, and so does its header.
+const HEADER_TEXTS: Record<EditorLanguage, HeaderTexts> = {
+  en: { clearances: 'Clearances', journal: 'Journal', signedInAs: 'Signed in as', signOut: 'Sign out' },
+  fr: { clearances: 'Habilitations', journal: 'Journal', signedInAs: 'Session ouverte par', signOut: 'Se déconnecter' },
+};
+
+const PORTION_PAGE_TEXTS: Record<EditorLanguage, { title: string; description: (fileName: string) => string }> = {
+  en: {
+    title: 'Protected portion',
+    description: (fileName) => `A portion of ${fileName}. This page shows it as the platform stores it now: a copy of the document you hold may differ.`,
+  },
+  fr: {
+    title: 'Portion protégée',
+    description: (fileName) =>
+      `Une portion de ${fileName}. Cette page la montre telle que la plateforme la stocke maintenant : une copie du document que vous détenez peut différer.`,
+  },
+};
 
 // The page's script comes from the plugin's build: it reads the portion's
 // part as the platform stores it, and opens its envelope in the reader's
 // browser, as the panel does. What it shows comes after the page, and screen
-// readers announce it.
+// readers announce it; it speaks the language of the page's root element.
 export function renderPortionPage(user: UserIdentity, options: PortionPageOptions): string {
+  const texts = PORTION_PAGE_TEXTS[options.language];
   return page(
-    'Protected portion',
-    `${renderHeader(user)}
+    texts.title,
+    `${renderHeader(user, options.language)}
 <main>
-  <h2>Protected portion</h2>
-  <p>A portion of ${escapeHtml(options.document.fileName)}. This page shows it as the platform stores it now: a copy of the document you hold may differ.</p>
+  <h2>${escapeHtml(texts.title)}</h2>
+  <p>${texts.description(escapeHtml(options.document.fileName))}</p>
   <div id="portion" class="portion" aria-live="polite" data-document="${escapeHtml(options.document.id)}" data-portion="${escapeHtml(options.portionId)}" data-opentdf="${escapeHtml(options.opentdfUrl)}" data-copy-guard="${options.copyGuard ? 'true' : 'false'}"></div>
   <script type="module" src="/plugin/portion.js"></script>
 </main>`,
+    null,
+    options.language,
   );
 }
 
-function renderHeader(user: UserIdentity): string {
+function renderHeader(user: UserIdentity, language: EditorLanguage = 'en'): string {
+  const texts = HEADER_TEXTS[language];
   return `<header>
   <h1><a href="/">DCS</a></h1>
-  ${isAdministrator(user) ? '<a href="/admin/clearances">Clearances</a> <a href="/admin/journal">Journal</a>' : ''}
-  <span>Signed in as ${escapeHtml(user.name)}</span>
-  <form method="post" action="/auth/logout"><button type="submit">Sign out</button></form>
+  ${isAdministrator(user) ? `<a href="/admin/clearances">${texts.clearances}</a> <a href="/admin/journal">${texts.journal}</a>` : ''}
+  <span>${texts.signedInAs} ${escapeHtml(user.name)}</span>
+  <form method="post" action="/auth/logout"><button type="submit">${texts.signOut}</button></form>
 </header>`;
 }
 
-function page(title: string, body: string, refreshSeconds: number | null = null): string {
+function page(title: string, body: string, refreshSeconds: number | null = null, language: EditorLanguage = 'en'): string {
   return `<!doctype html>
-<html lang="en">
+<html lang="${language}">
 <head>
   <meta charset="utf-8">${refreshSeconds === null ? '' : `\n  <meta http-equiv="refresh" content="${refreshSeconds}">`}
   <title>${escapeHtml(title)} - DCS</title>

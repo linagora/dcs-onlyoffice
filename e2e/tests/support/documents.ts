@@ -17,6 +17,8 @@ export async function openNewDocument(page: Page, templateFileName: string): Pro
 
 // The path of a document's editor page.
 const EDITOR_PATH = /^\/documents\/([a-z0-9-]+)\/edit$/;
+// The path of a portion page, which speaks the editor's language.
+const PORTION_PAGE_PATH = /^\/documents\/[a-z0-9-]+\/portions\/[^/]+$/;
 
 // Waits until the portal has opened the editor on a document the test just
 // created, and gives the document's id. The address may name the editor's
@@ -37,16 +39,18 @@ export async function openDocument(page: Page, documentId: string): Promise<void
   await waitForEditorReady(page);
 }
 
-// Opens a browser context's editors in a language whatever the stack's
-// EDITOR_LANGUAGE, as ?lang= in an editor page's address does: an editor
-// page that the context opens gets it, and so does the portal's redirect to
-// one after a form, for a new or an uploaded document. An address that names
-// a language keeps it. Routing turns the browser's HTTP cache off: each
-// opening loads the editor's scripts again.
+// Opens a browser context's editors and portion pages in a language whatever
+// the stack's EDITOR_LANGUAGE, as ?lang= in their address does: an editor
+// page or a portion page that the context opens gets it, and so does the
+// portal's redirect to an editor page after a form, for a new or an uploaded
+// document. An address that names a language keeps it. Routing turns the
+// browser's HTTP cache off: each opening loads the editor's scripts again.
 export async function openEditorsIn(context: BrowserContext, language: 'en' | 'fr'): Promise<void> {
   const portal = new URL(PORTAL).origin;
   await context.route(
-    (url) => url.origin === portal && (url.pathname === '/documents' || url.pathname === '/documents/upload' || EDITOR_PATH.test(url.pathname)),
+    (url) =>
+      url.origin === portal &&
+      (url.pathname === '/documents' || url.pathname === '/documents/upload' || EDITOR_PATH.test(url.pathname) || PORTION_PAGE_PATH.test(url.pathname)),
     async (route) => {
       const request = route.request();
       if (!request.isNavigationRequest()) {
@@ -67,11 +71,11 @@ export async function openEditorsIn(context: BrowserContext, language: 'en' | 'f
   );
 }
 
-// An editor page's address in a language; null for any other page, and for
-// an address that names a language already.
+// An editor page's or a portion page's address in a language; null for any
+// other page, and for an address that names a language already.
 function editorAddressIn(address: string, language: string): string | null {
   const url = new URL(address);
-  if (!EDITOR_PATH.test(url.pathname) || url.searchParams.has('lang')) {
+  if (!(EDITOR_PATH.test(url.pathname) || PORTION_PAGE_PATH.test(url.pathname)) || url.searchParams.has('lang')) {
     return null;
   }
   url.searchParams.set('lang', language);
