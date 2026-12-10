@@ -76,7 +76,7 @@ On the home page, Alice uploads a Word file that a Microsoft 365 tenant labelled
 
 The report's paragraph on transport turns out to be for French eyes only. Alice selects it, picks DIFFUSION RESTREINTE – SPÉCIAL FRANCE and presses **Protect the selection**, rather than retype its text into a new portion. The panel shows the plain text of the whole paragraphs the selection touches, and warns that it already went through the Document Server in clear: it is protected from now on only, and copies made before, such as the editor's working files of this session, keep it. Once she confirms, the text goes, encrypted, into a new portion's envelope, and the portion's placeholder takes the paragraph's place. The document label reads DIFFUSION RESTREINTE – DIFFUSION OTAN – CONTIENT DES PORTIONS PLUS RESTRICTIVES. The editor's context menu offers the same action.
 
-![The panel's confirmation, with the warning and the paragraph's text](screenshots/walkthrough/11-paragraph-protection.png)
+![The panel's confirmation, with the label picked, the warning and the paragraph's text](screenshots/walkthrough/11-paragraph-protection.png)
 
 ## 12. A workbook
 
@@ -118,7 +118,7 @@ Alice deletes the second portion: it leaves both panels, and its cells are empty
 
 The last two rows of supplies turn out to be for French eyes only. Alice selects them, cells already filled that a portion's insertion refuses, picks DIFFUSION RESTREINTE – SPÉCIAL FRANCE and presses **Protect the selection**. The panel shows their values as the portion will hold them, rows of tab-separated cells, and warns that they already went through the Document Server in clear: they are protected from now on only, and copies made before, such as the editor's working files of this session, keep them. Once she confirms, the values go, encrypted, into a new portion's envelope, and the rows become its placeholder: Bob's panel shows "Access denied". The editor's context menu offers the same action, as for a paragraph in [step 11](#11-a-paragraph-already-written-protected). The journal records the protection, never the values.
 
-![The panel's confirmation, with the warning and the values of the two rows](screenshots/walkthrough/18-workbook-protection.png)
+![The panel's confirmation, with the label picked, the warning and the values of the two rows](screenshots/walkthrough/18-workbook-protection.png)
 
 ## 19. The page marking of a workbook
 
@@ -146,15 +146,31 @@ The label authority binds a label to an envelope without seeing the envelope: fo
 
 Back in the text document of the first steps, which holds the paragraph raised to SPÉCIAL FRANCE alone since step 6, Alice clicks **Export sealed copy** in the document list: the portal seals the stored file, whole, in one file named after the document with `.tdf` appended, the paragraph in its own envelope inside it ([ADR 0011](adr/0011-a-sealed-copy-carries-its-document-labels-attributes.md)). The copy says what it is without anyone opening it: its manifest holds the document label in clear, as ADatP-4774 XML, which reads as DIFFUSION RESTREINTE – CONTIENT DES PORTIONS PLUS RESTRICTIVES, with the attribute values on which OpenTDF decides who gets the copy's key, and the label authority signed the binding of that label to the copy. The replay reads the label from the manifest and checks that signature with the keys that the policy service publishes, which it asks through the portal as the labelling panel does, so it reads nothing of the stack's own settings, `deploy/.env` included. By hand, `unzip -p <copy>.tdf 0.manifest.json | jq -r '.assertions[] | select(.id == "document-label") | .statement.value'` prints the label's XML. The portal has no page for what a copy holds: the replay shows it on a page of its own, which is no part of the platform.
 
+![Alice's document list, where each document offers Export sealed copy](screenshots/walkthrough/23-sealed-copy-export.png)
+
+![The replay's page of what the copy's manifest holds: the document label, its XML, the attribute values and the signed binding](screenshots/walkthrough/23-sealed-copy-label.png)
+
 Bob then chooses the copy in the upload form of his home page, keeping **The label the file carries** as its base label. His browser opens the copy with the key that OpenTDF releases to him, since his clearance allows the attribute values of the copy's label, and checks the label authority's signature too; the form then sends the file inside, as for any upload, and the document opens for him. His panel shows one portion, the paragraph raised to SPÉCIAL FRANCE, with "Access denied": it stays in its own envelope, shut to him, as in step 5, and step 6 left no other portion for him to read. Nothing needs preparing for a demo played by hand: the export and the upload are the portal's own pages.
+
+![Bob's upload form, with the sealed copy and the label the file carries](screenshots/walkthrough/23-sealed-copy-upload.png)
+
+![Bob's panel, where the paragraph raised to SPÉCIAL FRANCE shows "Access denied"](screenshots/walkthrough/23-sealed-copy-uploaded.png)
 
 ## 24. A copy in clear
 
 Back in the text document of the first steps, Alice tries to copy the paragraph raised to SPÉCIAL FRANCE out of her panel, to quote it in the body. The copy guard refuses: the panel says "Copying is blocked: a copy would hold this portion's text in clear.", and the clipboard keeps what it held. The guard refuses the same copy, cut or drag from the panel's text fields, from the bubble and from the portion page of step 21; selecting the text, typing in the panel's fields and pasting into them work as before. Alice then types the paragraph into a paragraph of its own at the end of the document: from then on the document holds it in clear, where anyone who opens it reads it, Bob included.
 
+![Alice's panel, which refuses to copy the portion's text and says why](screenshots/walkthrough/24-copy-blocked.png)
+
 Within a reread of the document, every three seconds, her panel finds the copy: it holds the text of the portion, which Alice may read, and a paragraph of the body holds it too, whereas the portion is more restrictive than the document's base label, DIFFUSION RESTREINTE. It warns "A paragraph of the document holds text of a DIFFUSION RESTREINTE – SPÉCIAL FRANCE portion in clear, where anyone who opens the document can read it.", with **Show**, which selects the paragraph, and **Protect**. A run of 40 consecutive characters of the portion's text makes a copy, whatever the case, the spaces and the line breaks, and so does the whole text of a portion of 20 to 39 characters. Alice presses **Protect**: the panel selects the paragraph and goes through the protection of existing content, as in [step 11](#11-a-paragraph-already-written-protected), under the label of the portion she copied, DIFFUSION RESTREINTE – SPÉCIAL FRANCE, which the confirmation shows and she cannot change. Once she confirms, the paragraph is a SPÉCIAL FRANCE portion beside the first one, and the warning goes. Cancelling the confirmation changes nothing and keeps the warning.
 
+![The panel's warning of the copy in clear, with Show and Protect](screenshots/walkthrough/24-copy-in-clear.png)
+
+![The panel's confirmation, under the label of the portion copied, with the paragraph's text](screenshots/walkthrough/24-copy-protection.png)
+
 The panel also told the portal, which wrote the journal entry "Copy in clear found by the panel", in the label changes: the person whose panel found the copy, Alice Martin, the portion, its label and the editor's identifier of the paragraph, and never the text. The replay opens the journal as Alice, and checks that the entry holds those and none of the text.
+
+![The journal, with the entry "Copy in clear found by the panel"](screenshots/walkthrough/24-journal.png)
 
 The copy guard is a courtesy of the pages it covers, not an access control. It stops neither a screenshot nor a photograph of the screen, nor the browser's developer tools, nor text typed into another document, nor text typed from memory, and Protect takes nothing back of what the Document Server received when Alice typed the paragraph: it protects it from now on only, as the warning of step 11 says. In a text document, the panel finds a copy only in the paragraphs of the body, of its tables and of the content controls that hold no portion, and offers **Show** only for one in a table or in a content control; in a workbook, it looks in the rows of every sheet, across their cells. It does not see a reworded copy, nor one in a header, a footer, a note or a comment. [SECURITY.md](../SECURITY.md#known-limitations) gives the guard's reach and its limits. `COPY_GUARD=false` turns the guard off, as the [hosting guide](hosting.md#configuration) says, which stops the replay at this step.
 
