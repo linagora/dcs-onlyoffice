@@ -133,6 +133,7 @@ services:
       BINDING_TRUST_ANCHORS: ${BINDING_TRUST_ANCHORS:-}
       BINDING_REVOCATION_LISTS: ${BINDING_REVOCATION_LISTS:-}
       BINDING_STATUS_MAX_AGE_HOURS: ${BINDING_STATUS_MAX_AGE_HOURS:-}
+      ALGORITHMS: ${ALGORITHMS:-}
       BINDING_PREVIOUS_CERTIFICATES: ${BINDING_PREVIOUS_CERTIFICATES:-}
     volumes:
       - ./spif:/spif:ro
@@ -170,6 +171,9 @@ services:
       BOUND_LABEL_SIGNING_CERTIFICATE: ${BOUND_LABEL_SIGNING_CERTIFICATE:-}
       BINDING_AUTHORITY_KEY: ${BINDING_AUTHORITY_KEY:-}
       BINDING_TRUST_ANCHORS: ${BINDING_TRUST_ANCHORS:-}
+      # The key that signs document label bindings is on the curve of the
+      # algorithm the setting signs with.
+      ALGORITHMS: ${ALGORITHMS:-}
     volumes:
       - label-authority-token:/var/lib/softhsm/tokens
 
