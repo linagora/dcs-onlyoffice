@@ -10,7 +10,7 @@ import type { FastifyInstance } from 'fastify';
 import JSZip from 'jszip';
 import { buildPolicyServer } from '../src/server.ts';
 import { type Assertion, LABEL_SCHEMA, signingInputOf } from './assertion-signing-input.ts';
-import { NOW } from './certificates.ts';
+import { bindingSigner, NOW } from './certificates.ts';
 
 const DEMO_SPIFS = path.join(import.meta.dirname, '..', '..', 'deploy', 'spif');
 const TEMPLATE = path.join(import.meta.dirname, '..', '..', 'deploy', 'demo', 'documents', 'exercise-northwind.docx');
@@ -92,7 +92,7 @@ describe('the sealed copies that the portal asks the label authority for', () =>
       spifDirectory: DEMO_SPIFS,
       bindingSignature: {
         secret: SECRET,
-        signer: { privateKey: await readFile(path.join(keys, `${name}.key`), 'utf8'), certificate: await readFile(path.join(keys, `${name}.pem`), 'utf8') },
+        signer: bindingSigner({ privateKey: await readFile(path.join(keys, `${name}.key`), 'utf8'), certificate: await readFile(path.join(keys, `${name}.pem`), 'utf8') }),
       },
       now: () => NOW,
     });

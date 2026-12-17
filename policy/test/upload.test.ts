@@ -9,6 +9,7 @@ import { DOMParser, type Element } from '@xmldom/xmldom';
 import type { FastifyInstance } from 'fastify';
 import JSZip from 'jszip';
 import { buildPolicyServer } from '../src/server.ts';
+import { bindingSigner } from './certificates.ts';
 import { verifyWithXmlsec } from './xmlsec.ts';
 
 const DEMO_SPIFS = path.join(import.meta.dirname, '..', '..', 'deploy', 'spif');
@@ -205,7 +206,7 @@ describe('uploads', () => {
     server = await buildPolicyServer({
       spifDirectory: DEMO_SPIFS,
       labelMappingFile: DEMO_LABEL_MAPPING,
-      bindingSignature: { secret: SECRET, signer: { privateKey: await readFile(path.join(keys, 'signer.key'), 'utf8'), certificate } },
+      bindingSignature: { secret: SECRET, signer: bindingSigner({ privateKey: await readFile(path.join(keys, 'signer.key'), 'utf8'), certificate }) },
       now: () => new Date('2026-09-29T08:00:00.000Z'),
     });
   });
@@ -760,7 +761,7 @@ describe('uploads', () => {
     it('reads no sensitivity label without a label mapping', async () => {
       const unmapped = await buildPolicyServer({
         spifDirectory: DEMO_SPIFS,
-        bindingSignature: { secret: SECRET, signer: { privateKey: await readFile(path.join(keys, 'signer.key'), 'utf8'), certificate } },
+        bindingSignature: { secret: SECRET, signer: bindingSigner({ privateKey: await readFile(path.join(keys, 'signer.key'), 'utf8'), certificate }) },
       });
       try {
         const docx = await withLabelMetadata(await minimalDocx(), { properties: wordLabelProperties(SENSITIVITY_LABELS.nato, DEMO_TENANT, 2), labelList: null });
@@ -785,7 +786,7 @@ describe('uploads', () => {
       const several = await buildPolicyServer({
         spifDirectory: DEMO_SPIFS,
         labelMappingFile: mappingFile,
-        bindingSignature: { secret: SECRET, signer: { privateKey: await readFile(path.join(keys, 'signer.key'), 'utf8'), certificate } },
+        bindingSignature: { secret: SECRET, signer: bindingSigner({ privateKey: await readFile(path.join(keys, 'signer.key'), 'utf8'), certificate }) },
       });
       try {
         const readUnder = async (properties: string): Promise<unknown> => {

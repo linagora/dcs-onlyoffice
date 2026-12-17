@@ -1,6 +1,8 @@
 import { PostgresClearanceStore } from './directory/store.ts';
+import { labelAuthorityKey } from './label-authority-token.ts';
 import { isRollupRule, ROLLUP_RULES } from './rollup.ts';
 import { buildPolicyServer, type PolicyServerOptions } from './server.ts';
+import { tokenSigner } from './token-signer.ts';
 
 const rollupRule = process.env.ROLLUP_RULE ?? 'clear-parts';
 if (!isRollupRule(rollupRule)) {
@@ -49,19 +51,22 @@ if (directoryHost !== '') {
   }
 }
 
-// Without its key, its certificate and the secret it shares with the portal,
-// the service signs no binding. The key, the certificate, the certificates of
-// the authorities trusted to issue signing certificates, their revocation
-// lists and the previous signing certificates are base64-encoded PEM, which
-// keeps each on one line of deploy/.env; the last three may hold several.
-// Without authorities, the signing certificate alone is trusted.
-const signingKey = process.env.BINDING_SIGNING_KEY ?? '';
-const signingCertificate = process.env.BINDING_SIGNING_CERTIFICATE ?? '';
+// The service signs bindings with the label authority's key, which a PKCS#11
+// token keeps with its certificate, never a setting (ADR 0012). Without the
+// token's library, or the secret the service shares with the portal, it signs
+// no binding; a token it cannot open, or that holds no such key and
+// certificate, stops it from starting. The certificates of the authorities
+// trusted to issue signing certificates, their revocation lists and the
+// previous signing certificates are base64-encoded PEM, which keeps each on
+// one line of deploy/.env, and may hold several. Without authorities, the
+// signing certificate alone is trusted.
+const pkcs11Module = process.env.PKCS11_MODULE ?? '';
 const signatureSecret = process.env.BINDING_SIGNATURE_SECRET ?? '';
-if (signingKey !== '' && signingCertificate !== '' && signatureSecret !== '') {
+if (pkcs11Module !== '' && signatureSecret !== '') {
+  const { token, keyLabel } = labelAuthorityKey(process.env);
   options.bindingSignature = {
     secret: signatureSecret,
-    signer: { privateKey: decodedPem(signingKey), certificate: decodedPem(signingCertificate) },
+    signer: tokenSigner(token, keyLabel),
     trustAnchors: decodedPem(process.env.BINDING_TRUST_ANCHORS ?? ''),
     revocationLists: decodedPem(process.env.BINDING_REVOCATION_LISTS ?? ''),
     previousCertificates: decodedPem(process.env.BINDING_PREVIOUS_CERTIFICATES ?? ''),

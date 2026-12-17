@@ -2,10 +2,12 @@
 # Creates deploy/.env from deploy/.env.example with freshly generated secrets.
 # On an existing deploy/.env, sets the secrets that are missing or empty, such
 # as those an upgrade introduces, and changes nothing else: other new settings
-# have defaults in the Compose file. The self-signed demo signing key of
-# earlier versions gives way to a key that a demo certificate authority
-# certifies; a demo signing key emptied alone gives way to a new one, and the
-# certificate it replaces joins the previous signing certificates.
+# have defaults in the Compose file. A deploy/.env that trusts no certificate
+# authority gets a demo one, which certifies the key the label authority's
+# token generates. The signing key that earlier versions kept in deploy/.env
+# goes, since the token generates and keeps the key (ADR 0012): the
+# certificate of the key that goes joins the previous signing certificates,
+# which still check what it signed.
 set -eu
 umask 077
 
@@ -13,11 +15,9 @@ DEPLOY_DIR=$(cd "$(dirname "$0")/.." && pwd)
 ENV_FILE="$DEPLOY_DIR/.env"
 EXAMPLE="$DEPLOY_DIR/.env.example"
 
-SECRETS="ONLYOFFICE_JWT_SECRET OIDC_CLIENT_SECRET OPENTDF_DB_PASSWORD OPENTDF_PLATFORM_DB_PASSWORD DIRECTORY_DB_PASSWORD DIRECTORY_READER_PASSWORD JOURNAL_DB_PASSWORD OPENTDF_PROVISIONER_CLIENT_SECRET DIRECTORY_ADMINISTRATION_SECRET OPENTDF_KAS_ROOT_KEY BINDING_SIGNATURE_SECRET"
-# The settings of the demo key that signs document label bindings and of its
-# certificate, set together; with those of the demo authority that issues the
-# certificate, when deploy/.env has none.
-SIGNER_SETTINGS="BINDING_SIGNING_KEY BINDING_SIGNING_CERTIFICATE"
+SECRETS="ONLYOFFICE_JWT_SECRET OIDC_CLIENT_SECRET OPENTDF_DB_PASSWORD OPENTDF_PLATFORM_DB_PASSWORD DIRECTORY_DB_PASSWORD DIRECTORY_READER_PASSWORD JOURNAL_DB_PASSWORD OPENTDF_PROVISIONER_CLIENT_SECRET DIRECTORY_ADMINISTRATION_SECRET OPENTDF_KAS_ROOT_KEY BINDING_SIGNATURE_SECRET PKCS11_PIN PKCS11_SO_PIN"
+# The settings of the demo authority that certifies the label authority's
+# key, when deploy/.env trusts no authority.
 AUTHORITY_SETTINGS="BINDING_TRUST_ANCHORS BINDING_AUTHORITY_KEY"
 
 # Where the keys and certificates are generated.
@@ -28,11 +28,6 @@ cat > "$KEY_DIR/extensions.cnf" << 'EXTENSIONS'
 basicConstraints = critical, CA:TRUE
 keyUsage = critical, keyCertSign, cRLSign
 subjectKeyIdentifier = hash
-[ signer ]
-basicConstraints = critical, CA:FALSE
-keyUsage = critical, digitalSignature
-subjectKeyIdentifier = hash
-authorityKeyIdentifier = keyid
 EXTENSIONS
 
 # OpenSSL reports on each certificate it signs: shown only when it fails.
@@ -58,36 +53,18 @@ decoded() {
   value_of "$1" | openssl base64 -d -A
 }
 
-# The certificate of the demo authority whose key deploy/.env holds: the
-# first of its trust anchors.
-demo_authority_certificate() {
-  decoded BINDING_TRUST_ANCHORS | openssl x509
-}
-
 # A generated key or certificate, base64-encoded to fit on one line.
 encoded() {
   openssl base64 -A < "$KEY_DIR/$1"
 }
 
-# A new demo signing key, ECDSA P-256 as ADatP-4778.2 requires, and its
-# certificate, which the demo authority issues: deploy/.env's, whose
-# certificate is the first trust anchor, else a new one. Generated before
-# deploy/.env is written, so that a failure leaves it unchanged.
-new_signer() {
-  if [ -e "$ENV_FILE" ] && is_set BINDING_AUTHORITY_KEY; then
-    decoded BINDING_AUTHORITY_KEY > "$KEY_DIR/authority.key"
-    demo_authority_certificate > "$KEY_DIR/authority.pem"
-  else
-    openssl ecparam -name prime256v1 -genkey -noout -out "$KEY_DIR/authority.key"
-    openssl req -new -key "$KEY_DIR/authority.key" -subj "/CN=DCS ONLYOFFICE demo signing authority" -out "$KEY_DIR/authority.csr"
-    quietly openssl x509 -req -in "$KEY_DIR/authority.csr" -signkey "$KEY_DIR/authority.key" -days 3650 -sha256 \
-      -extfile "$KEY_DIR/extensions.cnf" -extensions authority -out "$KEY_DIR/authority.pem"
-  fi
-  openssl ecparam -name prime256v1 -genkey -noout -out "$KEY_DIR/key.pem"
-  openssl req -new -key "$KEY_DIR/key.pem" -subj "/CN=DCS ONLYOFFICE demo binding signer" -out "$KEY_DIR/signer.csr"
-  quietly openssl x509 -req -in "$KEY_DIR/signer.csr" -CA "$KEY_DIR/authority.pem" -CAkey "$KEY_DIR/authority.key" \
-    -set_serial "0x$(openssl rand -hex 16)" -days 3650 -sha256 -extfile "$KEY_DIR/extensions.cnf" -extensions signer \
-    -out "$KEY_DIR/certificate.pem"
+# A new demo certificate authority, ECDSA P-256, generated before deploy/.env
+# is written, so that a failure leaves it unchanged.
+new_authority() {
+  openssl ecparam -name prime256v1 -genkey -noout -out "$KEY_DIR/authority.key"
+  openssl req -new -key "$KEY_DIR/authority.key" -subj "/CN=DCS ONLYOFFICE demo signing authority" -out "$KEY_DIR/authority.csr"
+  quietly openssl x509 -req -in "$KEY_DIR/authority.csr" -signkey "$KEY_DIR/authority.key" -days 3650 -sha256 \
+    -extfile "$KEY_DIR/extensions.cnf" -extensions authority -out "$KEY_DIR/authority.pem"
 }
 
 # A line of .env.example, with a fresh value when it is an empty secret.
@@ -97,12 +74,8 @@ with_secret() {
       printf '%s%s\n' "$1" "$(openssl rand -hex 24)" ;;
     ONLYOFFICE_JWT_SECRET= | OIDC_CLIENT_SECRET= | OPENTDF_PLATFORM_DB_PASSWORD= | DIRECTORY_DB_PASSWORD= | \
       DIRECTORY_READER_PASSWORD= | JOURNAL_DB_PASSWORD= | OPENTDF_PROVISIONER_CLIENT_SECRET= | DIRECTORY_ADMINISTRATION_SECRET= | \
-      OPENTDF_KAS_ROOT_KEY= | BINDING_SIGNATURE_SECRET=)
+      OPENTDF_KAS_ROOT_KEY= | BINDING_SIGNATURE_SECRET= | PKCS11_PIN= | PKCS11_SO_PIN=)
       printf '%s%s\n' "$1" "$(openssl rand -hex 32)" ;;
-    BINDING_SIGNING_KEY=)
-      printf '%s%s\n' "$1" "$(encoded key.pem)" ;;
-    BINDING_SIGNING_CERTIFICATE=)
-      printf '%s%s\n' "$1" "$(encoded certificate.pem)" ;;
     BINDING_TRUST_ANCHORS=)
       printf '%s%s\n' "$1" "$(encoded authority.pem)" ;;
     BINDING_AUTHORITY_KEY=)
@@ -122,7 +95,7 @@ require_openssl() {
 
 if [ ! -e "$ENV_FILE" ]; then
   require_openssl
-  new_signer
+  new_authority
   while IFS= read -r line || [ -n "$line" ]; do
     with_secret "$line"
   done < "$EXAMPLE" > "$ENV_FILE"
@@ -130,47 +103,11 @@ if [ ! -e "$ENV_FILE" ]; then
   exit 0
 fi
 
-key_set=false
-certificate_set=false
-is_set BINDING_SIGNING_KEY && key_set=true
-is_set BINDING_SIGNING_CERTIFICATE && certificate_set=true
-# A certificate generated now would not match the key.
-if [ "$key_set" = true ] && [ "$certificate_set" = false ]; then
-  echo "$ENV_FILE sets BINDING_SIGNING_KEY without its certificate, BINDING_SIGNING_CERTIFICATE: set it, or empty both for a new demo pair" >&2
-  exit 1
-fi
 anchors_set=false
 is_set BINDING_TRUST_ANCHORS && anchors_set=true
 if is_set BINDING_AUTHORITY_KEY && [ "$anchors_set" = false ]; then
   echo "$ENV_FILE sets BINDING_AUTHORITY_KEY without its certificate, the first of BINDING_TRUST_ANCHORS: set it, or empty both" >&2
   exit 1
-fi
-if [ "$key_set" = false ] && [ "$anchors_set" = true ] && ! is_set BINDING_AUTHORITY_KEY; then
-  echo "$ENV_FILE trusts the authorities of BINDING_TRUST_ANCHORS, whose keys it does not hold: set BINDING_SIGNING_KEY and BINDING_SIGNING_CERTIFICATE to a key and a certificate that one of them issued" >&2
-  exit 1
-fi
-
-# Whether the demo authority issued the signing certificate, whatever its
-# validity, as the policy service checks the previous signing certificates.
-# LibreSSL does not know -no_check_time: there, a certificate past its
-# validity counts as one that the demo authority did not issue.
-demo_authority_issued_signing_certificate() {
-  is_set BINDING_AUTHORITY_KEY || return 1
-  demo_authority_certificate > "$KEY_DIR/authority.pem"
-  decoded BINDING_SIGNING_CERTIFICATE > "$KEY_DIR/signing.pem"
-  openssl verify -no_check_time -CAfile "$KEY_DIR/authority.pem" "$KEY_DIR/signing.pem" > /dev/null 2>&1 ||
-    openssl verify -CAfile "$KEY_DIR/authority.pem" "$KEY_DIR/signing.pem" > /dev/null 2>&1
-}
-
-# A signing certificate whose key was emptied gives way to a new demo pair
-# when the demo authority issued it: a deployment that signs with a key its
-# own PKI certifies sets both settings itself.
-if [ "$key_set" = false ] && [ "$certificate_set" = true ]; then
-  require_openssl
-  if ! demo_authority_issued_signing_certificate; then
-    echo "$ENV_FILE sets BINDING_SIGNING_CERTIFICATE without its key, BINDING_SIGNING_KEY, and holds no demo authority that issued it: set the key, or empty both for a new demo pair" >&2
-    exit 1
-  fi
 fi
 
 # Whether deploy/.env signs with the self-signed demo certificate that this
@@ -188,35 +125,43 @@ for name in $SECRETS; do
     missing="$missing $name"
   fi
 done
-# What becomes of the demo signing key: kept; new, when neither it nor its
-# certificate is set, with the demo authority when there is none yet;
-# renewed, when the key alone was emptied, its certificate joining the
-# previous signing certificates, which still check the portion label
-# bindings it signed; or upgraded, when the self-signed demo key of earlier
-# versions gives way to a key that a new demo authority certifies, its
-# certificate not kept: no authority issued it.
-signer=kept
-if [ "$key_set" = false ] && [ "$certificate_set" = true ]; then
-  signer=renewed
-  missing="$missing BINDING_SIGNING_KEY"
-elif [ "$key_set" = false ]; then
-  signer=new
-  missing="$missing $SIGNER_SETTINGS"
-  [ "$anchors_set" = true ] || missing="$missing $AUTHORITY_SETTINGS"
-elif [ "$anchors_set" = false ] && signs_with_self_signed_demo_certificate; then
-  signer=upgraded
+# Earlier versions kept the label authority's key in deploy/.env, with its
+# certificate in BINDING_SIGNING_CERTIFICATE, which now gives the token's
+# key the certificate that the deployment's own authority issued.
+migrated=false
+is_set BINDING_SIGNING_KEY && migrated=true
+# Whether deploy/.env gives a certificate that an authority issued: not the
+# self-signed demo one of the first versions, which no authority issued. The
+# certificate of a key that goes then joins the previous signing
+# certificates, which still check what that key signed.
+issued_certificate=false
+if is_set BINDING_SIGNING_CERTIFICATE; then
+  issued_certificate=true
+  if [ "$migrated" = true ]; then
+    require_openssl
+    if signs_with_self_signed_demo_certificate; then
+      issued_certificate=false
+    fi
+  fi
+fi
+# A demo authority, which certifies the token's key, comes with a deploy/.env
+# that trusts none, unless the deployment's own authority issued its
+# certificate.
+if [ "$anchors_set" = false ] && [ "$issued_certificate" = false ]; then
   missing="$missing $AUTHORITY_SETTINGS"
 fi
 
-# A line of deploy/.env, with a fresh value when it is a missing secret or
-# a setting of the demo signing key that changes, and the previous signing
-# certificates with the one that a renewed key replaces.
+# A line of deploy/.env: none for the key that earlier versions kept, and no
+# value for its certificate, which joins the previous signing certificates
+# when an authority issued it; a fresh value for a missing secret.
 filled() {
-  case "$signer:$1" in
-    renewed:BINDING_SIGNING_CERTIFICATE=* | upgraded:BINDING_SIGNING_KEY=* | upgraded:BINDING_SIGNING_CERTIFICATE=*)
-      with_secret "${1%%=*}="
+  case "$migrated:$issued_certificate:$1" in
+    true:*:BINDING_SIGNING_KEY=*)
       return ;;
-    renewed:BINDING_PREVIOUS_CERTIFICATES=*)
+    true:*:BINDING_SIGNING_CERTIFICATE=*)
+      printf 'BINDING_SIGNING_CERTIFICATE=\n'
+      return ;;
+    true:true:BINDING_PREVIOUS_CERTIFICATES=*)
       printf 'BINDING_PREVIOUS_CERTIFICATES=%s\n' "$(encoded previous.pem)"
       return ;;
   esac
@@ -231,13 +176,13 @@ filled() {
   printf '%s\n' "$1"
 }
 
-if [ -n "$missing" ]; then
+if [ -n "$missing" ] || [ "$migrated" = true ]; then
   require_openssl
-  if [ "$signer" != kept ]; then
-    new_signer
-  fi
-  # The previous signing certificates, then the one the renewed key replaces.
-  if [ "$signer" = renewed ]; then
+  case " $missing " in
+    *" BINDING_AUTHORITY_KEY "*) new_authority ;;
+  esac
+  # The previous signing certificates, then the one of the key that goes.
+  if [ "$migrated" = true ] && [ "$issued_certificate" = true ]; then
     {
       decoded BINDING_PREVIOUS_CERTIFICATES
       decoded BINDING_SIGNING_CERTIFICATE
@@ -253,7 +198,7 @@ if [ -n "$missing" ]; then
     done
     # A deploy/.env written before previous signing certificates existed has
     # no line for them.
-    if [ "$signer" = renewed ] && ! grep -q "^BINDING_PREVIOUS_CERTIFICATES=" "$ENV_FILE"; then
+    if [ "$migrated" = true ] && [ "$issued_certificate" = true ] && ! grep -q "^BINDING_PREVIOUS_CERTIFICATES=" "$ENV_FILE"; then
       printf 'BINDING_PREVIOUS_CERTIFICATES=%s\n' "$(encoded previous.pem)"
     fi
   } > "$ENV_FILE.new"
@@ -265,13 +210,12 @@ for name in $missing; do
   count=$((count + 1))
 done
 echo "$ENV_FILE had $count missing secret(s)"
-case "$signer" in
-  renewed)
-    echo "replaced BINDING_SIGNING_CERTIFICATE, whose key was emptied, with the new key's, and added it to BINDING_PREVIOUS_CERTIFICATES: restart the policy service, and the portions sealed before still open without a warning" ;;
-  upgraded)
-    echo "replaced BINDING_SIGNING_KEY and BINDING_SIGNING_CERTIFICATE, the demo's self-signed pair, with a key that the new demo authority certifies: files signed with the previous key are logged until their next save" ;;
-  kept)
-    if [ "$anchors_set" = false ]; then
-      echo "BINDING_TRUST_ANCHORS is empty: the policy service trusts its signing certificate alone, and would log the files signed with it after a change of key. To have a demo authority certify the key instead, empty BINDING_SIGNING_KEY and BINDING_SIGNING_CERTIFICATE, then run this command again"
-    fi ;;
-esac
+if [ "$migrated" = true ]; then
+  echo "removed BINDING_SIGNING_KEY, the key that earlier versions kept here, and emptied BINDING_SIGNING_CERTIFICATE: the label authority's token generates a new key when the stack starts"
+  if [ "$issued_certificate" = true ]; then
+    echo "added the certificate of the key removed to BINDING_PREVIOUS_CERTIFICATES: the portions sealed before still open without a warning"
+  fi
+  if ! is_set BINDING_AUTHORITY_KEY; then
+    echo "$ENV_FILE holds no demo authority to certify the token's new key: the stack starts once you give its certificate. Run docker compose run --rm label-authority-token, which names the public key to certify, have your authority certify it, then set BINDING_SIGNING_CERTIFICATE to the certificate, base64-encoded"
+  fi
+fi

@@ -95,6 +95,10 @@ _Avoid_: assertion label, inner label
 The policy service, as the signer of labels' bindings: a document label's binding to the package parts, and to each sealed copy of the document; and each bound label's binding to its envelope, which it signs for an originator who names themselves in the label and whose clearance allows it.
 _Avoid_: label signer, trusted labeller, authority (alone, which names a certificate authority)
 
+**Label authority's token**:
+The PKCS#11 token that keeps the label authority's key, which never leaves it, with the key's certificate beside it under the same key label: SoftHSM's in the stack, a hardware security module's or a smart card's where a deployment has one.
+_Avoid_: HSM (which names hardware only), keystore
+
 **Base label**:
 The label an author gives to the document's unprotected content. It decides who may open the document; anyone may raise it, but only an administrator whose clearance allows it may lower it. A document without one counts as the least restrictive label.
 

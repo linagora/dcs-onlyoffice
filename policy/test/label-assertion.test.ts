@@ -6,10 +6,9 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { after, before, describe, it } from 'node:test';
 import type { FastifyInstance } from 'fastify';
-import type { BindingSigner } from '../src/binding-signature.ts';
 import { buildPolicyServer } from '../src/server.ts';
 import { type Assertion, LABEL_SCHEMA, signingInputOf } from './assertion-signing-input.ts';
-import { type Authority, authority, DAY_MS, issued, NOW, revocationList, type Signer } from './certificates.ts';
+import { type Authority, authority, bindingSigner, DAY_MS, issued, NOW, type PemSigner, revocationList, type Signer } from './certificates.ts';
 import { MemoryClearanceStore } from './clearance-store.ts';
 
 const DEMO_SPIFS = path.join(import.meta.dirname, '..', '..', 'deploy', 'spif');
@@ -83,11 +82,11 @@ describe('the signature of portion label assertions', () => {
   // A policy service that signs bindings with that key and certificate, given
   // these other binding settings, and that writes its log lines to `logLines`
   // when given them.
-  async function policyService(signer: BindingSigner, settings: BindingSettings = {}, logLines: string[] | null = null): Promise<FastifyInstance> {
+  async function policyService(signer: PemSigner, settings: BindingSettings = {}, logLines: string[] | null = null): Promise<FastifyInstance> {
     return buildPolicyServer({
       spifDirectory: DEMO_SPIFS,
       clearanceDirectory: { store: new MemoryClearanceStore(), seedFolder: DEMO_SEEDS },
-      bindingSignature: { secret: SECRET, signer, ...settings },
+      bindingSignature: { secret: SECRET, signer: bindingSigner(signer), ...settings },
       now: () => NOW,
       logger: logLines === null ? false : { stream: { write: (line) => logLines.push(line) } },
     });

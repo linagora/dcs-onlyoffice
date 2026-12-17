@@ -1,4 +1,4 @@
-import { type BinaryLike, createHash, createPrivateKey, createPublicKey, type KeyLike, KeyObject, sign, verify, X509Certificate } from 'node:crypto';
+import { type BinaryLike, createHash, createPublicKey, type KeyLike, KeyObject, verify, X509Certificate } from 'node:crypto';
 import type { Element } from '@xmldom/xmldom';
 import { type HashAlgorithm, type SignatureAlgorithm, SignedXml } from 'xml-crypto';
 import { escapeXml } from './adatp4774.ts';
@@ -43,10 +43,22 @@ export type BindingVerification =
   | { status: 'altered'; reason: AlterationReason; changedParts: string[] }
   | { status: 'unsigned' };
 
-// The key and certificate the policy service signs bindings with, as PEM.
+// The key the policy service signs bindings with, wherever it is kept, and
+// the certificate, as PEM, that says whose key it is. It signs with ECDSA over
+// the SHA-256 digest of what it is given, and gives r and s concatenated, as
+// both XML Signature 1.1 (section 6.4.3) and JWS (RFC 7518, section 3.4)
+// carry them. It throws SignerUnavailable when its key cannot sign.
 export interface BindingSigner {
-  privateKey: string;
   certificate: string;
+  sign(data: Uint8Array): Uint8Array;
+}
+
+// Why a signer could not sign, as when its token is out of reach: the policy
+// service answers that it is unavailable, and the portal stores the save
+// unsigned and logs it (ADR 0012).
+export class SignerUnavailable extends Error {
+  // Fastify answers a request that ends with this error with this status.
+  readonly statusCode = 503;
 }
 
 // Who signs a binding, when, and for which document: the one the portal
@@ -82,11 +94,11 @@ class Sha384 implements HashAlgorithm {
 }
 
 // XML Signature 1.1 section 6.4.3: an ECDSA signature value is r and s
-// concatenated, not the DER structure OpenSSL gives by default.
+// concatenated, not the DER structure OpenSSL gives by default. Only a
+// binding signer signs, with the algorithm ecdsaSha256With gives.
 class EcdsaSha256 implements SignatureAlgorithm {
-  getSignature(signedInfo: BinaryLike, privateKey: KeyLike): string {
-    const key = privateKey instanceof KeyObject ? privateKey : createPrivateKey(privateKey);
-    return sign('sha256', Buffer.from(signedInfoBytes(signedInfo)), { key, dsaEncoding: 'ieee-p1363' }).toString('base64');
+  getSignature(_signedInfo: BinaryLike): string {
+    throw new Error('Bindings are signed by a binding signer only');
   }
 
   verifySignature(material: string, key: KeyLike, signatureValue: string): boolean {
@@ -97,6 +109,17 @@ class EcdsaSha256 implements SignatureAlgorithm {
   getAlgorithmName(): string {
     return ECDSA_SHA256;
   }
+}
+
+// The signature algorithm with which xml-crypto has the signer sign: xml-crypto
+// creates the algorithm itself, and hands it the private key, which the
+// signer keeps instead.
+function ecdsaSha256With(signer: BindingSigner): new () => SignatureAlgorithm {
+  return class extends EcdsaSha256 {
+    override getSignature(signedInfo: BinaryLike): string {
+      return Buffer.from(signer.sign(signedInfoBytes(signedInfo))).toString('base64');
+    }
+  };
 }
 
 // The SHA-384 digest, in base64, of an XML text or of a package part.
@@ -130,7 +153,10 @@ export function signedDocumentBinding(
     ([name, bytes]) => `<Reference URI="${escapeXml(packUri(name))}"><DigestMethod Algorithm="${SHA384}"/><DigestValue>${sha384(bytes)}</DigestValue></Reference>`,
   );
   const signature = new SignedXml({
-    privateKey: signer.privateKey,
+    // xml-crypto signs only once given a private key, which it hands to the
+    // signature algorithm; the signer's algorithm signs with the key the
+    // signer keeps, and ignores this one.
+    privateKey: Buffer.alloc(0),
     publicCert: signer.certificate,
     signatureAlgorithm: ECDSA_SHA256,
     canonicalizationAlgorithm: EXCLUSIVE_C14N,
@@ -149,7 +175,7 @@ export function signedDocumentBinding(
     ],
   });
   signature.HashAlgorithms[SHA384] = Sha384;
-  signature.SignatureAlgorithms[ECDSA_SHA256] = EcdsaSha256;
+  signature.SignatureAlgorithms[ECDSA_SHA256] = ecdsaSha256With(signer);
   signature.addReference({
     xpath: `//*[local-name(.)='MetadataBinding' and namespace-uri(.)='${BINDING_NAMESPACE}']`,
     transforms: [EXCLUSIVE_C14N],

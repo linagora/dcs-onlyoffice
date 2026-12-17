@@ -47,6 +47,18 @@ https://tdf.{{ include "dcs.domain" . }}/kas
       {{- end }}
 {{- end }}
 
+{{/* The label authority's token, for the policy service and the init container that readies it (ADR 0012): SoftHSM's unless another module is named. */}}
+{{- define "dcs.labelAuthorityTokenEnv" -}}
+{{- $token := .Values.policy.labelAuthorityToken -}}
+- name: PKCS11_MODULE
+  value: {{ $token.module | default "/usr/lib/softhsm/libsofthsm2.so" | quote }}
+- name: PKCS11_TOKEN_LABEL
+  value: {{ $token.label | quote }}
+- name: BINDING_SIGNING_KEY_LABEL
+  value: {{ $token.keyLabel | quote }}
+{{ include "dcs.secretEnv" (dict "root" . "env" "PKCS11_PIN") }}
+{{- end }}
+
 {{/* Node selection and pull secrets of a pod, on the nodes of scheduling.nodeSelector. */}}
 {{- define "dcs.podScheduling" -}}
 {{- include "dcs.podSchedulingOn" (dict "root" . "nodeSelector" .Values.scheduling.nodeSelector) }}

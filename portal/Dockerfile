@@ -6,7 +6,10 @@ WORKDIR /repo
 COPY pnpm-lock.yaml pnpm-workspace.yaml package.json ./
 # The lockfile resolves the web SDK to the vendored build.
 COPY plugin/vendor plugin/vendor
-RUN pnpm fetch
+# Without running the packages' scripts, which would build the policy
+# service's native PKCS#11 module, which neither the portal nor the plugin
+# needs, with tools this image lacks.
+RUN npm_config_ignore_scripts=true pnpm fetch
 
 FROM base AS plugin
 COPY . .

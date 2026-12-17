@@ -3,7 +3,7 @@ import type JSZip from 'jszip';
 import { LABEL_NAMESPACE } from './adatp4774.ts';
 import type { BindingSigner, ServedDocument } from './binding-signature.ts';
 import { hasExactly, readField, readTextField } from './guards.ts';
-import { decodedBase64url, es256PrivateKey, es256Signature, parsedJson, signingInputRefusal } from './label-assertion.ts';
+import { decodedBase64url, es256Signature, es256Signer, parsedJson, signingInputRefusal } from './label-assertion.ts';
 import { bindingLabelXml, bindingVerdict, packageOf, readPackageLabels, servedDocumentOf } from './package-signing.ts';
 import { labelInformationPartOf } from './sensitivity-label.ts';
 import type { SignatureTrust } from './signature-trust.ts';
@@ -62,7 +62,7 @@ const UNVERIFIED_REASONS = { unsigned: 'The binding holds no signature', unlabel
 // the one that binds it. Only the portal holds the secret: no browser has a
 // label signed this way. The body parser comes from acceptPackages.
 export function registerSealedCopies(app: FastifyInstance, options: SealedCopyOptions): void {
-  const privateKey = es256PrivateKey(options.signer);
+  const signer = es256Signer(options.signer);
 
   app.post('/sealed-copies/label', async (request, reply) => {
     const received = await storedFileOf(request, options.secret);
@@ -93,7 +93,7 @@ export function registerSealedCopies(app: FastifyInstance, options: SealedCopyOp
     if (refusal !== null) {
       return reply.code(refusal.status).send({ error: refusal.error });
     }
-    return { signature: es256Signature(privateKey, signing.signingInput) };
+    return { signature: es256Signature(signer, signing.signingInput) };
   });
 }
 
