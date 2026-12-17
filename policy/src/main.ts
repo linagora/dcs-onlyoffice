@@ -19,6 +19,9 @@ const options: PolicyServerOptions = {
   rollupRule,
   markingLanguage: process.env.MARKING_LANGUAGE ?? 'fr',
   portionLockLeaseMs: portionLockLeaseSeconds * 1000,
+  // ALGORITHMS, the algorithm setting, is JSON; empty, Version 2's tables
+  // hold.
+  algorithms: process.env.ALGORITHMS ?? '',
   logger: true,
 };
 // Without a label mapping, stored documents get no sensitivity label.

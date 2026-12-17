@@ -238,6 +238,26 @@ test('a file signed with a certificate the platform does not trust is logged, wh
   });
 });
 
+test('a file signed with an algorithm that the algorithm setting no longer accepts is logged, when it is served, with that reason, and still opens', async ({ page }) => {
+  // The label authority signs with SHA-512 digests, which Version 2 makes
+  // optional; the deployment then accepts its mandatory digest alone.
+  let documentId = '';
+  await withPolicySettings({ ALGORITHMS: JSON.stringify({ bindingSignatures: { signWith: { digest: 'sha512' } } }) }, async () => {
+    documentId = await uploadedSignedDocument(page);
+  });
+
+  await withPolicySettings({ ALGORITHMS: JSON.stringify({ bindingSignatures: { accept: { digests: ['sha384'] } } }) }, async () => {
+    const since = new Date();
+    await openDocument(page, documentId);
+
+    await expect(pluginPanel(page).getByTestId('document-label-marking')).toHaveText(DIFFUSION_RESTREINTE);
+    await expect
+      .poll(() => documentLogEntries(since, 'Stored file signature not trusted', documentId))
+      .toContainEqual(expect.objectContaining({ servedTo: 'document-server', reason: 'A digest algorithm is not accepted' }));
+    expect(documentLogEntries(since, 'Stored file no longer matches its signature', documentId)).toEqual([]);
+  });
+});
+
 test('a file whose certificate status no fresh revocation list gives is logged, when it is served, with the certificate and the reason, and still opens', async ({ page }) => {
   const documentId = await uploadedSignedDocument(page);
 

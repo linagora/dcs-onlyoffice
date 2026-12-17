@@ -21,17 +21,21 @@ export interface DemoAuthority {
   certificate: string;
 }
 
-// The curves of the label authority's keys (ADR 0013): P-384, whose key signs
-// document label bindings with ECDSA and SHA-384, and P-256, whose key signs
-// bound labels with ES256.
-export type Curve = 'P-256' | 'P-384';
+// The curves of the label authority's keys (ADR 0013): the key that signs
+// document label bindings is on the curve its signing algorithm pairs with,
+// P-384 for ecdsa-sha384 by default, P-256 for ecdsa-sha256, P-521 for
+// ecdsa-sha512; the key that signs bound labels with ES256 is on P-256.
+export type Curve = 'P-256' | 'P-384' | 'P-521';
 
 // A curve as CKA_EC_PARAMS gives it, the DER of its object identifier, and
 // the bytes of each coordinate of its points.
 const CURVES: Readonly<Record<Curve, { parameters: Buffer; coordinateBytes: number }>> = {
   'P-256': { parameters: Buffer.from('06082a8648ce3d030107', 'hex'), coordinateBytes: 32 },
   'P-384': { parameters: Buffer.from('06052b81040022', 'hex'), coordinateBytes: 48 },
+  'P-521': { parameters: Buffer.from('06052b81040023', 'hex'), coordinateBytes: 66 },
 };
+
+const CURVE_NAMES = Object.keys(CURVES) as Curve[]; // SAFETY: the keys of the object just above
 
 // A key of the label authority that the token is to hold: the label it keeps
 // the key and its certificate under, and the setting that names that label;
@@ -138,11 +142,11 @@ function readyKeyPair(pkcs11: pkcs11js.PKCS11, session: Handle, { label, curve }
   return { privateKey, publicKey };
 }
 
-// The curve of a key pair in the token, null when it is neither P-384 nor
-// P-256.
+// The curve of a key pair in the token, null when it is none of those the
+// label authority signs with.
 function curveOf(pkcs11: pkcs11js.PKCS11, session: Handle, publicKey: Handle): Curve | null {
   const parameters = bufferAttribute(pkcs11, session, publicKey, pkcs11js.CKA_EC_PARAMS);
-  return (['P-256', 'P-384'] as const).find((curve) => CURVES[curve].parameters.equals(parameters)) ?? null;
+  return CURVE_NAMES.find((curve) => CURVES[curve].parameters.equals(parameters)) ?? null;
 }
 
 // The public key of a key pair in the token on that curve, from its point,
@@ -168,7 +172,7 @@ function keyOnAnotherCurve(pkcs11: pkcs11js.PKCS11, session: Handle, key: KeyPro
       ? ''
       : ` If that key signed bound labels, as the one key of earlier versions did, add its certificate to BINDING_PREVIOUS_CERTIFICATES, so that the portions it sealed still open without a warning:\n${kept.certificate.toString()}`;
   return new Error(
-    `The token holds under "${key.label}" a key ${held === null ? 'on neither P-384 nor P-256' : `on ${held}`}, where the key that signs ${key.signs} must be on ${key.curve}: set ${key.labelSetting} to a label the token does not hold yet.${certificate}`,
+    `The token holds under "${key.label}" a key ${held === null ? `on none of ${CURVE_NAMES.join(', ')}` : `on ${held}`}, where the key that signs ${key.signs} must be on ${key.curve}: set ${key.labelSetting} to a label the token does not hold yet.${certificate}`,
   );
 }
 

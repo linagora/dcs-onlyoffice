@@ -1,8 +1,7 @@
 import type { FastifyInstance, FastifyRequest } from 'fastify';
 import type JSZip from 'jszip';
 import { LABEL_NAMESPACE } from './adatp4774.ts';
-import type { KeySigner, ServedDocument } from './binding-signature.ts';
-import type { SignatureTrust } from './certification-paths.ts';
+import type { BindingTrust, KeySigner, ServedDocument } from './binding-signature.ts';
 import { hasExactly, readField, readTextField } from './guards.ts';
 import { decodedBase64url, es256Signature, es256Signer, parsedJson, signingInputRefusal } from './label-assertion.ts';
 import { bindingLabelXml, bindingVerdict, packageOf, readPackageLabels, servedDocumentOf } from './package-signing.ts';
@@ -29,8 +28,8 @@ export interface SealedCopyLabel {
 export interface SealedCopyOptions {
   secret: string;
   signer: KeySigner;
-  // What a binding signature's certificate is trusted by.
-  trust: SignatureTrust;
+  // What a binding signature is trusted by.
+  trust: BindingTrust;
   // The valid label an ADatP-4774 originator label element designates, with
   // its attribute values; or why it designates none.
   labelOf: (xml: string) => { ok: true; code: string; attributes: string[] } | { ok: false; error: string };

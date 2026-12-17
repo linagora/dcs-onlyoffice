@@ -1,5 +1,8 @@
 import assert from 'node:assert/strict';
-import { readFile } from 'node:fs/promises';
+import { execFileSync, spawnSync } from 'node:child_process';
+import { generateKeyPairSync, type KeyObject, type KeyPairKeyObjectResult } from 'node:crypto';
+import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { before, describe, it } from 'node:test';
 import { DOMParser } from '@xmldom/xmldom';
@@ -10,6 +13,7 @@ import {
   type Authority,
   authority,
   bindingSigner,
+  certificateFor,
   DAY_MS,
   freshLists,
   type Issuance,
@@ -22,6 +26,16 @@ import {
   type Signer,
   unusualRevocationList,
 } from './certificates.ts';
+import {
+  PROHIBITED_SIGNATURES,
+  type ProhibitedDigest,
+  type ProhibitedSignature,
+  signedIndependently,
+  TABLE_4_SIGNATURES,
+  type Table3Digest,
+  type Table4Signature,
+} from './independent-signer.ts';
+import { verifyWithXmlsec } from './xmlsec.ts';
 
 const DEMO_SPIFS = path.join(import.meta.dirname, '..', '..', 'deploy', 'spif');
 const TEMPLATE = path.join(import.meta.dirname, '..', '..', 'deploy', 'demo', 'documents', 'exercise-northwind.docx');
@@ -76,11 +90,12 @@ describe('the trust in a binding signature', () => {
   // A policy service that signs bindings with `signer`, a P-384 key unless
   // the test says otherwise, and trusts the demo authority, whose fresh list
   // gives certificate status, unless told otherwise, on the tests' clock
-  // unless given another. Its token keeps the certificates of its keys and
-  // their chains, and the other certificates given.
+  // unless given another, under the algorithm setting given, Version 2's
+  // tables otherwise. Its token keeps the certificates of its keys and their
+  // chains, and the other certificates given.
   async function policyService(
     signer: Signer,
-    trust: { anchors?: string; revocationLists?: string; boundLabelSigner?: Signer; tokenCertificates?: string[]; statusMaxAgeMs?: number } = {},
+    trust: { anchors?: string; revocationLists?: string; boundLabelSigner?: Signer; tokenCertificates?: string[]; statusMaxAgeMs?: number; algorithms?: string } = {},
     now: () => Date = () => NOW,
   ): Promise<FastifyInstance> {
     const boundLabel = trust.boundLabelSigner ?? boundLabelSigner;
@@ -95,6 +110,7 @@ describe('the trust in a binding signature', () => {
         revocationLists: trust.revocationLists ?? demoList,
         statusMaxAgeMs: trust.statusMaxAgeMs ?? null,
       },
+      algorithms: trust.algorithms ?? '',
       now,
     });
   }
@@ -464,6 +480,273 @@ describe('the trust in a binding signature', () => {
 
   it('refuses to start with a binding signing key that ecdsa-sha384 cannot use', async () => {
     await assert.rejects(policyService(await issued(demo, '5201')), /Signing document label bindings with ecdsa-sha384 needs an EC P-384 key/);
+  });
+
+  describe('under the algorithm setting', () => {
+    // A key of each type that Table 4's algorithms sign with, ECDSA on the
+    // curve as long as its digest, and SHA-224 on P-256.
+    let keys: Record<'rsa' | 'dsa' | 'P-256' | 'P-384' | 'P-521', KeyPairKeyObjectResult>;
+
+    before(() => {
+      keys = {
+        rsa: generateKeyPairSync('rsa', { modulusLength: 2048 }),
+        dsa: generateKeyPairSync('dsa', { modulusLength: 2048, divisorLength: 256 }),
+        'P-256': generateKeyPairSync('ec', { namedCurve: 'P-256' }),
+        'P-384': generateKeyPairSync('ec', { namedCurve: 'P-384' }),
+        'P-521': generateKeyPairSync('ec', { namedCurve: 'P-521' }),
+      };
+    });
+
+    function keyFor(signature: Table4Signature | ProhibitedSignature): KeyPairKeyObjectResult {
+      const { key, hash } = { ...TABLE_4_SIGNATURES, ...PROHIBITED_SIGNATURES }[signature];
+      if (key !== 'ec') {
+        return keys[key];
+      }
+      return hash === 'sha384' ? keys['P-384'] : hash === 'sha512' ? keys['P-521'] : keys['P-256'];
+    }
+
+    // How another tool signs a stored file's binding again: with which
+    // algorithms, and which key, the one the signature algorithm's digest
+    // pairs with unless another is named.
+    interface Elsewhere {
+      signature: Table4Signature | ProhibitedSignature;
+      digest: Table3Digest | ProhibitedDigest;
+      manifestDigest?: Table3Digest | ProhibitedDigest;
+      key?: keyof typeof keys;
+    }
+
+    // A stored file whose binding another tool signed again so, with a key
+    // the demo authority certified under the serial number given.
+    async function signedElsewhere(docx: Uint8Array, serialNumber: string, { signature, digest, manifestDigest = digest, key: named }: Elsewhere): Promise<Uint8Array> {
+      const key = named === undefined ? keyFor(signature) : keys[named];
+      return signedIndependently(docx, {
+        signature,
+        digest,
+        manifestDigest,
+        key: key.privateKey,
+        certificates: [await certificateFor(demo, serialNumber, key.publicKey)],
+        signingTime: NOW,
+        documentId: 'fictional-document-7300',
+      });
+    }
+
+    // What OpenSSL's command line computes for a binding another tool signed
+    // with RIPEMD-160: whether the signature value holds over the signed
+    // info, which that tool writes canonical, and the digest of a part, for
+    // the policy service's verdict to be checked against a crypto library of
+    // its own.
+    async function ripemd160ByOpenSsl(docx: Uint8Array, publicKey: KeyObject, partName: string): Promise<{ signatureHolds: boolean; digest: string }> {
+      const bindingXml = await bindingXmlOf(docx);
+      const signedInfo = /<SignedInfo .*<\/SignedInfo>/s.exec(bindingXml)?.[0] ?? '';
+      const value = /<SignatureValue>([^<]*)<\/SignatureValue>/.exec(bindingXml)?.[1] ?? '';
+      const part = (await (await JSZip.loadAsync(docx)).file(partName)?.async('uint8array')) ?? new Uint8Array();
+      const directory = await mkdtemp(path.join(tmpdir(), 'ripemd160-'));
+      try {
+        await writeFile(path.join(directory, 'signed-info.xml'), signedInfo);
+        await writeFile(path.join(directory, 'value.bin'), Buffer.from(value, 'base64'));
+        await writeFile(path.join(directory, 'key.pem'), publicKey.export({ type: 'spki', format: 'pem' }));
+        await writeFile(path.join(directory, 'part'), part);
+        const holds = spawnSync('openssl', ['dgst', '-ripemd160', '-verify', path.join(directory, 'key.pem'), '-signature', path.join(directory, 'value.bin'), path.join(directory, 'signed-info.xml')]);
+        const digest = execFileSync('openssl', ['dgst', '-ripemd160', '-binary', path.join(directory, 'part')]).toString('base64');
+        return { signatureHolds: holds.status === 0, digest };
+      } finally {
+        await rm(directory, { recursive: true, force: true });
+      }
+    }
+
+    // The digest of a part that a binding's Manifest holds.
+    async function manifestDigestOf(docx: Uint8Array, partName: string): Promise<string> {
+      const binding = await bindingOf(docx);
+      const reference = Array.from(binding.getElementsByTagNameNS(SIGNATURE_NAMESPACE, 'Reference')).find((element) => element.getAttribute('URI') === `pack:///${partName}`);
+      return reference?.getElementsByTagNameNS(SIGNATURE_NAMESPACE, 'DigestValue')[0]?.textContent ?? '';
+    }
+
+    // The algorithm setting of a deployment that signs bindings with the
+    // algorithms of `signWith` and accepts only those of `accept`.
+    function algorithmSetting(signWith: { signature: string; digest: string }, accept: { signatures: string[]; digests: string[] }): string {
+      return JSON.stringify({ bindingSignatures: { signWith, accept } });
+    }
+
+    async function bindingXmlOf(docx: Uint8Array): Promise<string> {
+      return (await (await JSZip.loadAsync(docx)).file('customXml/item1.xml')?.async('string')) ?? '';
+    }
+
+    it('verifies by default a binding signed with each signature and digest algorithm that Version 2 lists as mandatory or optional, as xmlsec1 does', async () => {
+      const server = await policyService(await bindingKey(demo, '7300'));
+      const docx = await signedDocument(server, 'fictional-document-7300');
+      const signatures: Table4Signature[] = [
+        'rsa-sha384',
+        'ecdsa-sha384',
+        'dsa-sha256',
+        'rsa-sha224',
+        'rsa-sha256',
+        'rsa-sha512',
+        'rsa-ripemd160',
+        'ecdsa-sha224',
+        'ecdsa-sha256',
+        'ecdsa-sha512',
+      ];
+      // Each with the key its digest pairs with, then ECDSA on other curves.
+      const signings: Elsewhere[] = [
+        ...signatures.map((signature): Elsewhere => ({ signature, digest: 'sha384' })),
+        { signature: 'ecdsa-sha384', digest: 'sha256' },
+        { signature: 'ecdsa-sha384', digest: 'sha512' },
+        { signature: 'ecdsa-sha384', digest: 'ripemd160' },
+        { signature: 'ecdsa-sha256', digest: 'sha384', key: 'P-384' },
+        { signature: 'ecdsa-sha512', digest: 'sha384', key: 'P-256' },
+        { signature: 'ecdsa-sha384', digest: 'sha384', key: 'P-521' },
+      ];
+      const ripemd160 = (signing: Elsewhere) => signing.signature === 'rsa-ripemd160' || signing.digest === 'ripemd160';
+      const verdicts = [];
+      const xmlsec = [];
+      const openSsl = [];
+      for (const [index, signing] of signings.entries()) {
+        const resigned = await signedElsewhere(docx, (0x7301 + index).toString(16), signing);
+        verdicts.push(await verdictOf(server, resigned));
+        if (!ripemd160(signing)) {
+          const bindingXml = await bindingXmlOf(resigned);
+          const parts = Array.from((await bindingOf(resigned)).getElementsByTagNameNS(SIGNATURE_NAMESPACE, 'Manifest')[0]?.getElementsByTagNameNS(SIGNATURE_NAMESPACE, 'Reference') ?? []).length;
+          const verification = await verifyWithXmlsec(resigned, bindingXml, demo.pem);
+          xmlsec.push({ status: verification.status, manifest: verification.manifest === `${parts}/${parts}` && parts > 0 });
+        } else {
+          // xmlsec1 1.3 does not know RIPEMD-160: OpenSSL's command line
+          // checks what the other tool computed instead.
+          const byOpenSsl = await ripemd160ByOpenSsl(resigned, keyFor(signing.signature).publicKey, 'word/document.xml');
+          openSsl.push({
+            signatureHolds: signing.signature === 'rsa-ripemd160' ? byOpenSsl.signatureHolds : true,
+            digestMatches: signing.digest === 'ripemd160' ? byOpenSsl.digest === (await manifestDigestOf(resigned, 'word/document.xml')) : true,
+          });
+        }
+      }
+      await server.close();
+
+      assert.deepEqual(
+        verdicts,
+        signings.map(() => VALID),
+      );
+      assert.deepEqual(
+        xmlsec,
+        signings.filter((signing) => !ripemd160(signing)).map(() => ({ status: 0, manifest: true })),
+      );
+      assert.deepEqual(openSsl, [
+        { signatureHolds: true, digestMatches: true },
+        { signatureHolds: true, digestMatches: true },
+      ]);
+    });
+
+    it('does not trust a binding signed with an algorithm that the setting narrows out, in its signed info or in its Manifest, and still verifies the others', async () => {
+      const onlyEcdsaSha384 = algorithmSetting({ signature: 'ecdsa-sha384', digest: 'sha384' }, { signatures: ['ecdsa-sha384'], digests: ['sha384'] });
+      const server = await policyService(await bindingKey(demo, '7310'), { algorithms: onlyEcdsaSha384 });
+      const docx = await signedDocument(server, 'fictional-document-7300');
+      const altered = await JSZip.loadAsync(await signedElsewhere(docx, '7314', { signature: 'ecdsa-sha384', digest: 'sha384' }));
+      altered.file('word/document.xml', `${await altered.file('word/document.xml')?.async('string')}<!-- changed -->`);
+
+      const verdicts = [
+        await verdictOf(server, docx),
+        await verdictOf(server, await signedElsewhere(docx, '7313', { signature: 'ecdsa-sha384', digest: 'sha384' })),
+        await verdictOf(server, await signedElsewhere(docx, '7311', { signature: 'ecdsa-sha256', digest: 'sha384' })),
+        await verdictOf(server, await signedElsewhere(docx, '7312', { signature: 'ecdsa-sha384', digest: 'sha512' })),
+        await verdictOf(server, await signedElsewhere(docx, '7315', { signature: 'ecdsa-sha384', digest: 'sha384', manifestDigest: 'sha512' })),
+        await verdictOf(server, await altered.generateAsync({ type: 'uint8array' })),
+      ];
+      await server.close();
+
+      assert.deepEqual(verdicts, [
+        VALID,
+        VALID,
+        untrusted('The signature algorithm is not accepted'),
+        untrusted('A digest algorithm is not accepted'),
+        untrusted('A digest algorithm is not accepted'),
+        { status: 'altered', reason: 'Parts changed since signing', changedParts: ['word/document.xml'], labelInformationPart: null },
+      ]);
+    });
+
+    it('does not trust a binding signed with an algorithm that Version 2 prohibits, rather than reading it as altered', async () => {
+      const server = await policyService(await bindingKey(demo, '7340'));
+      const docx = await signedDocument(server, 'fictional-document-7300');
+      const prohibited: Elsewhere[] = [
+        { signature: 'rsa-sha1', digest: 'sha384' },
+        { signature: 'ecdsa-sha1', digest: 'sha384' },
+        { signature: 'ecdsa-sha384', digest: 'sha1' },
+        { signature: 'ecdsa-sha384', digest: 'sha224' },
+        { signature: 'ecdsa-sha384', digest: 'md5' },
+        { signature: 'ecdsa-sha384', digest: 'sha384', manifestDigest: 'sha1' },
+      ];
+      const verdicts = [];
+      for (const [index, signing] of prohibited.entries()) {
+        verdicts.push(await verdictOf(server, await signedElsewhere(docx, (0x7341 + index).toString(16), signing)));
+      }
+      await server.close();
+
+      assert.deepEqual(verdicts, [
+        untrusted('The signature algorithm is not accepted'),
+        untrusted('The signature algorithm is not accepted'),
+        untrusted('A digest algorithm is not accepted'),
+        untrusted('A digest algorithm is not accepted'),
+        untrusted('A digest algorithm is not accepted'),
+        untrusted('A digest algorithm is not accepted'),
+      ]);
+    });
+
+    it('signs bindings with the algorithms of the setting, ecdsa-sha384 and SHA-384 by default', async () => {
+      const byDefault = await policyService(await bindingKey(demo, '7320'));
+      const signedByDefault = await signedDocument(byDefault);
+      await byDefault.close();
+      const p256 = await issued(demo, '7321');
+      const withP256 = await policyService(p256, {
+        algorithms: algorithmSetting({ signature: 'ecdsa-sha256', digest: 'sha256' }, { signatures: ['ecdsa-sha256'], digests: ['sha256'] }),
+      });
+      const signedWithP256 = await signedDocument(withP256);
+      const verdict = await verdictOf(withP256, signedWithP256);
+      await withP256.close();
+      const p521 = await issued(demo, '7322', { namedCurve: 'P-521' });
+      const withP521 = await policyService(p521, {
+        algorithms: algorithmSetting({ signature: 'ecdsa-sha512', digest: 'sha512' }, { signatures: ['ecdsa-sha512'], digests: ['sha512'] }),
+      });
+      const signedWithP521 = await signedDocument(withP521);
+      await withP521.close();
+
+      const algorithmsOf = async (docx: Uint8Array) => {
+        const binding = await bindingOf(docx);
+        const digests = Array.from(binding.getElementsByTagNameNS(SIGNATURE_NAMESPACE, 'DigestMethod'), (method) => method.getAttribute('Algorithm'));
+        return { signature: await signatureMethodOf(docx), digests: [...new Set(digests)] };
+      };
+      assert.deepEqual(
+        [await algorithmsOf(signedByDefault), await algorithmsOf(signedWithP256), await algorithmsOf(signedWithP521)],
+        [
+          { signature: ECDSA_SHA384, digests: ['http://www.w3.org/2001/04/xmldsig-more#sha384'] },
+          { signature: ECDSA_SHA256, digests: ['http://www.w3.org/2001/04/xmlenc#sha256'] },
+          { signature: 'http://www.w3.org/2001/04/xmldsig-more#ecdsa-sha512', digests: ['http://www.w3.org/2001/04/xmlenc#sha512'] },
+        ],
+      );
+      assert.deepEqual(verdict, VALID);
+      assert.deepEqual(
+        [
+          (await verifyWithXmlsec(signedWithP256, await bindingXmlOf(signedWithP256), demo.pem)).status,
+          (await verifyWithXmlsec(signedWithP521, await bindingXmlOf(signedWithP521), demo.pem)).status,
+        ],
+        [0, 0],
+      );
+    });
+
+    it('refuses to start with an algorithm setting it cannot apply, saying why', async () => {
+      const key = await bindingKey(demo, '7330');
+      const accepting = { signatures: ['ecdsa-sha384', 'rsa-sha384'], digests: ['sha384'] };
+      const refusals = [
+        ['not JSON', /The algorithm setting is not JSON/],
+        ['["ecdsa-sha384"]', /The algorithm setting must be a JSON object/],
+        [JSON.stringify({ boundLabelSignatures: {} }), /The algorithm setting names a use the platform does not govern yet: "boundLabelSignatures"\. It knows bindingSignatures/],
+        [algorithmSetting({ signature: 'ecdsa-sha384', digest: 'sha384' }, { signatures: ['ecdsa-sha384', 'rsa-sha1'], digests: ['sha384'] }), /does not list as mandatory or optional: "rsa-sha1"/],
+        [algorithmSetting({ signature: 'ecdsa-sha384', digest: 'sha384' }, { signatures: ['ecdsa-sha384'], digests: ['sha384', 'sha1'] }), /does not list as mandatory or optional: "sha1"/],
+        [algorithmSetting({ signature: 'ecdsa-sha384', digest: 'sha384' }, { signatures: [], digests: ['sha384'] }), /must list at least one algorithm/],
+        [algorithmSetting({ signature: 'ecdsa-sha384', digest: 'sha512' }, accepting), /signs with sha512, which it does not accept/],
+        [algorithmSetting({ signature: 'rsa-sha384', digest: 'sha384' }, accepting), /signs document label bindings with ecdsa-sha256, ecdsa-sha384 or ecdsa-sha512, not rsa-sha384/],
+        [algorithmSetting({ signature: 'ecdsa-sha512', digest: 'sha384' }, { signatures: ['ecdsa-sha512'], digests: ['sha384'] }), /Signing document label bindings with ecdsa-sha512 needs an EC P-521 key/],
+      ] as const;
+      for (const [algorithms, refusal] of refusals) {
+        await assert.rejects(policyService(key, { algorithms }), refusal, algorithms);
+      }
+    });
   });
 
   it('takes the status of a signing certificate from a list fresh when the file is verified: unknown, with the certificate and why, when no list gives it, or none is fresh', async () => {
