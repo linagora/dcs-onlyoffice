@@ -9,6 +9,7 @@ import {
   bindingAltered,
   type BindingSigner,
   type BindingVerification,
+  ecdsaSha384Signer,
   type ServedDocument,
   signedDocumentBinding,
   verifyDocumentBinding,
@@ -78,6 +79,7 @@ export interface PackageLabels {
 // referenced, so that nothing written in it by hand gets signed. It reports a
 // label that differed, then signs.
 export function registerPackageSignatures(app: FastifyInstance, options: PackageSignatureOptions): void {
+  const signer = ecdsaSha384Signer(options.signer);
   app.post('/bindings/sign', async (request, reply) => {
     const received = await packageOf(request, options.secret);
     if (!received.ok) {
@@ -109,7 +111,7 @@ export function registerPackageSignatures(app: FastifyInstance, options: Package
     // The binding references the parts the package holds, those written just
     // now included: only the saved package tells which parts exist.
     const parts = await partsOf(zip, await bindablePartsOf(zip, binding.part));
-    const signing = { signer: options.signer, now: options.now(), documentId: headerOf(request, DOCUMENT_ID_HEADER) };
+    const signing = { signer, now: options.now(), documentId: headerOf(request, DOCUMENT_ID_HEADER) };
     return {
       signed: { part: binding.part, ...signedDocumentBinding(computed.labelXml, parts, await declaredContentTypes(zip), signing) },
       // The other parts written, which the portal stores with the binding.

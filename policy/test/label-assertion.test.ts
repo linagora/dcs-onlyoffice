@@ -8,7 +8,7 @@ import { after, before, describe, it } from 'node:test';
 import type { FastifyInstance } from 'fastify';
 import { buildPolicyServer } from '../src/server.ts';
 import { type Assertion, LABEL_SCHEMA, signingInputOf } from './assertion-signing-input.ts';
-import { type Authority, authority, bindingSigner, DAY_MS, issued, NOW, type PemSigner, revocationList, type Signer } from './certificates.ts';
+import { type Authority, authority, bindingSigner, DAY_MS, issued, NOW, type PemSigner, revocationList, type Signer, selfSigned } from './certificates.ts';
 import { MemoryClearanceStore } from './clearance-store.ts';
 
 const DEMO_SPIFS = path.join(import.meta.dirname, '..', '..', 'deploy', 'spif');
@@ -39,9 +39,11 @@ function labelAssertion(labelXml: string, format: 'xml-structured' | 'xml' = 'xm
   return { id: 'portion-label', type: 'handling', scope: 'tdo', appliesToState: 'unencrypted', statement: { format, schema: LABEL_SCHEMA, value: labelXml } };
 }
 
-// The binding settings of a policy service besides its key, its certificate
-// and its secret.
+// The binding settings of a policy service besides the key that signs bound
+// labels, its certificate and its secret: the key that signs document label
+// bindings is the tests' self-signed P-384 key unless given.
 interface BindingSettings {
+  bindingKey?: PemSigner;
   trustAnchors?: string;
   revocationLists?: string;
   previousCertificates?: string;
@@ -60,8 +62,10 @@ describe('the signature of portion label assertions', () => {
   let server: FastifyInstance;
   let keys = '';
   let certificate = '';
+  let bindingKey: PemSigner;
 
   before(async () => {
+    bindingKey = await selfSigned('Fictional binding signer', 'P-384');
     keys = await mkdtemp(path.join(tmpdir(), 'assertion-keys-'));
     for (const { name, curve } of [
       { name: 'signer', curve: 'prime256v1' },
@@ -79,14 +83,15 @@ describe('the signature of portion label assertions', () => {
     await rm(keys, { recursive: true, force: true });
   });
 
-  // A policy service that signs bindings with that key and certificate, given
-  // these other binding settings, and that writes its log lines to `logLines`
-  // when given them.
+  // A policy service that signs bound labels with that key and certificate,
+  // given these other binding settings, and that writes its log lines to
+  // `logLines` when given them.
   async function policyService(signer: PemSigner, settings: BindingSettings = {}, logLines: string[] | null = null): Promise<FastifyInstance> {
+    const { bindingKey: binding = bindingKey, ...others } = settings;
     return buildPolicyServer({
       spifDirectory: DEMO_SPIFS,
       clearanceDirectory: { store: new MemoryClearanceStore(), seedFolder: DEMO_SEEDS },
-      bindingSignature: { secret: SECRET, signer: bindingSigner(signer), ...settings },
+      bindingSignature: { secret: SECRET, signer: bindingSigner(binding), boundLabelSigner: bindingSigner(signer), ...others },
       now: () => NOW,
       logger: logLines === null ? false : { stream: { write: (line) => logLines.push(line) } },
     });
@@ -210,27 +215,32 @@ describe('the signature of portion label assertions', () => {
     assert.equal(response.statusCode, 403);
   });
 
-  it('does not start with a binding key that ES256 cannot use', async () => {
+  it('does not start with a key for bound labels that ES256 cannot use', async () => {
     await assert.rejects(signingServer('p384-signer'), /EC P-256/);
   });
 
-  describe('after a change of signing key', () => {
+  describe('after a change of the key that signs bound labels', () => {
     let demo: Authority;
     let other: Authority;
     let current: Signer;
+    // The P-384 key that signs document label bindings, which the demo
+    // authority issued too.
+    let binding: Signer;
 
     before(async () => {
       demo = await authority('Fictional demo signing authority');
       other = await authority('Fictional other authority');
       current = await issued(demo, '10');
+      binding = await issued(demo, '0f', { namedCurve: 'P-384' });
     });
 
-    // What a policy service that signs with the current certificate, which
-    // the demo authority issued, and that trusts the demo authority unless
-    // told otherwise, publishes and logs when it starts with these settings.
+    // What a policy service that signs bound labels with the current
+    // certificate, which the demo authority issued, and that trusts the demo
+    // authority unless told otherwise, publishes and logs when it starts with
+    // these settings.
     async function startedWith(settings: BindingSettings): Promise<Started> {
       const logLines: string[] = [];
-      const service = await policyService(current, { trustAnchors: demo.pem, ...settings }, logLines);
+      const service = await policyService(current, { bindingKey: binding, trustAnchors: demo.pem, ...settings }, logLines);
       try {
         const response = await service.inject({ method: 'GET', url: '/labels/assertion-keys' });
         assert.equal(response.statusCode, 200);
@@ -308,9 +318,9 @@ describe('the signature of portion label assertions', () => {
       });
     });
 
-    it('signs bindings with the current key alone', async () => {
+    it('signs bound labels with the current key alone', async () => {
       const previous = await issued(demo, '71');
-      const service = await policyService(current, { trustAnchors: demo.pem, previousCertificates: previous.certificate });
+      const service = await policyService(current, { bindingKey: binding, trustAnchors: demo.pem, previousCertificates: previous.certificate });
       const assertion = labelAssertion(await labelXmlFor(ALICE, SPECIAL_FRANCE));
       const signingInput = signingInputOf(assertion);
 

@@ -1,5 +1,5 @@
 import { PostgresClearanceStore } from './directory/store.ts';
-import { labelAuthorityKey } from './label-authority-token.ts';
+import { labelAuthorityKeys } from './label-authority-token.ts';
 import { isRollupRule, ROLLUP_RULES } from './rollup.ts';
 import { buildPolicyServer, type PolicyServerOptions } from './server.ts';
 import { tokenSigner } from './token-signer.ts';
@@ -51,22 +51,24 @@ if (directoryHost !== '') {
   }
 }
 
-// The service signs bindings with the label authority's key, which a PKCS#11
-// token keeps with its certificate, never a setting (ADR 0012). Without the
-// token's library, or the secret the service shares with the portal, it signs
-// no binding; a token it cannot open, or that holds no such key and
-// certificate, stops it from starting. The certificates of the authorities
-// trusted to issue signing certificates, their revocation lists and the
-// previous signing certificates are base64-encoded PEM, which keeps each on
-// one line of deploy/.env, and may hold several. Without authorities, the
-// signing certificate alone is trusted.
+// The service signs document label bindings and bound labels with the label
+// authority's two keys, which a PKCS#11 token keeps with their certificates,
+// never a setting (ADR 0012, ADR 0013). Without the token's library, or the
+// secret the service shares with the portal, it signs nothing; a token it
+// cannot open, or that does not hold both keys and their certificates, stops
+// it from starting. The certificates of the authorities trusted to issue
+// signing certificates, their revocation lists and the previous certificates
+// of the key that signs bound labels are base64-encoded PEM, which keeps each
+// on one line of deploy/.env, and may hold several. Without authorities, the
+// binding signing certificate alone is trusted.
 const pkcs11Module = process.env.PKCS11_MODULE ?? '';
 const signatureSecret = process.env.BINDING_SIGNATURE_SECRET ?? '';
 if (pkcs11Module !== '' && signatureSecret !== '') {
-  const { token, keyLabel } = labelAuthorityKey(process.env);
+  const { token, keyLabels } = labelAuthorityKeys(process.env);
   options.bindingSignature = {
     secret: signatureSecret,
-    signer: tokenSigner(token, keyLabel),
+    signer: tokenSigner(token, keyLabels.binding),
+    boundLabelSigner: tokenSigner(token, keyLabels.boundLabel),
     trustAnchors: decodedPem(process.env.BINDING_TRUST_ANCHORS ?? ''),
     revocationLists: decodedPem(process.env.BINDING_REVOCATION_LISTS ?? ''),
     previousCertificates: decodedPem(process.env.BINDING_PREVIOUS_CERTIFICATES ?? ''),

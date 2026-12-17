@@ -8,11 +8,17 @@ import { childElements, childrenNamed, parseXml } from './xml.ts';
 
 const SIGNATURE_NAMESPACE = 'http://www.w3.org/2000/09/xmldsig#';
 const EXCLUSIVE_C14N = 'http://www.w3.org/2001/10/xml-exc-c14n#';
-// ADatP-4778.2 makes SHA-384 digests (Table 2-3) and ECDSA with SHA-256
-// signatures (Table 2-4) mandatory.
+// ADatP-4778.2 Edition A Version 2 makes SHA-384 digests (Table 3) and ECDSA
+// with SHA-384 signatures (Table 4) mandatory, and ECDSA with SHA-256
+// optional, which Version 1 made mandatory and which bindings signed before
+// carry.
 const SHA384 = 'http://www.w3.org/2001/04/xmldsig-more#sha384';
 const ECDSA_SHA256 = 'http://www.w3.org/2001/04/xmldsig-more#ecdsa-sha256';
+const ECDSA_SHA384 = 'http://www.w3.org/2001/04/xmldsig-more#ecdsa-sha384';
 const WSU_NAMESPACE = 'http://docs.oasis-open.org/wss/2004/01/oasis-200401-wss-wssecurity-utility-1.0.xsd';
+// The namespace of the xsd prefix in the type of the signing time, which
+// ADatP-4778.2 Version 2 Annex A.4.16 sets to xsd:dateTime.
+const XSD_NAMESPACE = 'http://www.w3.org/2001/XMLSchema';
 const SIGNATURE_ID = 'binding-signature';
 const MANIFEST_ID = 'binding-parts';
 // The signature properties keep the Id they had when they held the signing
@@ -43,14 +49,41 @@ export type BindingVerification =
   | { status: 'altered'; reason: AlterationReason; changedParts: string[] }
   | { status: 'unsigned' };
 
-// The key the policy service signs bindings with, wherever it is kept, and
-// the certificate, as PEM, that says whose key it is. It signs with ECDSA over
-// the SHA-256 digest of what it is given, and gives r and s concatenated, as
-// both XML Signature 1.1 (section 6.4.3) and JWS (RFC 7518, section 3.4)
-// carry them. It throws SignerUnavailable when its key cannot sign.
+// A key the label authority signs with, wherever it is kept, and the
+// certificate, as PEM, that says whose key it is: the P-384 key that signs
+// document label bindings, or the P-256 key that signs bound labels. It signs
+// with ECDSA over the digest of what it is given that its key's curve pairs
+// with, SHA-384 for P-384 and SHA-256 for P-256, and gives r and s
+// concatenated, as both XML Signature 1.1 (section 6.4.3) and JWS (RFC 7518,
+// section 3.4) carry them. It throws SignerUnavailable when its key cannot
+// sign.
 export interface BindingSigner {
   certificate: string;
   sign(data: Uint8Array): Uint8Array;
+}
+
+// The digest a key signs over, as its curve pairs them: SHA-384 for an EC
+// P-384 key, SHA-256 for an EC P-256 key. It throws for any other key, which
+// the label authority does not sign with.
+export function signingHashOf(key: KeyObject): 'sha256' | 'sha384' {
+  const curve = key.asymmetricKeyType === 'ec' ? key.asymmetricKeyDetails?.namedCurve : undefined;
+  if (curve === 'secp384r1') {
+    return 'sha384';
+  }
+  if (curve === 'prime256v1') {
+    return 'sha256';
+  }
+  throw new Error('The label authority signs with EC P-384 or P-256 keys only');
+}
+
+// The signer of document label bindings, which ecdsa-sha384 can use only if
+// its key is an EC P-384 key.
+export function ecdsaSha384Signer(signer: BindingSigner): BindingSigner {
+  const key = new X509Certificate(signer.certificate).publicKey;
+  if (key.asymmetricKeyType !== 'ec' || key.asymmetricKeyDetails?.namedCurve !== 'secp384r1') {
+    throw new Error('Signing document label bindings with ecdsa-sha384 needs an EC P-384 key');
+  }
+  return signer;
 }
 
 // Why a signer could not sign, as when its token is out of reach: the policy
@@ -95,27 +128,32 @@ class Sha384 implements HashAlgorithm {
 
 // XML Signature 1.1 section 6.4.3: an ECDSA signature value is r and s
 // concatenated, not the DER structure OpenSSL gives by default. Only a
-// binding signer signs, with the algorithm ecdsaSha256With gives.
-class EcdsaSha256 implements SignatureAlgorithm {
-  getSignature(_signedInfo: BinaryLike): string {
-    throw new Error('Bindings are signed by a binding signer only');
-  }
+// binding signer signs, with the algorithm ecdsaSha384With gives.
+function ecdsa(uri: string, hash: 'sha256' | 'sha384'): new () => SignatureAlgorithm {
+  return class implements SignatureAlgorithm {
+    getSignature(_signedInfo: BinaryLike): string {
+      throw new Error('Bindings are signed by a binding signer only');
+    }
 
-  verifySignature(material: string, key: KeyLike, signatureValue: string): boolean {
-    const publicKey = key instanceof KeyObject ? key : createPublicKey(key);
-    return verify('sha256', Buffer.from(material), { key: publicKey, dsaEncoding: 'ieee-p1363' }, Buffer.from(signatureValue, 'base64'));
-  }
+    verifySignature(material: string, key: KeyLike, signatureValue: string): boolean {
+      const publicKey = key instanceof KeyObject ? key : createPublicKey(key);
+      return verify(hash, Buffer.from(material), { key: publicKey, dsaEncoding: 'ieee-p1363' }, Buffer.from(signatureValue, 'base64'));
+    }
 
-  getAlgorithmName(): string {
-    return ECDSA_SHA256;
-  }
+    getAlgorithmName(): string {
+      return uri;
+    }
+  };
 }
+
+const EcdsaSha256 = ecdsa(ECDSA_SHA256, 'sha256');
+const EcdsaSha384 = ecdsa(ECDSA_SHA384, 'sha384');
 
 // The signature algorithm with which xml-crypto has the signer sign: xml-crypto
 // creates the algorithm itself, and hands it the private key, which the
 // signer keeps instead.
-function ecdsaSha256With(signer: BindingSigner): new () => SignatureAlgorithm {
-  return class extends EcdsaSha256 {
+function ecdsaSha384With(signer: BindingSigner): new () => SignatureAlgorithm {
+  return class extends EcdsaSha384 {
     override getSignature(signedInfo: BinaryLike): string {
       return Buffer.from(signer.sign(signedInfoBytes(signedInfo))).toString('base64');
     }
@@ -158,14 +196,14 @@ export function signedDocumentBinding(
     // signer keeps, and ignores this one.
     privateKey: Buffer.alloc(0),
     publicCert: signer.certificate,
-    signatureAlgorithm: ECDSA_SHA256,
+    signatureAlgorithm: ECDSA_SHA384,
     canonicalizationAlgorithm: EXCLUSIVE_C14N,
     objects: [
       {
         content:
           `<Manifest Id="${MANIFEST_ID}">${references.join('')}</Manifest>` +
           `<SignatureProperties Id="${PROPERTIES_ID}"><SignatureProperty Target="#${SIGNATURE_ID}">` +
-          `<wsu:Timestamp xmlns:wsu="${WSU_NAMESPACE}"><wsu:Created>${now.toISOString()}</wsu:Created></wsu:Timestamp>` +
+          `<wsu:Timestamp xmlns:wsu="${WSU_NAMESPACE}" xmlns:xsd="${XSD_NAMESPACE}"><wsu:Created ValueType="xsd:dateTime">${now.toISOString()}</wsu:Created></wsu:Timestamp>` +
           '</SignatureProperty>' +
           (documentId === null
             ? ''
@@ -175,7 +213,7 @@ export function signedDocumentBinding(
     ],
   });
   signature.HashAlgorithms[SHA384] = Sha384;
-  signature.SignatureAlgorithms[ECDSA_SHA256] = ecdsaSha256With(signer);
+  signature.SignatureAlgorithms[ECDSA_SHA384] = ecdsaSha384With(signer);
   signature.addReference({
     xpath: `//*[local-name(.)='MetadataBinding' and namespace-uri(.)='${BINDING_NAMESPACE}']`,
     transforms: [EXCLUSIVE_C14N],
@@ -237,7 +275,8 @@ export function verifyDocumentBinding(
     return bindingAltered('The signature does not hold');
   }
   const verifier = new SignedXml({ publicCert: certificate.toString(), getCertFromKeyInfo: () => null });
-  verifier.SignatureAlgorithms = { [ECDSA_SHA256]: EcdsaSha256 };
+  // Bindings signed before Version 2 carry ECDSA with SHA-256.
+  verifier.SignatureAlgorithms = { [ECDSA_SHA256]: EcdsaSha256, [ECDSA_SHA384]: EcdsaSha384 };
   verifier.HashAlgorithms = { [SHA384]: Sha384 };
   const expectedReferences = [DOCUMENT_BINDING_ID, MANIFEST_ID, PROPERTIES_ID].map((id) => `#${id}`);
   const holds = signatureHolds(verifier, signature.toString(), bindingXml);

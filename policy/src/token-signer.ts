@@ -1,18 +1,20 @@
 import { createHash, randomBytes, verify } from 'node:crypto';
 import pkcs11js from 'pkcs11js';
 import type { Handle } from 'pkcs11js';
-import { type BindingSigner, SignerUnavailable } from './binding-signature.ts';
+import { type BindingSigner, SignerUnavailable, signingHashOf } from './binding-signature.ts';
 import { certificateLabelled, closeSession, loaded, loggedIn, objectLabelled, slotOf, type TokenSettings } from './label-authority-token.ts';
 
-// The label authority's key in its token. Some tokens drop a session they
-// keep idle: a signature that fails opens a new session and tries once more.
-// A token that cannot sign then, out of reach, fails the signature, and the
-// portal stores the save unsigned (ADR 0012).
+// A key of the label authority in its token. It signs the digest that its
+// key's curve pairs with. Some tokens drop a session they keep idle: a
+// signature that fails opens a new session and tries once more. A token that
+// cannot sign then, out of reach, fails the signature, and the portal stores
+// the save unsigned (ADR 0012).
 class TokenKey implements BindingSigner {
   readonly certificate: string;
   readonly #pkcs11: pkcs11js.PKCS11;
   readonly #settings: TokenSettings;
   readonly #keyLabel: string;
+  readonly #hash: 'sha256' | 'sha384';
   #opened: { session: Handle; key: Handle } | null = null;
 
   constructor(settings: TokenSettings, keyLabel: string) {
@@ -32,10 +34,11 @@ class TokenKey implements BindingSigner {
         throw new Error(`The label authority's token holds no certificate for the key "${keyLabel}": store it in the token beside the key, under the same label`);
       }
       this.certificate = found.certificate.toString();
+      this.#hash = signingHashOf(found.certificate.publicKey);
       // A key that its certificate does not match would sign bindings that
       // every reader takes for altered ones.
       const probe = randomBytes(32);
-      if (!verify('sha256', probe, { key: found.certificate.publicKey, dsaEncoding: 'ieee-p1363' }, this.sign(probe))) {
+      if (!verify(this.#hash, probe, { key: found.certificate.publicKey, dsaEncoding: 'ieee-p1363' }, this.sign(probe))) {
         throw new Error(`The certificate the label authority's token keeps beside the key "${keyLabel}" is not that key's`);
       }
     } catch (error) {
@@ -45,7 +48,7 @@ class TokenKey implements BindingSigner {
   }
 
   sign(data: Uint8Array): Uint8Array {
-    const digest = createHash('sha256').update(data).digest();
+    const digest = createHash(this.#hash).update(data).digest();
     try {
       return this.#signed(digest);
     } catch {
@@ -96,9 +99,10 @@ class TokenKey implements BindingSigner {
   }
 }
 
-// The binding signer whose key the token keeps under that label, with the
+// The signer whose key the token keeps under that label, with the
 // certificate kept beside it. It throws when the token cannot be opened, holds
-// no such key or certificate, or holds a certificate of another key.
+// no such key or certificate, holds a certificate of another key, or a key
+// on a curve other than P-384 and P-256.
 export function tokenSigner(settings: TokenSettings, keyLabel: string): BindingSigner {
   return new TokenKey(settings, keyLabel);
 }

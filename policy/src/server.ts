@@ -42,13 +42,23 @@ export interface PolicyServerOptions {
   clearanceDirectory?: ClearanceDirectoryOptions;
   // Shared with the portal, which alone administers the clearance directory.
   directoryAdministrationSecret?: string;
-  // The key and certificate that sign document label bindings, with the
-  // secret the portal holds to ask for signatures; the certificates of the
+  // The label authority's two keys, with their certificates: the P-384 key
+  // that signs document label bindings, and the P-256 key that signs bound
+  // labels, of portions and sealed copies (ADR 0013). With them, the secret
+  // the portal holds to ask for signatures; the certificates of the
   // authorities that issue signing certificates, and their revocation lists,
-  // as PEM, one after the other. Without authorities, the signing certificate
-  // alone is trusted. The previous signing certificates, as PEM, one after
-  // the other, still check the portion label bindings they signed.
-  bindingSignature?: { signer: BindingSigner; secret: string; trustAnchors?: string; revocationLists?: string; previousCertificates?: string };
+  // as PEM, one after the other. Without authorities, the binding signing
+  // certificate alone is trusted. The previous certificates of the key that
+  // signs bound labels, as PEM, one after the other, still check the bound
+  // labels they signed.
+  bindingSignature?: {
+    signer: BindingSigner;
+    boundLabelSigner: BindingSigner;
+    secret: string;
+    trustAnchors?: string;
+    revocationLists?: string;
+    previousCertificates?: string;
+  };
   markingLanguage?: string;
   reviewPeriodYears?: number;
   rollupRule?: RollupRule;
@@ -498,7 +508,12 @@ export async function buildPolicyServer(options: PolicyServerOptions): Promise<F
       const result = documentLabelUnder(base.policy, base.label, portionCodes);
       return result.ok ? { ok: true, code: labelCode(base.policy, result.label), labelXml: originatorLabelXml(base.policy, result.label, null) } : result;
     };
-    const trust = signatureTrust(bindingSignature.signer.certificate, bindingSignature.trustAnchors ?? '', bindingSignature.revocationLists ?? '', now());
+    const trust = signatureTrust(
+      { binding: bindingSignature.signer.certificate, boundLabel: bindingSignature.boundLabelSigner.certificate },
+      bindingSignature.trustAnchors ?? '',
+      bindingSignature.revocationLists ?? '',
+      now(),
+    );
     acceptPackages(app);
     registerPackageSignatures(app, {
       secret: bindingSignature.secret,
@@ -542,7 +557,7 @@ export async function buildPolicyServer(options: PolicyServerOptions): Promise<F
     // A portion's label is bound to its envelope for an originator who names
     // themselves in it and whose clearance lets them read it.
     registerLabelAssertions(app, {
-      signer: bindingSignature.signer,
+      signer: bindingSignature.boundLabelSigner,
       previousCertificates: previous.kept,
       refusalOf: async (request, labelXml) => {
         const designated = readOriginatorLabel(labelXml);
@@ -563,7 +578,7 @@ export async function buildPolicyServer(options: PolicyServerOptions): Promise<F
     // the label authority vouches for the label of a binding it verified.
     registerSealedCopies(app, {
       secret: bindingSignature.secret,
-      signer: bindingSignature.signer,
+      signer: bindingSignature.boundLabelSigner,
       trust,
       labelOf: (xml) => {
         const designated = readOriginatorLabel(xml);

@@ -8,8 +8,9 @@ import { after, before, describe, it } from 'node:test';
 import { DOMParser, type Element } from '@xmldom/xmldom';
 import type { FastifyInstance } from 'fastify';
 import JSZip from 'jszip';
+import type { BindingSigner } from '../src/binding-signature.ts';
 import { buildPolicyServer } from '../src/server.ts';
-import { bindingSigner } from './certificates.ts';
+import { bindingSigner, type PemSigner, selfSigned } from './certificates.ts';
 import { verifyWithXmlsec } from './xmlsec.ts';
 
 const DEMO_SPIFS = path.join(import.meta.dirname, '..', '..', 'deploy', 'spif');
@@ -197,19 +198,30 @@ describe('uploads', () => {
   let server: FastifyInstance;
   let keys = '';
   let certificate = '';
+  let boundLabelSigner: PemSigner;
 
   before(async () => {
     keys = await mkdtemp(path.join(tmpdir(), 'upload-keys-'));
-    execFileSync('openssl', ['ecparam', '-name', 'prime256v1', '-genkey', '-noout', '-out', path.join(keys, 'signer.key')]);
+    execFileSync('openssl', ['ecparam', '-name', 'secp384r1', '-genkey', '-noout', '-out', path.join(keys, 'signer.key')]);
     execFileSync('openssl', ['req', '-new', '-x509', '-key', path.join(keys, 'signer.key'), '-out', path.join(keys, 'signer.pem'), '-days', '30', '-subj', '/CN=Fictional signer']);
     certificate = await readFile(path.join(keys, 'signer.pem'), 'utf8');
+    boundLabelSigner = await selfSigned('Fictional bound label signer', 'P-256');
     server = await buildPolicyServer({
       spifDirectory: DEMO_SPIFS,
       labelMappingFile: DEMO_LABEL_MAPPING,
-      bindingSignature: { secret: SECRET, signer: bindingSigner({ privateKey: await readFile(path.join(keys, 'signer.key'), 'utf8'), certificate }) },
+      bindingSignature: await signatureSettings(),
       now: () => new Date('2026-09-29T08:00:00.000Z'),
     });
   });
+
+  // The binding signature settings of the policy services of these tests.
+  async function signatureSettings(): Promise<{ secret: string; signer: BindingSigner; boundLabelSigner: BindingSigner }> {
+    return {
+      secret: SECRET,
+      signer: bindingSigner({ privateKey: await readFile(path.join(keys, 'signer.key'), 'utf8'), certificate }),
+      boundLabelSigner: bindingSigner(boundLabelSigner),
+    };
+  }
   after(async () => {
     await server.close();
     await rm(keys, { recursive: true, force: true });
@@ -759,10 +771,7 @@ describe('uploads', () => {
     });
 
     it('reads no sensitivity label without a label mapping', async () => {
-      const unmapped = await buildPolicyServer({
-        spifDirectory: DEMO_SPIFS,
-        bindingSignature: { secret: SECRET, signer: bindingSigner({ privateKey: await readFile(path.join(keys, 'signer.key'), 'utf8'), certificate }) },
-      });
+      const unmapped = await buildPolicyServer({ spifDirectory: DEMO_SPIFS, bindingSignature: await signatureSettings() });
       try {
         const docx = await withLabelMetadata(await minimalDocx(), { properties: wordLabelProperties(SENSITIVITY_LABELS.nato, DEMO_TENANT, 2), labelList: null });
         const response = await unmapped.inject({ method: 'POST', url: '/uploads/read', headers: { 'content-type': DOCX_TYPE, authorization: `Bearer ${SECRET}` }, payload: Buffer.from(docx) });
@@ -786,7 +795,7 @@ describe('uploads', () => {
       const several = await buildPolicyServer({
         spifDirectory: DEMO_SPIFS,
         labelMappingFile: mappingFile,
-        bindingSignature: { secret: SECRET, signer: bindingSigner({ privateKey: await readFile(path.join(keys, 'signer.key'), 'utf8'), certificate }) },
+        bindingSignature: await signatureSettings(),
       });
       try {
         const readUnder = async (properties: string): Promise<unknown> => {
