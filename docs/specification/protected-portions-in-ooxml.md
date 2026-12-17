@@ -711,7 +711,7 @@ The document label in the `MetadataBinding` names the label authority as its ori
   <Signature Id="binding-signature" xmlns="http://www.w3.org/2000/09/xmldsig#">
     <SignedInfo>
       <CanonicalizationMethod Algorithm="http://www.w3.org/2001/10/xml-exc-c14n#"/>
-      <SignatureMethod Algorithm="http://www.w3.org/2001/04/xmldsig-more#ecdsa-sha256"/>
+      <SignatureMethod Algorithm="http://www.w3.org/2001/04/xmldsig-more#ecdsa-sha384"/>
       <Reference URI="#mb-document">
         <Transforms><Transform Algorithm="http://www.w3.org/2001/10/xml-exc-c14n#"/></Transforms>
         <DigestMethod Algorithm="http://www.w3.org/2001/04/xmldsig-more#sha384"/>
@@ -732,12 +732,13 @@ The document label in the `MetadataBinding` names the label authority as its ori
       </Manifest>
       <SignatureProperties Id="binding-signing-time">
         <SignatureProperty Target="#binding-signature">
-          <wsu:Timestamp xmlns:wsu="http://docs.oasis-open.org/wss/2004/01/oasis-200401-wss-wssecurity-utility-1.0.xsd">
-            <wsu:Created>2026-12-06T10:59:29.692Z</wsu:Created>
+          <wsu:Timestamp xmlns:wsu="http://docs.oasis-open.org/wss/2004/01/oasis-200401-wss-wssecurity-utility-1.0.xsd"
+                         xmlns:xsd="http://www.w3.org/2001/XMLSchema">
+            <wsu:Created ValueType="xsd:dateTime">2026-12-17T14:30:28.719Z</wsu:Created>
           </wsu:Timestamp>
         </SignatureProperty>
         <SignatureProperty Target="#binding-signature">
-          <sig:document xmlns:sig="urn:linagora:dcs:signature:1">exercise-northwind-52511fe7</sig:document>
+          <sig:document xmlns:sig="urn:linagora:dcs:signature:1">exercise-northwind-0d443dca</sig:document>
         </SignatureProperty>
       </SignatureProperties>
     </Object>
@@ -746,17 +747,17 @@ The document label in the `MetadataBinding` names the label authority as its ori
     <mb:MetadataBinding Id="mb-document">
       <mb:Metadata>
         <slab:originatorConfidentialityLabel xmlns:slab="urn:nato:stanag:4774:confidentialitymetadatalabel:1:0"
-                                             ReviewDateTime="2031-12-06T00:00:00Z">
+                                             ReviewDateTime="2031-12-17T00:00:00Z">
           <slab:ConfidentialityInformation>
             <slab:PolicyIdentifier URI="urn:oid:2.25.166231019600111174217682845337071458325">DEMO-FR</slab:PolicyIdentifier>
-            <slab:Classification>NON PROTEGE</slab:Classification>
+            <slab:Classification>DIFFUSION RESTREINTE</slab:Classification>
             <slab:Category Type="INFORMATIVE" TagName="Composition"
                            URI="urn:oid:2.25.166231019600111174217682845337071458325.3">
               <slab:GenericValue>MORE RESTRICTIVE PORTIONS</slab:GenericValue>
             </slab:Category>
           </slab:ConfidentialityInformation>
           <slab:OriginatorID IDType="directoryName">CN=DCS ONLYOFFICE demo binding signer</slab:OriginatorID>
-          <slab:CreationDateTime>2026-12-06T10:59:29Z</slab:CreationDateTime>
+          <slab:CreationDateTime>2026-12-17T14:30:28Z</slab:CreationDateTime>
         </slab:originatorConfidentialityLabel>
       </mb:Metadata>
       <mb:DataReference URI="pack:///word/document.xml"/>
@@ -971,7 +972,7 @@ A sealed copy reader opens a sealed copy for the person who brings it, and goes 
 
 ## Annex A. Provenance of the examples
 
-*(Informative.)* The portion part, placeholder, workbook placeholder, envelope manifest, document part and signed binding of the examples come from a DOCX and an XLSX that the platform's stack wrote in its continuous integration, with fictional accounts, a fictional security policy (`DEMO-FR`) and fictional documents. Key material, digests, signatures and certificates are replaced by `...`; the envelope's text is not shown.
+*(Informative.)* The portion part, placeholder, workbook placeholder, envelope manifest and document part of the examples come from a DOCX and an XLSX that the platform's stack wrote in its continuous integration, and the signed binding from a DOCX that the stack wrote for the amendment of 17 December 2026 (Annex D), with fictional accounts, a fictional security policy (`DEMO-FR`) and fictional documents. Key material, digests, signatures and certificates are replaced by `...`; the envelope's text is not shown.
 
 The sealed copy of Section 11.2 was exported by a deployment of the Helm chart of the reference implementation ([`deploy/helm/dcs`](../../deploy/helm/dcs)) at commit `4ba7390`, from a text document of the walkthrough, under the same fictional security policy, before the label authority named itself as the document label's originator. The address of its KAS was replaced by `tdf.dcs.localhost`, which the other examples show. The initialization vector, the sizes, the label and the policy are as the copy holds them; key material, digests and signatures are replaced by `...` as above.
 
