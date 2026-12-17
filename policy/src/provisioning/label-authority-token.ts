@@ -3,10 +3,14 @@ import { createPrivateKey, createPublicKey, type KeyObject, randomBytes, webcryp
 import * as x509 from '@peculiar/x509';
 import pkcs11js from 'pkcs11js';
 import type { Handle, Template } from 'pkcs11js';
-import { bufferAttribute, certificateLabelled, closeSession, loaded, loggedIn, objectLabelled, slotOf, type TokenSettings } from '../label-authority-token.ts';
+import { chainAmong, sameCertificate } from '../certification-paths.ts';
+import { bufferAttribute, certificateLabelled, certificatesKept, closeSession, loaded, loggedIn, objectLabelled, slotOf, type TokenSettings } from '../label-authority-token.ts';
+import { certificatesIn } from '../pem.ts';
+import { distinguishedNameOf } from '../signature-trust.ts';
 
 // Readies the label authority's token before the policy service signs with it
-// (ADR 0012): the token, its keys, and the certificate kept beside each key.
+// (ADR 0012): the token, its keys, the certificate kept beside each key, and
+// the certificates of the authorities given with it, which certify it.
 
 x509.cryptoProvider.set(webcrypto);
 
@@ -33,7 +37,8 @@ const CURVES: Readonly<Record<Curve, { parameters: Buffer; coordinateBytes: numb
 // the key and its certificate under, and the setting that names that label;
 // the key's curve; what the key signs, as messages name it; the subject of
 // the certificate the demo authority issues for it; and the certificate,
-// PEM, that the deployment's own authority issued for it, null for none.
+// PEM, that the deployment's own authority issued for it, followed by the
+// chain of that authority as it delivers it, null for none.
 export interface KeyProvisioning {
   label: string;
   labelSetting: string;
@@ -213,13 +218,46 @@ function toCertify(key: KeyProvisioning, publicKey: KeyObject): string {
 // null without either.
 async function certificateFor(publicKey: KeyObject, key: KeyProvisioning, authority: DemoAuthority | null): Promise<X509Certificate | null> {
   if (key.certificate !== null) {
-    const given = new X509Certificate(key.certificate);
-    if (!certifies(given, publicKey)) {
+    const given = certificatesIn(key.certificate).find((certificate) => certifies(certificate, publicKey));
+    if (given === undefined) {
       throw new Error(`The certificate given certifies another key, not the key "${key.label}" that the token holds. ${toCertify(key, publicKey)}`);
     }
     return given;
   }
   return authority === null ? null : demoCertificate(publicKey, key, authority);
+}
+
+// CKA_CERTIFICATE_CATEGORY of the certificate of an authority.
+const AUTHORITY_CERTIFICATE = 2;
+
+// Keeps a certificate in the token under that label, with the attributes
+// given besides.
+function keepCertificate(pkcs11: pkcs11js.PKCS11, session: Handle, certificate: X509Certificate, label: string, attributes: Template): void {
+  pkcs11.C_CreateObject(session, [
+    { type: pkcs11js.CKA_CLASS, value: pkcs11js.CKO_CERTIFICATE },
+    { type: pkcs11js.CKA_CERTIFICATE_TYPE, value: pkcs11js.CKC_X_509 },
+    { type: pkcs11js.CKA_TOKEN, value: true },
+    { type: pkcs11js.CKA_LABEL, value: label },
+    ...attributes,
+    { type: pkcs11js.CKA_SUBJECT, value: Buffer.from(new x509.X509Certificate(certificate.raw).subjectName.toArrayBuffer()) },
+    { type: pkcs11js.CKA_VALUE, value: certificate.raw },
+  ]);
+}
+
+// Keeps in the token the chain `given` with a key's certificate, as PEM: the
+// certificates given beside it that certify it, its issuer's first, each
+// under its subject as label, unless the token keeps it already. The policy
+// service finds them there, and its bindings carry them (Annex B.8).
+function keepChain(pkcs11: pkcs11js.PKCS11, session: Handle, given: string | null, certificate: X509Certificate): void {
+  if (given === null) {
+    return;
+  }
+  const kept = certificatesKept(pkcs11, session);
+  for (const authority of chainAmong(certificatesIn(given), certificate)) {
+    if (!kept.some((certificateKept) => sameCertificate(certificateKept, authority))) {
+      keepCertificate(pkcs11, session, authority, distinguishedNameOf(authority.toString()), [{ type: pkcs11js.CKA_CERTIFICATE_CATEGORY, value: AUTHORITY_CERTIFICATE }]);
+    }
+  }
 }
 
 // Readies a key in the token, then gives the certificate kept beside it, as
@@ -233,6 +271,7 @@ async function provisionedKey(pkcs11: pkcs11js.PKCS11, session: Handle, key: Key
   const publicKey = publicKeyOf(pkcs11, session, publicKeyHandle, key.curve);
   const kept = certificateLabelled(pkcs11, session, key.label);
   if (kept !== null && certifies(kept.certificate, publicKey)) {
+    keepChain(pkcs11, session, key.certificate, kept.certificate);
     return { certificate: kept.certificate.toString() };
   }
   const certificate = await certificateFor(publicKey, key, authority);
@@ -242,15 +281,8 @@ async function provisionedKey(pkcs11: pkcs11js.PKCS11, session: Handle, key: Key
   if (kept !== null) {
     pkcs11.C_DestroyObject(session, kept.handle);
   }
-  pkcs11.C_CreateObject(session, [
-    { type: pkcs11js.CKA_CLASS, value: pkcs11js.CKO_CERTIFICATE },
-    { type: pkcs11js.CKA_CERTIFICATE_TYPE, value: pkcs11js.CKC_X_509 },
-    { type: pkcs11js.CKA_TOKEN, value: true },
-    { type: pkcs11js.CKA_LABEL, value: key.label },
-    { type: pkcs11js.CKA_ID, value: bufferAttribute(pkcs11, session, privateKey, pkcs11js.CKA_ID) },
-    { type: pkcs11js.CKA_SUBJECT, value: Buffer.from(new x509.X509Certificate(certificate.raw).subjectName.toArrayBuffer()) },
-    { type: pkcs11js.CKA_VALUE, value: certificate.raw },
-  ]);
+  keepCertificate(pkcs11, session, certificate, key.label, [{ type: pkcs11js.CKA_ID, value: bufferAttribute(pkcs11, session, privateKey, pkcs11js.CKA_ID) }]);
+  keepChain(pkcs11, session, key.certificate, certificate);
   return { certificate: certificate.toString() };
 }
 

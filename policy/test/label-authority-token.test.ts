@@ -10,11 +10,11 @@ import { promisify } from 'node:util';
 import type { FastifyInstance, LightMyRequestResponse } from 'fastify';
 import JSZip from 'jszip';
 import pkcs11js from 'pkcs11js';
-import type { KeyLabels } from '../src/label-authority-token.ts';
+import { certificatesInToken, type KeyLabels } from '../src/label-authority-token.ts';
 import { buildPolicyServer } from '../src/server.ts';
 import { tokenSigner } from '../src/token-signer.ts';
 import { type Assertion, LABEL_SCHEMA, signingInputOf } from './assertion-signing-input.ts';
-import { type Authority, authority, issuedFor } from './certificates.ts';
+import { type Authority, authority, intermediate, issuedFor } from './certificates.ts';
 import { MemoryClearanceStore } from './clearance-store.ts';
 import { verifyWithXmlsec } from './xmlsec.ts';
 
@@ -63,6 +63,12 @@ function base64(text: string): string {
 
 function certificateBody(pem: string): string {
   return pem.replace(/-----(BEGIN|END) CERTIFICATE-----/g, '').replace(/\s/g, '');
+}
+
+// The certificates a binding's key information carries, in base64, in their
+// order.
+function carriedCertificates(bindingXml: string): string[] {
+  return Array.from(bindingXml.matchAll(/<X509Certificate>([^<]*)<\/X509Certificate>/g), ([, body = '']) => body.replace(/\s/g, ''));
 }
 
 function identity(person: typeof ALICE): Record<string, string> {
@@ -137,6 +143,7 @@ interface Provisioning {
 interface Service {
   tokenLabel?: string;
   trustAnchors?: string;
+  previousCertificates?: string;
   logLines?: string[] | null;
 }
 
@@ -191,15 +198,23 @@ describe('The label authority keys in a PKCS#11 token', () => {
   }
 
   // The policy service, in this process, signing with the keys that the
-  // token holds under the labels given, the default ones otherwise.
+  // token holds under the labels given, the default ones otherwise, as its
+  // image starts it.
   async function signingServer(labels: Partial<KeyLabels> = {}, service: Service = {}): Promise<FastifyInstance> {
-    const { tokenLabel = TOKEN_LABEL, trustAnchors = demoAuthority.pem, logLines = null } = service;
+    const { tokenLabel = TOKEN_LABEL, trustAnchors = demoAuthority.pem, previousCertificates = '', logLines = null } = service;
     const keyLabels = { ...KEY_LABELS, ...labels };
     const token = { module, tokenLabel, pin: PIN };
     return buildPolicyServer({
       spifDirectory: DEMO_SPIFS,
       clearanceDirectory: { store: new MemoryClearanceStore(), seedFolder: DEMO_SEEDS },
-      bindingSignature: { secret: SECRET, signer: tokenSigner(token, keyLabels.binding), boundLabelSigner: tokenSigner(token, keyLabels.boundLabel), trustAnchors },
+      bindingSignature: {
+        secret: SECRET,
+        signer: tokenSigner(token, keyLabels.binding),
+        boundLabelSigner: tokenSigner(token, keyLabels.boundLabel),
+        tokenCertificates: certificatesInToken(token),
+        trustAnchors,
+        previousCertificates,
+      },
       logger: logLines === null ? false : { stream: { write: (line) => logLines.push(line) } },
     });
   }
@@ -382,6 +397,54 @@ describe('The label authority keys in a PKCS#11 token', () => {
       assert.equal((await verifyWithXmlsec(docx, bindingXml, ownAuthority.pem)).status, 0);
     } finally {
       await ownServer.close();
+    }
+  });
+
+  it('keeps the chain given with the certificates that an intermediate authority issued, for keys it already holds a certificate of too, and the bindings carry it up to and excluding the trust anchor', async () => {
+    const root = await authority('Fictional own root authority');
+    const issuing = await intermediate(root, '0a01');
+    const keyLabels = { binding: 'certified-through-intermediate', boundLabel: 'certified-through-intermediate-bound-label' };
+    const publicKeys = await publicKeysToCertify(keyLabels);
+    const issued = { binding: await issuedFor(issuing, publicKeys.binding), boundLabel: await issuedFor(issuing, publicKeys.boundLabel) };
+    // As an authority delivers them: each certificate, then its chain up to
+    // the root.
+    const delivered = { binding: [issued.binding, issuing.pem, root.pem].join(''), boundLabel: [issued.boundLabel, issuing.pem, root.pem].join('') };
+
+    // The certificates alone, as before the token kept chains.
+    const kept = await provisioningJob(keyLabels, { certifiedBy: null, certificates: issued });
+    assert.deepEqual(await provisioningJob(keyLabels, { certifiedBy: null, certificates: delivered }), kept);
+    const chainServer = await signingServer(keyLabels, { trustAnchors: root.pem });
+    try {
+      const { docx, bindingXml } = await signedDocument(chainServer);
+
+      assert.deepEqual(carriedCertificates(bindingXml), [certificateBody(issued.binding), certificateBody(issuing.pem)]);
+      assert.equal((await verifyWithXmlsec(docx, bindingXml, root.pem)).status, 0);
+    } finally {
+      await chainServer.close();
+    }
+  });
+
+  it('keeps the chain of earlier keys, through which a previous certificate for bound labels still checks the labels it bound once another intermediate authority certifies the keys', async () => {
+    const root = await authority('Fictional rotating root authority');
+    const [former, later] = [await intermediate(root, '0b01'), await intermediate(root, '0b02')];
+    const certifiedBy = async (issuing: Authority, keyLabels: KeyLabels): Promise<Certificates> => {
+      const publicKeys = await publicKeysToCertify(keyLabels);
+      const chain = [issuing.pem, root.pem].join('');
+      return { binding: `${await issuedFor(issuing, publicKeys.binding)}${chain}`, boundLabel: `${await issuedFor(issuing, publicKeys.boundLabel)}${chain}` };
+    };
+    const earlierLabels = { binding: 'binding-signer-under-former', boundLabel: 'bound-label-signer-under-former' };
+    const earlier = await provisioningJob(earlierLabels, { certifiedBy: null, certificates: await certifiedBy(former, earlierLabels) });
+    const laterLabels = { binding: 'binding-signer-under-later', boundLabel: 'bound-label-signer-under-later' };
+    const current = await provisioningJob(laterLabels, { certifiedBy: null, certificates: await certifiedBy(later, laterLabels) });
+
+    const rotated = await signingServer(laterLabels, { trustAnchors: root.pem, previousCertificates: earlier.boundLabel });
+    try {
+      const response = await rotated.inject({ method: 'GET', url: '/labels/assertion-keys' });
+
+      const spkiOf = (pem: string) => new X509Certificate(pem).publicKey.export({ type: 'spki', format: 'pem' }).toString();
+      assert.deepEqual(response.json(), { keys: [current.boundLabel, earlier.boundLabel].map((pem) => ({ alg: 'ES256', publicKey: spkiOf(pem) })) });
+    } finally {
+      await rotated.close();
     }
   });
 
