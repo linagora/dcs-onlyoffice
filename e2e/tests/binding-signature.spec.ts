@@ -1,4 +1,4 @@
-import { documentLogEntries } from './support/deployment.ts';
+import { bindingCertificate, documentLogEntries } from './support/deployment.ts';
 import { browserFetch, openNewDocument } from './support/documents.ts';
 import { BINDING_NAMESPACE } from './support/docx.ts';
 import { expect, test } from './support/fixtures.ts';
@@ -6,12 +6,13 @@ import { stringField } from './support/json.ts';
 import { markedText } from './support/marker.ts';
 import { pluginFrame, pluginPanel, replaceCustomXmlParts } from './support/plugin.ts';
 import { forceSavedDocx, insertPortion, storedFile } from './support/portions.ts';
-import { demoAuthorityCertificate, verifyBindingSignature } from './support/signature.ts';
+import { certificateBody, demoAuthorityCertificate, verifyBindingSignature } from './support/signature.ts';
 
 const DIFFUSION_RESTREINTE = 'DIFFUSION RESTREINTE';
+const ECDSA_SHA384 = 'http://www.w3.org/2001/04/xmldsig-more#ecdsa-sha384';
 const SPECIAL_FRANCE = 'DIFFUSION RESTREINTE – SPÉCIAL FRANCE';
 
-test('each save signs the document label binding, which xmlsec1 verifies by the demo authority', async ({ page }) => {
+test('each save signs the document label binding with ecdsa-sha384, by the key that signs bindings, which xmlsec1 verifies by the demo authority', async ({ page }) => {
   const documentId = await openNewDocument(page, 'exercise-northwind.docx');
   await pluginPanel(page).getByLabel('Base label').selectOption({ label: DIFFUSION_RESTREINTE });
   await insertPortion(page, { marking: SPECIAL_FRANCE, text: markedText('Fictional paragraph under a signed binding') });
@@ -24,6 +25,9 @@ test('each save signs the document label binding, which xmlsec1 verifies by the 
     classification: DIFFUSION_RESTREINTE,
     categories: [{ type: 'INFORMATIVE', tagName: 'Composition', values: ['MORE RESTRICTIVE PORTIONS'] }],
   });
+  // ADatP-4778.2 Edition A Version 2, Table 4.
+  expect(docx.bindings[0]?.signatureMethod).toBe(ECDSA_SHA384);
+  expect(docx.bindings[0]?.signingCertificate).toBe(certificateBody(bindingCertificate()));
   const parts = docx.bindableParts.length;
   expect(await verifyBindingSignature(await storedFile(page, documentId), demoAuthorityCertificate())).toEqual({
     status: 0,

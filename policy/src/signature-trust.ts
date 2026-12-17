@@ -31,7 +31,14 @@ export interface TrustedAuthority {
 // the policy service signs with, as before authorities could be configured.
 export type SignatureTrust = { kind: 'authorities'; authorities: readonly TrustedAuthority[] } | { kind: 'signing-certificate'; certificate: X509Certificate };
 
-// The trust a deployment configures, from the certificate the policy service
+// The certificates, as PEM, of the label authority's two keys: the one that
+// signs document label bindings, and the one that signs bound labels.
+export interface SigningCertificates {
+  binding: string;
+  boundLabel: string;
+}
+
+// The trust a deployment configures, from the certificates the policy service
 // signs with, the certificates of the authorities it trusts and their
 // revocation lists, all as PEM, several certificates or lists one after the
 // other, empty for none. It throws rather than trust signatures that
@@ -39,8 +46,9 @@ export type SignatureTrust = { kind: 'authorities'; authorities: readonly Truste
 // trusted authority issued, that one revoked, or that is outside its
 // validity `now`. It throws on a revocation list that no trusted authority
 // signed, which would revoke nothing.
-export function signatureTrust(signingCertificate: string, trustAnchors: string, revocationLists: string, now: Date): SignatureTrust {
-  const signer = new X509Certificate(signingCertificate);
+export function signatureTrust(signing: SigningCertificates, trustAnchors: string, revocationLists: string, now: Date): SignatureTrust {
+  const signer = new X509Certificate(signing.binding);
+  const boundLabelSigner = new X509Certificate(signing.boundLabel);
   const authorities = expectedPemBlocks(trustAnchors, 'CERTIFICATE', 'The binding trust anchors hold no certificate').map((der) => ({
     certificate: new X509Certificate(der),
     revoked: new Set<string>(),
@@ -58,17 +66,24 @@ export function signatureTrust(signingCertificate: string, trustAnchors: string,
   if (authorities.length === 0) {
     return { kind: 'signing-certificate', certificate: signer };
   }
-  const issuer = issuerOf(signer, authorities);
-  if (issuer === null) {
-    throw new Error('No trusted authority issued the binding signing certificate');
-  }
-  if (issuer.revoked.has(serialNumberOf(signer))) {
-    throw new Error('A binding revocation list revokes the binding signing certificate');
-  }
-  if (now < signer.validFromDate || now > signer.validToDate) {
-    throw new Error('The binding signing certificate is outside its validity');
-  }
+  checkSigningCertificate(signer, 'binding signing certificate', authorities, now);
+  checkSigningCertificate(boundLabelSigner, 'bound label signing certificate', authorities, now);
   return { kind: 'authorities', authorities };
+}
+
+// Throws unless a trusted authority issued a certificate the service signs
+// with, did not revoke it, and it is valid `now`.
+function checkSigningCertificate(certificate: X509Certificate, name: string, authorities: readonly TrustedAuthority[], now: Date): void {
+  const issuer = issuerOf(certificate, authorities);
+  if (issuer === null) {
+    throw new Error(`No trusted authority issued the ${name}`);
+  }
+  if (issuer.revoked.has(serialNumberOf(certificate))) {
+    throw new Error(`A binding revocation list revokes the ${name}`);
+  }
+  if (now < certificate.validFromDate || now > certificate.validToDate) {
+    throw new Error(`The ${name} is outside its validity`);
+  }
 }
 
 // The subject of a certificate, given as PEM, as a distinguished name in a

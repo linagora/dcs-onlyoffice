@@ -2,7 +2,7 @@ import { randomBytes } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
 import type { Page } from '@playwright/test';
 import JSZip from 'jszip';
-import { documentLogEntries, newSigningKey, signingCertificate, storeDocument, withPolicySettings } from './support/deployment.ts';
+import { bindingCertificate, documentLogEntries, newBindingKey, storeDocument, withPolicySettings } from './support/deployment.ts';
 import { openDocument, openNewDocument } from './support/documents.ts';
 import { BINDING_NAMESPACE, DOCX_TYPE, inspectDocx } from './support/docx.ts';
 import { expect, test } from './support/fixtures.ts';
@@ -169,7 +169,7 @@ test('the next save of a file stored unsigned dates its document label anew, eve
   expect(Date.parse(saved?.labelCreated ?? '')).toBeGreaterThan(Date.parse(stored?.labelCreated ?? ''));
 });
 
-test('after a change of signing key, a file signed with the previous one is not logged when it is served, and its next save is signed with the new one', async ({
+test('after a change of the key that signs document label bindings, a file signed with the previous one is not logged when it is served, and its next save is signed with the new one', async ({
   page,
 }) => {
   const documentId = await uploadedSignedDocument(page);
@@ -179,7 +179,7 @@ test('after a change of signing key, a file signed with the previous one is not 
   const changedId = await storedAsNewDocument(
     await rewritten(await storedFile(page, documentId), (name, xml) => (name === 'docProps/app.xml' ? `${xml}<!-- changed outside the portal -->` : xml)),
   );
-  const newKey = await newSigningKey();
+  const newKey = await newBindingKey();
 
   await withPolicySettings(newKey, async () => {
     const since = new Date();
@@ -191,19 +191,20 @@ test('after a change of signing key, a file signed with the previous one is not 
       .poll(() => documentLogEntries(since, 'Stored file no longer matches its signature', changedId))
       .toContainEqual(changedSinceSigning('download', ['docProps/app.xml']));
     expect(documentLogEntries(since, 'Stored file no longer matches its signature', documentId)).toEqual([]);
-    expect((await storedDocx(page, documentId)).bindings[0]?.signingCertificate).toBe(certificateBody(signingCertificate()));
+    expect((await storedDocx(page, documentId)).bindings[0]?.signingCertificate).toBe(certificateBody(bindingCertificate()));
 
     await pluginPanel(page).getByLabel('Base label').selectOption({ label: SPECIAL_FRANCE });
     const saved = await forceSavedDocx(page, documentId, (docx) => docx.baseLabel === SPECIAL_FRANCE_CODE && docx.bindings[0]?.signed === true);
-    expect(saved.bindings[0]?.signingCertificate).toBe(certificateBody(signingCertificate(newKey.BINDING_SIGNING_KEY_LABEL)));
+    expect(saved.bindings[0]?.signingCertificate).toBe(certificateBody(bindingCertificate(newKey.BINDING_SIGNING_KEY_LABEL)));
   });
 });
 
 test('a file signed with a certificate that its authority revoked is logged, when it is served, with that reason, and still opens', async ({ page }) => {
   const documentId = await uploadedSignedDocument(page);
-  // The key changes, and the demo authority revokes the previous one's
-  // certificate, as it would after a leak.
-  const settings = { ...(await newSigningKey()), BINDING_REVOCATION_LISTS: await demoRevocationList(signingCertificate()) };
+  // The key that signs document label bindings changes, and the demo
+  // authority revokes the previous one's certificate, as it would after a
+  // leak.
+  const settings = { ...(await newBindingKey()), BINDING_REVOCATION_LISTS: await demoRevocationList(bindingCertificate()) };
 
   await withPolicySettings(settings, async () => {
     const since = new Date();

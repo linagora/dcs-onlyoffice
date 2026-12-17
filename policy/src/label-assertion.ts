@@ -50,9 +50,9 @@ const BASE64URL = /^[A-Za-z0-9_-]+$/;
 const HASH_BYTES = 32;
 
 // Signs, as the label authority, the binding of a portion's label to its
-// envelope, with the key that signs document label bindings, in place of the
-// HMAC under the envelope's own key, which anyone able to read the portion
-// could compute. The signature covers the label and the envelope's aggregate
+// envelope, with its P-256 key that signs bound labels, in place of the HMAC
+// under the envelope's own key, which anyone able to read the portion could
+// compute. The signature covers the label and the envelope's aggregate
 // hash, which the SDK puts in the JWS payload: the service never sees the
 // text, only the hash of the assertion and the aggregate hash after it.
 export function registerLabelAssertions(app: FastifyInstance, options: LabelAssertionOptions): void {
@@ -81,10 +81,11 @@ export function registerLabelAssertions(app: FastifyInstance, options: LabelAsse
   });
 }
 
-// The binding signer, which ES256 can use only if its key is an EC P-256 key.
+// The signer of bound labels, which ES256 can use only if its key is an EC
+// P-256 key.
 export function es256Signer(signer: BindingSigner): BindingSigner {
   if (!isP256Key(new X509Certificate(signer.certificate).publicKey)) {
-    throw new Error('Signing label assertions with ES256 needs an EC P-256 binding signing key');
+    throw new Error('Signing bound labels with ES256 needs an EC P-256 key');
   }
   return signer;
 }

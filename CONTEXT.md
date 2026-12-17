@@ -96,7 +96,7 @@ The policy service, as the signer of labels' bindings: a document label's bindin
 _Avoid_: label signer, trusted labeller, authority (alone, which names a certificate authority)
 
 **Label authority's token**:
-The PKCS#11 token that keeps the label authority's key, which never leaves it, with the key's certificate beside it under the same key label: SoftHSM's in the stack, a hardware security module's or a smart card's where a deployment has one.
+The PKCS#11 token that keeps the label authority's two keys, which never leave it, each with its certificate beside it under the same key label: the EC P-384 key that signs document label bindings and the EC P-256 key that signs bound labels. SoftHSM's in the stack, a hardware security module's or a smart card's where a deployment has one.
 _Avoid_: HSM (which names hardware only), keystore
 
 **Base label**:

@@ -6,7 +6,7 @@ import type { Handle, Template } from 'pkcs11js';
 import { bufferAttribute, certificateLabelled, closeSession, loaded, loggedIn, objectLabelled, slotOf, type TokenSettings } from '../label-authority-token.ts';
 
 // Readies the label authority's token before the policy service signs with it
-// (ADR 0012): the token, its key, and the certificate kept beside the key.
+// (ADR 0012): the token, its keys, and the certificate kept beside each key.
 
 x509.cryptoProvider.set(webcrypto);
 
@@ -17,24 +17,47 @@ export interface DemoAuthority {
   certificate: string;
 }
 
+// The curves of the label authority's keys (ADR 0013): P-384, whose key signs
+// document label bindings with ECDSA and SHA-384, and P-256, whose key signs
+// bound labels with ES256.
+export type Curve = 'P-256' | 'P-384';
+
+// A curve as CKA_EC_PARAMS gives it, the DER of its object identifier, and
+// the bytes of each coordinate of its points.
+const CURVES: Readonly<Record<Curve, { parameters: Buffer; coordinateBytes: number }>> = {
+  'P-256': { parameters: Buffer.from('06082a8648ce3d030107', 'hex'), coordinateBytes: 32 },
+  'P-384': { parameters: Buffer.from('06052b81040022', 'hex'), coordinateBytes: 48 },
+};
+
+// A key of the label authority that the token is to hold: the label it keeps
+// the key and its certificate under, and the setting that names that label;
+// the key's curve; what the key signs, as messages name it; the subject of
+// the certificate the demo authority issues for it; and the certificate,
+// PEM, that the deployment's own authority issued for it, null for none.
+export interface KeyProvisioning {
+  label: string;
+  labelSetting: string;
+  curve: Curve;
+  signs: string;
+  demoSubject: string;
+  certificate: string | null;
+}
+
 // What readying the token needs besides: the security officer's PIN, with
 // which a free slot becomes the token when no token has its label, as SoftHSM
-// offers one, null to initialise none; the label of the key; the certificate,
-// PEM, that the deployment's own authority issued for the key, null for none;
-// and the demo authority that certifies a key the token holds no certificate
-// for otherwise, null for none.
+// offers one, null to initialise none; the keys; and the demo authority that
+// certifies a key the token holds no certificate for otherwise, null for none.
 export interface ProvisioningSettings extends TokenSettings {
   soPin: string | null;
-  keyLabel: string;
-  certificate: string | null;
+  keys: KeyProvisioning[];
   authority: DemoAuthority | null;
 }
 
-// P-256, the curve of the keys the token generates, as CKA_EC_PARAMS gives
-// it: the DER of its object identifier. ECDSA with SHA-256, which signs
-// bindings, and ES256, which signs bound labels, both use it.
-const P256_PARAMETERS = Buffer.from('06082a8648ce3d030107', 'hex');
-const P256_POINT_LENGTH = 65;
+// A key the token holds, and the certificate it keeps beside it, PEM.
+export interface ProvisionedKey {
+  key: KeyProvisioning;
+  certificate: string;
+}
 // PKCS#11 pads a token's label to 32 bytes with blanks.
 const TOKEN_LABEL_BYTES = 32;
 // The certificate the demo authority issues lasts as long as the one the
@@ -79,9 +102,9 @@ function readyToken(pkcs11: pkcs11js.PKCS11, settings: ProvisioningSettings): Ha
   return slot;
 }
 
-// The key pair labelled so, generated in the token when it holds none: the
-// private key never leaves it.
-function readyKeyPair(pkcs11: pkcs11js.PKCS11, session: Handle, label: string): { privateKey: Handle; publicKey: Handle } {
+// The key pair labelled so, generated in the token on the key's curve when it
+// holds none: the private key never leaves it.
+function readyKeyPair(pkcs11: pkcs11js.PKCS11, session: Handle, { label, curve }: KeyProvisioning): { privateKey: Handle; publicKey: Handle } {
   const privateKey = objectLabelled(pkcs11, session, pkcs11js.CKO_PRIVATE_KEY, label);
   if (privateKey === null) {
     const id = randomBytes(8);
@@ -93,7 +116,7 @@ function readyKeyPair(pkcs11: pkcs11js.PKCS11, session: Handle, label: string): 
     return pkcs11.C_GenerateKeyPair(
       session,
       { mechanism: pkcs11js.CKM_EC_KEY_PAIR_GEN },
-      [...common, { type: pkcs11js.CKA_VERIFY, value: true }, { type: pkcs11js.CKA_EC_PARAMS, value: P256_PARAMETERS }],
+      [...common, { type: pkcs11js.CKA_VERIFY, value: true }, { type: pkcs11js.CKA_EC_PARAMS, value: CURVES[curve].parameters }],
       [
         ...common,
         { type: pkcs11js.CKA_PRIVATE, value: true },
@@ -110,17 +133,38 @@ function readyKeyPair(pkcs11: pkcs11js.PKCS11, session: Handle, label: string): 
   return { privateKey, publicKey };
 }
 
-// The public key of a P-256 key pair in the token, from its point, which
-// CKA_EC_POINT gives as a DER octet string, or bare with some tokens.
-function publicKeyOf(pkcs11: pkcs11js.PKCS11, session: Handle, publicKey: Handle): KeyObject {
+// The curve of a key pair in the token, null when it is neither P-384 nor
+// P-256.
+function curveOf(pkcs11: pkcs11js.PKCS11, session: Handle, publicKey: Handle): Curve | null {
   const parameters = bufferAttribute(pkcs11, session, publicKey, pkcs11js.CKA_EC_PARAMS);
-  if (!parameters.equals(P256_PARAMETERS)) {
-    throw new Error('The key in the token is not an EC P-256 key');
-  }
+  return (['P-256', 'P-384'] as const).find((curve) => CURVES[curve].parameters.equals(parameters)) ?? null;
+}
+
+// The public key of a key pair in the token on that curve, from its point,
+// which CKA_EC_POINT gives as a DER octet string, or bare with some tokens.
+function publicKeyOf(pkcs11: pkcs11js.PKCS11, session: Handle, publicKey: Handle, curve: Curve): KeyObject {
+  const { coordinateBytes } = CURVES[curve];
+  const pointBytes = 1 + 2 * coordinateBytes;
   const value = bufferAttribute(pkcs11, session, publicKey, pkcs11js.CKA_EC_POINT);
-  const point = value.length === P256_POINT_LENGTH ? value : value.subarray(value.length - P256_POINT_LENGTH);
-  const coordinate = (start: number) => point.subarray(start, start + 32).toString('base64url');
-  return createPublicKey({ key: { kty: 'EC', crv: 'P-256', x: coordinate(1), y: coordinate(33) }, format: 'jwk' });
+  const point = value.length === pointBytes ? value : value.subarray(value.length - pointBytes);
+  const coordinate = (start: number) => point.subarray(start, start + coordinateBytes).toString('base64url');
+  return createPublicKey({ key: { kty: 'EC', crv: curve, x: coordinate(1), y: coordinate(1 + coordinateBytes) }, format: 'jwk' });
+}
+
+// Why the token cannot keep a key under that label: it holds one on another
+// curve than the key's, as the one key of earlier versions, which signed both
+// document label bindings and bound labels, under the label of the key that
+// now signs document label bindings. It gives the certificate kept beside
+// that key, which the previous certificates keep when it signed bound labels.
+function keyOnAnotherCurve(pkcs11: pkcs11js.PKCS11, session: Handle, key: KeyProvisioning, held: Curve | null): Error {
+  const kept = certificateLabelled(pkcs11, session, key.label);
+  const certificate =
+    kept === null
+      ? ''
+      : ` If that key signed bound labels, as the one key of earlier versions did, add its certificate to BINDING_PREVIOUS_CERTIFICATES, so that the portions it sealed still open without a warning:\n${kept.certificate.toString()}`;
+  return new Error(
+    `The token holds under "${key.label}" a key ${held === null ? 'on neither P-384 nor P-256' : `on ${held}`}, where the key that signs ${key.signs} must be on ${key.curve}: set ${key.labelSetting} to a label the token does not hold yet.${certificate}`,
+  );
 }
 
 function certifies(certificate: X509Certificate, key: KeyObject): boolean {
@@ -128,20 +172,20 @@ function certifies(certificate: X509Certificate, key: KeyObject): boolean {
 }
 
 // The certificate the demo authority issues for the key, with the extensions
-// of a signing certificate: a digital signature key, no authority.
-async function demoCertificate(publicKey: KeyObject, authority: DemoAuthority): Promise<X509Certificate> {
+// of a signing certificate: a digital signature key, no authority. The demo
+// authority signs with its EC P-256 key, whatever the key's curve.
+async function demoCertificate(publicKey: KeyObject, key: KeyProvisioning, authority: DemoAuthority): Promise<X509Certificate> {
   const authorityKey = createPrivateKey(authority.privateKey);
   if (authorityKey.asymmetricKeyDetails?.namedCurve !== 'prime256v1') {
     throw new Error('The demo authority signs with an EC P-256 key only');
   }
-  const algorithm = { name: 'ECDSA', namedCurve: 'P-256' };
-  const signingKey = await webcrypto.subtle.importKey('pkcs8', authorityKey.export({ type: 'pkcs8', format: 'der' }), algorithm, false, ['sign']);
-  const subjectKey = await webcrypto.subtle.importKey('spki', publicKey.export({ type: 'spki', format: 'der' }), algorithm, true, ['verify']);
+  const signingKey = await webcrypto.subtle.importKey('pkcs8', authorityKey.export({ type: 'pkcs8', format: 'der' }), { name: 'ECDSA', namedCurve: 'P-256' }, false, ['sign']);
+  const subjectKey = await webcrypto.subtle.importKey('spki', publicKey.export({ type: 'spki', format: 'der' }), { name: 'ECDSA', namedCurve: key.curve }, true, ['verify']);
   const issuer = new x509.X509Certificate(authority.certificate);
   const now = Date.now();
   const issued = await x509.X509CertificateGenerator.create({
     serialNumber: randomBytes(16).toString('hex').replace(/^[89a-f]/, '7'),
-    subject: 'CN=DCS ONLYOFFICE demo binding signer',
+    subject: key.demoSubject,
     issuer: issuer.subject,
     notBefore: new Date(now - NOT_BEFORE_MARGIN_MS),
     notAfter: new Date(now + VALIDITY_MS),
@@ -158,55 +202,84 @@ async function demoCertificate(publicKey: KeyObject, authority: DemoAuthority): 
   return new X509Certificate(Buffer.from(issued.rawData));
 }
 
+// What to do with a key that has no certificate: have an authority certify
+// its public key.
+function toCertify(key: KeyProvisioning, publicKey: KeyObject): string {
+  return `Have your certificate authority certify the public key of "${key.label}", which signs ${key.signs}, then give the certificate it issues, and the token keeps it beside the key:\n${publicKey.export({ type: 'spki', format: 'pem' }).toString()}`;
+}
+
 // The certificate to keep beside the key: the one the deployment's authority
-// issued, which must certify that key, else one the demo authority issues.
-// Without either, it says which public key to certify.
-async function certificateFor(key: KeyObject, settings: ProvisioningSettings): Promise<X509Certificate> {
-  const toCertify = `Have your certificate authority certify this public key, then give the certificate it issues, and the token keeps it beside the key:\n${key.export({ type: 'spki', format: 'pem' }).toString()}`;
-  if (settings.certificate !== null) {
-    const given = new X509Certificate(settings.certificate);
-    if (!certifies(given, key)) {
-      throw new Error(`The certificate given certifies another key, not the key "${settings.keyLabel}" that the token holds. ${toCertify}`);
+// issued, which must certify that key, else one the demo authority issues;
+// null without either.
+async function certificateFor(publicKey: KeyObject, key: KeyProvisioning, authority: DemoAuthority | null): Promise<X509Certificate | null> {
+  if (key.certificate !== null) {
+    const given = new X509Certificate(key.certificate);
+    if (!certifies(given, publicKey)) {
+      throw new Error(`The certificate given certifies another key, not the key "${key.label}" that the token holds. ${toCertify(key, publicKey)}`);
     }
     return given;
   }
-  if (settings.authority === null) {
-    throw new Error(`The token holds no certificate for the key "${settings.keyLabel}". ${toCertify}`);
-  }
-  return demoCertificate(key, settings.authority);
+  return authority === null ? null : demoCertificate(publicKey, key, authority);
 }
 
-// Readies the label authority's token, then gives the certificate of its key,
-// as PEM: initialises the token when no token has its label and a free slot
-// can become it; generates the key in it when it holds none under that label;
-// and, when it holds no certificate of that key, keeps the one given, or one
-// the demo authority issues, beside the key. Running it again changes
-// nothing.
-export async function provisionedCertificate(settings: ProvisioningSettings): Promise<string> {
+// Readies a key in the token, then gives the certificate kept beside it, as
+// PEM, or what to do to have one when nothing certifies it.
+async function provisionedKey(pkcs11: pkcs11js.PKCS11, session: Handle, key: KeyProvisioning, authority: DemoAuthority | null): Promise<{ certificate: string } | { toCertify: string }> {
+  const { privateKey, publicKey: publicKeyHandle } = readyKeyPair(pkcs11, session, key);
+  const held = curveOf(pkcs11, session, publicKeyHandle);
+  if (held !== key.curve) {
+    throw keyOnAnotherCurve(pkcs11, session, key, held);
+  }
+  const publicKey = publicKeyOf(pkcs11, session, publicKeyHandle, key.curve);
+  const kept = certificateLabelled(pkcs11, session, key.label);
+  if (kept !== null && certifies(kept.certificate, publicKey)) {
+    return { certificate: kept.certificate.toString() };
+  }
+  const certificate = await certificateFor(publicKey, key, authority);
+  if (certificate === null) {
+    return { toCertify: `The token holds no certificate for the key "${key.label}". ${toCertify(key, publicKey)}` };
+  }
+  if (kept !== null) {
+    pkcs11.C_DestroyObject(session, kept.handle);
+  }
+  pkcs11.C_CreateObject(session, [
+    { type: pkcs11js.CKA_CLASS, value: pkcs11js.CKO_CERTIFICATE },
+    { type: pkcs11js.CKA_CERTIFICATE_TYPE, value: pkcs11js.CKC_X_509 },
+    { type: pkcs11js.CKA_TOKEN, value: true },
+    { type: pkcs11js.CKA_LABEL, value: key.label },
+    { type: pkcs11js.CKA_ID, value: bufferAttribute(pkcs11, session, privateKey, pkcs11js.CKA_ID) },
+    { type: pkcs11js.CKA_SUBJECT, value: Buffer.from(new x509.X509Certificate(certificate.raw).subjectName.toArrayBuffer()) },
+    { type: pkcs11js.CKA_VALUE, value: certificate.raw },
+  ]);
+  return { certificate: certificate.toString() };
+}
+
+// Readies the label authority's token, then gives the certificate of each of
+// its keys, as PEM, in their order: initialises the token when no token has
+// its label and a free slot can become it; generates each key in it when it
+// holds none under its label; and, when it holds no certificate of that key,
+// keeps the one given, or one the demo authority issues, beside the key. It
+// readies every key before it says which public keys to certify. Running it
+// again changes nothing.
+export async function provisionedCertificates(settings: ProvisioningSettings): Promise<ProvisionedKey[]> {
   const pkcs11 = loaded(settings.module);
   const slot = readyToken(pkcs11, settings);
   const session = loggedIn(pkcs11, slot, settings.pin, pkcs11js.CKF_RW_SESSION);
   try {
-    const { privateKey, publicKey } = readyKeyPair(pkcs11, session, settings.keyLabel);
-    const key = publicKeyOf(pkcs11, session, publicKey);
-    const kept = certificateLabelled(pkcs11, session, settings.keyLabel);
-    if (kept !== null && certifies(kept.certificate, key)) {
-      return kept.certificate.toString();
+    const provisioned: ProvisionedKey[] = [];
+    const uncertified: string[] = [];
+    for (const key of settings.keys) {
+      const outcome = await provisionedKey(pkcs11, session, key, settings.authority);
+      if ('certificate' in outcome) {
+        provisioned.push({ key, certificate: outcome.certificate });
+      } else {
+        uncertified.push(outcome.toCertify);
+      }
     }
-    const certificate = await certificateFor(key, settings);
-    if (kept !== null) {
-      pkcs11.C_DestroyObject(session, kept.handle);
+    if (uncertified.length > 0) {
+      throw new Error(uncertified.join('\n'));
     }
-    pkcs11.C_CreateObject(session, [
-      { type: pkcs11js.CKA_CLASS, value: pkcs11js.CKO_CERTIFICATE },
-      { type: pkcs11js.CKA_CERTIFICATE_TYPE, value: pkcs11js.CKC_X_509 },
-      { type: pkcs11js.CKA_TOKEN, value: true },
-      { type: pkcs11js.CKA_LABEL, value: settings.keyLabel },
-      { type: pkcs11js.CKA_ID, value: bufferAttribute(pkcs11, session, privateKey, pkcs11js.CKA_ID) },
-      { type: pkcs11js.CKA_SUBJECT, value: Buffer.from(new x509.X509Certificate(certificate.raw).subjectName.toArrayBuffer()) },
-      { type: pkcs11js.CKA_VALUE, value: certificate.raw },
-    ]);
-    return certificate.toString();
+    return provisioned;
   } finally {
     closeSession(pkcs11, session);
   }

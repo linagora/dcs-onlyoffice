@@ -87,11 +87,13 @@ policy:
   # /repo/deploy/spif/demo-fr.label-mapping.json; empty: none.
   labelMappingFile: ""
   revocationLists: ""
-  # The label authority's token, which keeps the key that signs bindings and
-  # bound labels, and its certificate (ADR 0012). With no module, SoftHSM's
-  # token, in a volume of its own, which an init container readies at each
-  # start: it generates the key there, and keeps beside it the certificate
-  # BINDING_SIGNING_CERTIFICATE gives, else one that the demo authority of
+  # The label authority's token, which keeps its two keys and their
+  # certificates (ADR 0012, ADR 0013): the EC P-384 key that signs document
+  # label bindings, and the EC P-256 key that signs bound labels. With no
+  # module, SoftHSM's token, in a volume of its own, which an init container
+  # readies at each start: it generates the keys there, and keeps beside each
+  # the certificate BINDING_SIGNING_CERTIFICATE or
+  # BOUND_LABEL_SIGNING_CERTIFICATE gives, else one that the demo authority of
   # BINDING_AUTHORITY_KEY issues. Another module, a hardware token's, must be
   # in the image, and its token readied outside the chart (docs/kubernetes.md).
   labelAuthorityToken:
@@ -99,7 +101,10 @@ policy:
     # At most 32 bytes.
     label: DCS label authority
     # A new label gives a new key: the way to change keys (docs/kubernetes.md).
+    # The key that signs document label bindings.
     keyLabel: binding-signer
+    # The key that signs bound labels.
+    boundLabelKeyLabel: bound-label-signer
     storage:
       size: 64Mi
       # Empty: the cluster's default class.

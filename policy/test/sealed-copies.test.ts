@@ -8,6 +8,7 @@ import { after, before, describe, it } from 'node:test';
 import { DOMParser } from '@xmldom/xmldom';
 import type { FastifyInstance } from 'fastify';
 import JSZip from 'jszip';
+import type { BindingSigner } from '../src/binding-signature.ts';
 import { buildPolicyServer } from '../src/server.ts';
 import { type Assertion, LABEL_SCHEMA, signingInputOf } from './assertion-signing-input.ts';
 import { bindingSigner, NOW } from './certificates.ts';
@@ -64,7 +65,8 @@ interface PortalRequest {
 
 describe('the sealed copies that the portal asks the label authority for', () => {
   let keys = '';
-  let certificate = '';
+  // The certificate of the P-256 key that signs bound labels.
+  let boundLabelCertificate = '';
   let server: FastifyInstance;
   // A policy service whose binding key is not the first one's, to sign what
   // the first one does not trust.
@@ -72,11 +74,15 @@ describe('the sealed copies that the portal asks the label authority for', () =>
 
   before(async () => {
     keys = await mkdtemp(path.join(tmpdir(), 'sealed-copy-keys-'));
-    for (const name of ['signer', 'other-signer']) {
-      execFileSync('openssl', ['ecparam', '-name', 'prime256v1', '-genkey', '-noout', '-out', path.join(keys, `${name}.key`)]);
+    for (const [name, curve] of [
+      ['signer', 'secp384r1'],
+      ['other-signer', 'secp384r1'],
+      ['bound-label-signer', 'prime256v1'],
+    ] as const) {
+      execFileSync('openssl', ['ecparam', '-name', curve, '-genkey', '-noout', '-out', path.join(keys, `${name}.key`)]);
       execFileSync('openssl', ['req', '-new', '-x509', '-key', path.join(keys, `${name}.key`), '-out', path.join(keys, `${name}.pem`), '-days', '30', '-subj', `/CN=Fictional ${name}`]);
     }
-    certificate = await readFile(path.join(keys, 'signer.pem'), 'utf8');
+    boundLabelCertificate = await readFile(path.join(keys, 'bound-label-signer.pem'), 'utf8');
     server = await signingServer('signer');
     otherServer = await signingServer('other-signer');
   });
@@ -87,15 +93,18 @@ describe('the sealed copies that the portal asks the label authority for', () =>
     await rm(keys, { recursive: true, force: true });
   });
 
+  // A policy service that signs bindings with that key, and bound labels with
+  // the P-256 key.
   async function signingServer(name: string): Promise<FastifyInstance> {
     return buildPolicyServer({
       spifDirectory: DEMO_SPIFS,
-      bindingSignature: {
-        secret: SECRET,
-        signer: bindingSigner({ privateKey: await readFile(path.join(keys, `${name}.key`), 'utf8'), certificate: await readFile(path.join(keys, `${name}.pem`), 'utf8') }),
-      },
+      bindingSignature: { secret: SECRET, signer: await keySigner(name), boundLabelSigner: await keySigner('bound-label-signer') },
       now: () => NOW,
     });
+  }
+
+  async function keySigner(name: string): Promise<BindingSigner> {
+    return bindingSigner({ privateKey: await readFile(path.join(keys, `${name}.key`), 'utf8'), certificate: await readFile(path.join(keys, `${name}.pem`), 'utf8') });
   }
 
   // A document labelled `base`, whose binding the policy service signed for
@@ -334,7 +343,7 @@ describe('the sealed copies that the portal asks the label authority for', () =>
   });
 
   describe('the signature of the document label assertion of a sealed copy', () => {
-    it('signs the binding of the assertion of the verified label, with the binding key, as an ES256 JWS that the binding certificate verifies', async () => {
+    it('signs the binding of the assertion of the verified label, with the key that signs bound labels, as an ES256 JWS that its certificate verifies', async () => {
       const { file } = await storedPackage();
       const assertion = documentLabelAssertion(await sealedLabelXml(file));
       const signingInput = signingInputOf(assertion);
@@ -345,7 +354,7 @@ describe('the sealed copies that the portal asks the label authority for', () =>
       const signature = Buffer.from(response.json<{ signature: string }>().signature, 'base64url');
       // R || S, 32 bytes each (RFC 7518, section 3.4).
       assert.equal(signature.length, 64);
-      assert.ok(verify('sha256', Buffer.from(signingInput), { key: certificate, dsaEncoding: 'ieee-p1363' }, signature));
+      assert.ok(verify('sha256', Buffer.from(signingInput), { key: boundLabelCertificate, dsaEncoding: 'ieee-p1363' }, signature));
     });
 
     it("signs a workbook's as a text document's", async () => {

@@ -211,11 +211,11 @@ for name in $missing; do
 done
 echo "$ENV_FILE had $count missing secret(s)"
 if [ "$migrated" = true ]; then
-  echo "removed BINDING_SIGNING_KEY, the key that earlier versions kept here, and emptied BINDING_SIGNING_CERTIFICATE: the label authority's token generates a new key when the stack starts"
+  echo "removed BINDING_SIGNING_KEY, the key that earlier versions kept here, and emptied BINDING_SIGNING_CERTIFICATE: the label authority's token generates its keys when the stack starts"
   if [ "$issued_certificate" = true ]; then
     echo "added the certificate of the key removed to BINDING_PREVIOUS_CERTIFICATES: the portions sealed before still open without a warning"
   fi
   if ! is_set BINDING_AUTHORITY_KEY; then
-    echo "$ENV_FILE holds no demo authority to certify the token's new key: the stack starts once you give its certificate. Run docker compose run --rm label-authority-token, which names the public key to certify, have your authority certify it, then set BINDING_SIGNING_CERTIFICATE to the certificate, base64-encoded"
+    echo "$ENV_FILE holds no demo authority to certify the token's new keys: the stack starts once you give their certificates. Run docker compose run --rm label-authority-token, which names the public key of each key to certify, have your authority certify them, then set BINDING_SIGNING_CERTIFICATE and BOUND_LABEL_SIGNING_CERTIFICATE to their certificates, base64-encoded"
   fi
 fi

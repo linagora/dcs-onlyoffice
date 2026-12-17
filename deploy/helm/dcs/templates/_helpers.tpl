@@ -47,7 +47,7 @@ https://tdf.{{ include "dcs.domain" . }}/kas
       {{- end }}
 {{- end }}
 
-{{/* The label authority's token, for the policy service and the init container that readies it (ADR 0012): SoftHSM's unless another module is named. */}}
+{{/* The label authority's token and its two keys, for the policy service and the init container that readies it (ADR 0012, ADR 0013): SoftHSM's unless another module is named. */}}
 {{- define "dcs.labelAuthorityTokenEnv" -}}
 {{- $token := .Values.policy.labelAuthorityToken -}}
 - name: PKCS11_MODULE
@@ -56,6 +56,8 @@ https://tdf.{{ include "dcs.domain" . }}/kas
   value: {{ $token.label | quote }}
 - name: BINDING_SIGNING_KEY_LABEL
   value: {{ $token.keyLabel | quote }}
+- name: BOUND_LABEL_SIGNING_KEY_LABEL
+  value: {{ $token.boundLabelKeyLabel | quote }}
 {{ include "dcs.secretEnv" (dict "root" . "env" "PKCS11_PIN") }}
 {{- end }}
 

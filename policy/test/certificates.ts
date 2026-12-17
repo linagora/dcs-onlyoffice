@@ -1,18 +1,19 @@
 import 'reflect-metadata';
 import { execFileSync } from 'node:child_process';
-import { createPrivateKey, sign, webcrypto } from 'node:crypto';
+import { createPrivateKey, createPublicKey, randomBytes, sign, webcrypto } from 'node:crypto';
 import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import * as x509 from '@peculiar/x509';
-import type { BindingSigner } from '../src/binding-signature.ts';
+import { type BindingSigner, signingHashOf } from '../src/binding-signature.ts';
 
 x509.cryptoProvider.set(webcrypto);
 
 // The tests' clock, around which certificates are valid.
 export const NOW: Date = new Date('2026-09-28T09:00:00.000Z');
 export const DAY_MS: number = 24 * 60 * 60 * 1000;
-// ECDSA P-256 with SHA-256, as ADatP-4778.2 requires of signatures.
+// ECDSA P-256 with SHA-256, with which the authorities of these tests sign
+// certificates and revocation lists.
 const ALGORITHM = { name: 'ECDSA', namedCurve: 'P-256', hash: 'SHA-256' } as const;
 
 // A certificate authority: its keys, its private key as PEM, and its
@@ -38,10 +39,29 @@ export interface PemSigner {
 }
 
 // The binding signer of a key the tests keep in memory: their stand-in for
-// the label authority's token, which the token's own tests open.
+// the label authority's token, which the token's own tests open. It hashes
+// with the digest its key's curve pairs with, as the token's signer does.
 export function bindingSigner({ privateKey, certificate }: PemSigner): BindingSigner {
   const key = createPrivateKey(privateKey);
-  return { certificate, sign: (data) => sign('sha256', data, { key, dsaEncoding: 'ieee-p1363' }) };
+  return { certificate, sign: (data) => sign(signingHashOf(key), data, { key, dsaEncoding: 'ieee-p1363' }) };
+}
+
+// A key the tests keep in memory, on that curve, and its self-signed
+// certificate, valid from a month before the tests' clock to a year after it.
+export async function selfSigned(name: string, namedCurve: 'P-256' | 'P-384'): Promise<PemSigner> {
+  const algorithm = { name: 'ECDSA', namedCurve, hash: namedCurve === 'P-384' ? 'SHA-384' : 'SHA-256' } as const;
+  const keys = await webcrypto.subtle.generateKey(algorithm, true, ['sign', 'verify']);
+  const certificate = await x509.X509CertificateGenerator.createSelfSigned({
+    serialNumber: '01',
+    name: `CN=${name}`,
+    notBefore: new Date(NOW.getTime() - 30 * DAY_MS),
+    notAfter: new Date(NOW.getTime() + 365 * DAY_MS),
+    signingAlgorithm: algorithm,
+    keys,
+    extensions: [new x509.KeyUsagesExtension(x509.KeyUsageFlags.digitalSignature, true)],
+  });
+  const privateKey = x509.PemConverter.encode(await webcrypto.subtle.exportKey('pkcs8', keys.privateKey), 'PRIVATE KEY');
+  return { privateKey, certificate: certificate.toString('pem') };
 }
 
 export async function authority(name: string): Promise<Authority> {
@@ -86,21 +106,22 @@ export async function issued(by: Authority, serialNumber: string, issuance: Issu
   return { privateKey, certificate: certificate.toString('pem'), serialNumber };
 }
 
-// A signing certificate the authority issues for a public key, PEM, that
-// another holds, valid from a day before now to a year after.
+// A signing certificate the authority issues for a public key, PEM, on P-256
+// or P-384, that another holds, valid from a day before now to a year after.
 export async function issuedFor(by: Authority, publicKey: string): Promise<string> {
   const [spki] = x509.PemConverter.decode(publicKey);
   if (spki === undefined) {
     throw new Error('Expected a public key in PEM');
   }
+  const namedCurve = createPublicKey(publicKey).asymmetricKeyDetails?.namedCurve === 'secp384r1' ? 'P-384' : 'P-256';
   const certificate = await x509.X509CertificateGenerator.create({
-    serialNumber: '7f01',
+    serialNumber: randomBytes(8).toString('hex').replace(/^[89a-f]/, '7'),
     subject: 'CN=Fictional binding signer certified elsewhere',
     issuer: by.certificate.subject,
     notBefore: new Date(Date.now() - DAY_MS),
     notAfter: new Date(Date.now() + 365 * DAY_MS),
     signingAlgorithm: ALGORITHM,
-    publicKey: await webcrypto.subtle.importKey('spki', spki, { name: 'ECDSA', namedCurve: 'P-256' }, true, ['verify']),
+    publicKey: await webcrypto.subtle.importKey('spki', spki, { name: 'ECDSA', namedCurve }, true, ['verify']),
     signingKey: by.keys.privateKey,
     extensions: [new x509.KeyUsagesExtension(x509.KeyUsageFlags.digitalSignature, true)],
   });

@@ -7,11 +7,19 @@ import type { Handle } from 'pkcs11js';
 // demo. The token generates each key, keeps it, and signs with it; beside it,
 // under the same label, it keeps the certificate that says whose key it is
 // (ADR 0012). This module reaches the token, for the policy service, which
-// signs with its key, and for the job that readies it.
+// signs with its keys, and for the job that readies it.
 
-// The label of the key that signs bindings and bound labels, unless the
-// settings name another.
-const DEFAULT_KEY_LABEL = 'binding-signer';
+// The labels of the label authority's two keys, unless the settings name
+// others: the EC P-384 key that signs document label bindings, and the EC
+// P-256 key that signs bound labels (ADR 0013).
+const DEFAULT_BINDING_KEY_LABEL = 'binding-signer';
+const DEFAULT_BOUND_LABEL_KEY_LABEL = 'bound-label-signer';
+
+// The labels under which the token keeps the label authority's two keys.
+export interface KeyLabels {
+  binding: string;
+  boundLabel: string;
+}
 
 // Where the label authority's token is: the PKCS#11 library that reaches it,
 // the label of the token, which designates the slot that holds it whatever
@@ -22,10 +30,11 @@ export interface TokenSettings {
   pin: string;
 }
 
-// The token and the key that the settings name: PKCS11_MODULE,
-// PKCS11_TOKEN_LABEL, PKCS11_PIN, and BINDING_SIGNING_KEY_LABEL, which is
-// binding-signer unless set.
-export function labelAuthorityKey(environment: NodeJS.ProcessEnv): { token: TokenSettings; keyLabel: string } {
+// The token and the keys that the settings name: PKCS11_MODULE,
+// PKCS11_TOKEN_LABEL, PKCS11_PIN, then BINDING_SIGNING_KEY_LABEL and
+// BOUND_LABEL_SIGNING_KEY_LABEL, which are binding-signer and
+// bound-label-signer unless set, and must name two keys.
+export function labelAuthorityKeys(environment: NodeJS.ProcessEnv): { token: TokenSettings; keyLabels: KeyLabels } {
   const required = (name: string): string => {
     const value = environment[name] ?? '';
     if (value === '') {
@@ -33,10 +42,20 @@ export function labelAuthorityKey(environment: NodeJS.ProcessEnv): { token: Toke
     }
     return value;
   };
-  const keyLabel = environment.BINDING_SIGNING_KEY_LABEL ?? '';
+  const labelOr = (name: string, fallback: string): string => {
+    const value = environment[name] ?? '';
+    return value === '' ? fallback : value;
+  };
+  const keyLabels = {
+    binding: labelOr('BINDING_SIGNING_KEY_LABEL', DEFAULT_BINDING_KEY_LABEL),
+    boundLabel: labelOr('BOUND_LABEL_SIGNING_KEY_LABEL', DEFAULT_BOUND_LABEL_KEY_LABEL),
+  };
+  if (keyLabels.binding === keyLabels.boundLabel) {
+    throw new Error(`BINDING_SIGNING_KEY_LABEL and BOUND_LABEL_SIGNING_KEY_LABEL must name two keys: both name "${keyLabels.binding}"`);
+  }
   return {
     token: { module: required('PKCS11_MODULE'), tokenLabel: required('PKCS11_TOKEN_LABEL'), pin: required('PKCS11_PIN') },
-    keyLabel: keyLabel === '' ? DEFAULT_KEY_LABEL : keyLabel,
+    keyLabels,
   };
 }
 

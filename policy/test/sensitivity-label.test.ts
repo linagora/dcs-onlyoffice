@@ -8,7 +8,7 @@ import { DOMParser } from '@xmldom/xmldom';
 import type { FastifyInstance } from 'fastify';
 import JSZip from 'jszip';
 import { buildPolicyServer } from '../src/server.ts';
-import { bindingSigner } from './certificates.ts';
+import { bindingSigner, type PemSigner, selfSigned } from './certificates.ts';
 import { verifyWithXmlsec } from './xmlsec.ts';
 
 const DEMO_SPIFS = path.join(import.meta.dirname, '..', '..', 'deploy', 'spif');
@@ -24,7 +24,7 @@ const VARIANT_TYPES_NAMESPACE = 'http://schemas.openxmlformats.org/officeDocumen
 // The format identifier of user-defined properties, which Office requires of
 // the sensitivity label properties ([MS-OI29500] §2.1.1724, §3.11.2).
 const USER_DEFINED_PROPERTIES = '{D5CDD505-2E9C-101B-9397-08002B2CF9AE}';
-// Parts ADatP-4778.2 Tables 5-2 and 5-3 require a whole-document binding to
+// Parts ADatP-4778.2 Tables 12 and 13 require a whole-document binding to
 // reference, when the package holds them; the relationship parts and the
 // content types; and the Custom XML parts, of which the demo templates hold
 // none but those the tests write. The binding references them all but its
@@ -57,12 +57,14 @@ describe('the sensitivity label of a stored document', () => {
   let server: FastifyInstance;
   let keys = '';
   let certificate = '';
+  let boundLabelSigner: PemSigner;
 
   before(async () => {
     keys = await mkdtemp(path.join(tmpdir(), 'sensitivity-label-keys-'));
-    execFileSync('openssl', ['ecparam', '-name', 'prime256v1', '-genkey', '-noout', '-out', path.join(keys, 'signer.key')]);
+    execFileSync('openssl', ['ecparam', '-name', 'secp384r1', '-genkey', '-noout', '-out', path.join(keys, 'signer.key')]);
     execFileSync('openssl', ['req', '-new', '-x509', '-key', path.join(keys, 'signer.key'), '-out', path.join(keys, 'signer.pem'), '-days', '30', '-subj', '/CN=Fictional signer']);
     certificate = await readFile(path.join(keys, 'signer.pem'), 'utf8');
+    boundLabelSigner = await selfSigned('Fictional bound label signer', 'P-256');
     server = await signingServer(DEMO_LABEL_MAPPING);
   });
   after(async () => {
@@ -79,6 +81,7 @@ describe('the sensitivity label of a stored document', () => {
       bindingSignature: {
         secret: SECRET,
         signer: bindingSigner({ privateKey: await readFile(path.join(keys, 'signer.key'), 'utf8'), certificate: await readFile(path.join(keys, 'signer.pem'), 'utf8') }),
+        boundLabelSigner: bindingSigner(boundLabelSigner),
       },
       now: clock,
     });

@@ -3,7 +3,7 @@ import JSZip from 'jszip';
 import { inspectPackage, type PackageInspection, type RelationshipTargets, relationshipTargets } from './docx.ts';
 
 export const XLSX_TYPE = 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet';
-// ADatP-4778.2 Tables 5-2 and 5-3 for SpreadsheetML, chart styles under the
+// ADatP-4778.2 Tables 12 and 13 for SpreadsheetML, chart styles under the
 // table's name and under the one Microsoft Excel and ONLYOFFICE write, and
 // the parts that can hold a workbook's content that the tables leave out, as
 // docs/research/onlyoffice-spreadsheets.md, section 11.4, lists them.

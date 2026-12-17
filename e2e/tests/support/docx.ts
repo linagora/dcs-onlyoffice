@@ -49,6 +49,8 @@ export interface DocumentBinding {
   references: string[];
   // Whether an XML signature opens the binding.
   signed: boolean;
+  // The algorithm of the signature, null without one.
+  signatureMethod: string | null;
   // The certificate the signature's KeyInfo holds, in base64; null without
   // one.
   signingCertificate: string | null;
@@ -86,7 +88,7 @@ export interface PackageInspection {
   // label, which it rewrites when it finds it stale; null without one.
   documentLabel: string | null;
   // Present parts that a whole-document binding references: those of
-  // ADatP-4778.2 Tables 5-2 and 5-3 and the others that can hold content, by
+  // ADatP-4778.2 Tables 12 and 13 and the others that can hold content, by
   // format; the Custom XML parts but the binding's; the relationship parts
   // and the content types.
   bindableParts: string[];
@@ -121,7 +123,7 @@ const VARIANT_TYPES_NAMESPACE = 'http://schemas.openxmlformats.org/officeDocumen
 export const BINDING_NAMESPACE = 'urn:nato:stanag:4778:bindinginformation:1:0';
 export const SIGNATURE_NAMESPACE = 'http://www.w3.org/2000/09/xmldsig#';
 export const LABEL_NAMESPACE = 'urn:nato:stanag:4774:confidentialitymetadatalabel:1:0';
-// ADatP-4778.2 Tables 5-2 and 5-3 for WordprocessingML, and the parts that can
+// ADatP-4778.2 Tables 12 and 13 for WordprocessingML, and the parts that can
 // hold a text document's content that the tables leave out, as
 // docs/research/labelling-standards.md, section 4.9, lists them.
 const BINDABLE_PART = new RegExp(
@@ -306,6 +308,7 @@ function readBinding(xml: string): DocumentBinding | null {
     labelOriginator: originator === undefined ? null : { idType: originator.getAttribute('IDType'), name: originator.textContent ?? '' },
     references: elements(root, BINDING_NAMESPACE, 'DataReference').map((reference) => reference.getAttribute('URI') ?? ''),
     signed: first?.namespaceURI === SIGNATURE_NAMESPACE && first.localName === 'Signature',
+    signatureMethod: elements(root, SIGNATURE_NAMESPACE, 'SignatureMethod')[0]?.getAttribute('Algorithm') ?? null,
     signingCertificate: elements(root, SIGNATURE_NAMESPACE, 'X509Certificate')[0]?.textContent?.replace(/\s/g, '') ?? null,
   };
 }

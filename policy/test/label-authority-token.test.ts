@@ -10,6 +10,7 @@ import { promisify } from 'node:util';
 import type { FastifyInstance, LightMyRequestResponse } from 'fastify';
 import JSZip from 'jszip';
 import pkcs11js from 'pkcs11js';
+import type { KeyLabels } from '../src/label-authority-token.ts';
 import { buildPolicyServer } from '../src/server.ts';
 import { tokenSigner } from '../src/token-signer.ts';
 import { type Assertion, LABEL_SCHEMA, signingInputOf } from './assertion-signing-input.ts';
@@ -28,6 +29,9 @@ const DOCX_TYPE = 'application/vnd.openxmlformats-officedocument.wordprocessingm
 const SECRET = 'fictional-binding-signature-secret';
 const BINDING_PART = 'customXml/item1.xml';
 const DIFFUSION_RESTREINTE = 'DEMO-FR:2';
+const ECDSA_SHA384 = 'http://www.w3.org/2001/04/xmldsig-more#ecdsa-sha384';
+// The labels of the label authority's keys unless the settings name others.
+const KEY_LABELS: KeyLabels = { binding: 'binding-signer', boundLabel: 'bound-label-signer' };
 const TOKEN_LABEL = 'Fictional label authority';
 // A token of its own, which one test takes out of the policy service's reach.
 const DISTANT_TOKEN_LABEL = 'Fictional distant token';
@@ -88,15 +92,44 @@ async function softHsmConfiguration(directory: string): Promise<string> {
   return configuration;
 }
 
-// How the job readies a token besides the key's label: which token, through
+// The certificates of the label authority's keys, PEM, by the use of each.
+interface Certificates {
+  binding: string;
+  boundLabel: string;
+}
+
+// The certificates the job writes, each after a line that names its key: the
+// key that signs document label bindings, then the key that signs bound
+// labels.
+function certificatesOf(output: string, keyLabels: KeyLabels): Certificates {
+  const written = Array.from(output.matchAll(/^Key "([^"\n]*)", which signs ([^\n]*):\n(-----BEGIN CERTIFICATE-----\n[^-]+-----END CERTIFICATE-----\n)/gm), ([, label, signs, certificate]) => ({ label, signs, certificate }));
+  assert.deepEqual(
+    written.map(({ label, signs }) => ({ label, signs })),
+    [
+      { label: keyLabels.binding, signs: 'document label bindings' },
+      { label: keyLabels.boundLabel, signs: 'bound labels' },
+    ],
+  );
+  return { binding: written[0]?.certificate ?? '', boundLabel: written[1]?.certificate ?? '' };
+}
+
+// The public keys that the job, finding no certificate for them, names to
+// certify, by key label.
+function publicKeysToCertifyIn(stderr: string): Map<string, string> {
+  return new Map(
+    Array.from(stderr.matchAll(/certify the public key of "([^"\n]*)"[^\n]*:\n(-----BEGIN PUBLIC KEY-----[^-]+-----END PUBLIC KEY-----)/g), ([, label = '', publicKey = '']) => [label, publicKey]),
+  );
+}
+
+// How the job readies a token besides the keys' labels: which token, through
 // which SoftHSM configuration, with which PIN, and the demo authority, or
-// none, to certify the key, or the certificate to keep.
+// none, to certify the keys, or the certificates to keep.
 interface Provisioning {
   tokenLabel?: string;
   configuration?: string;
   pin?: string;
   certifiedBy?: Authority | null;
-  certificate?: string | null;
+  certificates?: Partial<Certificates>;
 }
 
 // How the policy service started from these tests reaches its token, which
@@ -114,58 +147,69 @@ describe('The label authority keys in a PKCS#11 token', () => {
   // The folder in which SoftHSM keeps the distant token.
   let distantToken: string;
   let demoAuthority: Authority;
-  let certificate: string;
+  let certificates: Certificates;
   let server: FastifyInstance;
 
   function tokenSettings(tokenLabel: string, pin: string, softHsm: string = configuration): NodeJS.ProcessEnv {
     return { ...process.env, SOFTHSM2_CONF: softHsm, PKCS11_MODULE: module, PKCS11_TOKEN_LABEL: tokenLabel, PKCS11_PIN: pin };
   }
 
-  // Runs the job that readies the token, with the key it is to hold, and
-  // gives the certificate it writes.
-  async function provisioningJob(keyLabel: string, provisioning: Provisioning = {}): Promise<string> {
-    const { tokenLabel = TOKEN_LABEL, configuration: softHsm = configuration, pin = PIN, certifiedBy = demoAuthority, certificate = null } = provisioning;
+  function keyLabelSettings({ binding, boundLabel }: KeyLabels): NodeJS.ProcessEnv {
+    return { BINDING_SIGNING_KEY_LABEL: binding, BOUND_LABEL_SIGNING_KEY_LABEL: boundLabel };
+  }
+
+  // Runs the job that readies the token, with the keys it is to hold under
+  // the labels given, the default ones otherwise, and gives the certificates
+  // it writes.
+  async function provisioningJob(labels: Partial<KeyLabels> = {}, provisioning: Provisioning = {}): Promise<Certificates> {
+    const { tokenLabel = TOKEN_LABEL, configuration: softHsm = configuration, pin = PIN, certifiedBy = demoAuthority, certificates: given = {} } = provisioning;
+    const keyLabels = { ...KEY_LABELS, ...labels };
     const { stdout } = await run(process.execPath, [PROVISIONING_JOB], {
       env: {
         ...tokenSettings(tokenLabel, pin, softHsm),
+        ...keyLabelSettings(keyLabels),
         PKCS11_SO_PIN: SO_PIN,
-        BINDING_SIGNING_KEY_LABEL: keyLabel,
         ...(certifiedBy === null ? {} : { BINDING_AUTHORITY_KEY: base64(certifiedBy.privateKey), BINDING_TRUST_ANCHORS: base64(certifiedBy.pem) }),
-        ...(certificate === null ? {} : { BINDING_SIGNING_CERTIFICATE: base64(certificate) }),
+        ...(given.binding === undefined ? {} : { BINDING_SIGNING_CERTIFICATE: base64(given.binding) }),
+        ...(given.boundLabel === undefined ? {} : { BOUND_LABEL_SIGNING_CERTIFICATE: base64(given.boundLabel) }),
       },
     });
-    return stdout;
+    return certificatesOf(stdout, keyLabels);
   }
 
-  // What the job says to certify when it holds no certificate for the key.
-  async function publicKeyToCertify(keyLabel: string): Promise<string> {
-    let named = '';
-    await assert.rejects(provisioningJob(keyLabel, { certifiedBy: null }), (error: unknown) => {
-      named = /-----BEGIN PUBLIC KEY-----[^-]+-----END PUBLIC KEY-----/.exec(stderrOf(error))?.[0] ?? '';
+  // What the job says to certify when it holds no certificate for the keys
+  // under those labels.
+  async function publicKeysToCertify(keyLabels: KeyLabels): Promise<Certificates> {
+    let named = new Map<string, string>();
+    await assert.rejects(provisioningJob(keyLabels, { certifiedBy: null }), (error: unknown) => {
+      named = publicKeysToCertifyIn(stderrOf(error));
       return true;
     });
-    assert.notEqual(named, '', 'the job names the public key to certify');
-    return named;
+    const publicKeys = { binding: named.get(keyLabels.binding) ?? '', boundLabel: named.get(keyLabels.boundLabel) ?? '' };
+    assert.ok(publicKeys.binding !== '' && publicKeys.boundLabel !== '', 'the job names the public key of each key to certify');
+    return publicKeys;
   }
 
-  // The policy service, in this process, signing with the key that the token
-  // holds under that label.
-  async function signingServer(keyLabel: string, service: Service = {}): Promise<FastifyInstance> {
+  // The policy service, in this process, signing with the keys that the
+  // token holds under the labels given, the default ones otherwise.
+  async function signingServer(labels: Partial<KeyLabels> = {}, service: Service = {}): Promise<FastifyInstance> {
     const { tokenLabel = TOKEN_LABEL, trustAnchors = demoAuthority.pem, logLines = null } = service;
+    const keyLabels = { ...KEY_LABELS, ...labels };
+    const token = { module, tokenLabel, pin: PIN };
     return buildPolicyServer({
       spifDirectory: DEMO_SPIFS,
       clearanceDirectory: { store: new MemoryClearanceStore(), seedFolder: DEMO_SEEDS },
-      bindingSignature: { secret: SECRET, signer: tokenSigner({ module, tokenLabel, pin: PIN }, keyLabel), trustAnchors },
+      bindingSignature: { secret: SECRET, signer: tokenSigner(token, keyLabels.binding), boundLabelSigner: tokenSigner(token, keyLabels.boundLabel), trustAnchors },
       logger: logLines === null ? false : { stream: { write: (line) => logLines.push(line) } },
     });
   }
 
-  // The policy service started as its image starts it, signing with the key
-  // that the token holds under that label: it ends only when it cannot start,
-  // or once it has run too long.
-  async function startedService(keyLabel: string): Promise<void> {
+  // The policy service started as its image starts it, signing with the keys
+  // that the token holds under those labels: it ends only when it cannot
+  // start, or once it has run too long.
+  async function startedService(keyLabels: KeyLabels): Promise<void> {
     await run(process.execPath, [POLICY_SERVICE], {
-      env: { ...tokenSettings(TOKEN_LABEL, PIN), BINDING_SIGNING_KEY_LABEL: keyLabel, BINDING_SIGNATURE_SECRET: SECRET, SPIF_DIR: DEMO_SPIFS, DIRECTORY_DB_HOST: '', PORT: '0' },
+      env: { ...tokenSettings(TOKEN_LABEL, PIN), ...keyLabelSettings(keyLabels), BINDING_SIGNATURE_SECRET: SECRET, SPIF_DIR: DEMO_SPIFS, DIRECTORY_DB_HOST: '', PORT: '0' },
       timeout: 30_000,
     });
   }
@@ -191,15 +235,15 @@ describe('The label authority keys in a PKCS#11 token', () => {
     demoAuthority = await authority('Fictional demo authority');
     // Both tokens exist, with their keys, before this process opens the
     // library: SoftHSM lists the tokens of its folder then.
-    certificate = await provisioningJob('binding-signer');
+    certificates = await provisioningJob();
     const tokens = path.join(directory, 'tokens');
     const before = await readdir(tokens);
-    await provisioningJob('binding-signer', { tokenLabel: DISTANT_TOKEN_LABEL });
+    await provisioningJob({}, { tokenLabel: DISTANT_TOKEN_LABEL });
     const [distant] = (await readdir(tokens)).filter((name) => !before.includes(name));
     assert.ok(distant !== undefined, 'the job initialises a token of its own');
     distantToken = path.join(tokens, distant);
     process.env.SOFTHSM2_CONF = configuration;
-    server = await signingServer('binding-signer');
+    server = await signingServer();
   });
   after(async () => {
     await server.close();
@@ -240,24 +284,30 @@ describe('The label authority keys in a PKCS#11 token', () => {
     return { docx: await zip.generateAsync({ type: 'uint8array' }), bindingXml: signed.xml };
   }
 
-  it('has the demo authority certify the key it generates in the token', () => {
-    const issued = new X509Certificate(certificate);
+  it('has the demo authority certify the keys it generates in the token: a P-384 key for document label bindings, a P-256 key for bound labels', () => {
     const issuer = new X509Certificate(demoAuthority.pem);
-    assert.ok(issued.checkIssued(issuer));
-    assert.ok(issued.verify(issuer.publicKey));
-    assert.equal(issued.publicKey.asymmetricKeyDetails?.namedCurve, 'prime256v1');
+    const issued = [certificates.binding, certificates.boundLabel].map((pem) => {
+      const certificate = new X509Certificate(pem);
+      return { issued: certificate.checkIssued(issuer) && certificate.verify(issuer.publicKey), curve: certificate.publicKey.asymmetricKeyDetails?.namedCurve, subject: certificate.subject };
+    });
+
+    assert.deepEqual(issued, [
+      { issued: true, curve: 'secp384r1', subject: 'CN=DCS ONLYOFFICE demo binding signer' },
+      { issued: true, curve: 'prime256v1', subject: 'CN=DCS ONLYOFFICE demo bound label signer' },
+    ]);
   });
 
-  it('signs a document label binding with the key in the token', async () => {
+  it('signs a document label binding with the P-384 key in the token, with ecdsa-sha384', async () => {
     const { docx, bindingXml } = await signedDocument(server);
 
-    assert.ok(bindingXml.includes(certificateBody(certificate)), 'the binding carries the certificate the token keeps');
+    assert.ok(bindingXml.includes(certificateBody(certificates.binding)), 'the binding carries the certificate the token keeps beside that key');
+    assert.ok(bindingXml.includes(`<SignatureMethod Algorithm="${ECDSA_SHA384}"/>`), 'the binding is signed with ecdsa-sha384');
     // xmlsec1 trusts the demo authority, which issued that certificate.
     const verification = await verifyWithXmlsec(docx, bindingXml, demoAuthority.pem);
     assert.equal(verification.status, 0);
   });
 
-  it('signs a bound label with the key in the token, as an ES256 JWS', async () => {
+  it('signs a bound label with the P-256 key in the token, as an ES256 JWS', async () => {
     const label = await server.inject({ method: 'POST', url: '/policies/DEMO-FR/labels/adatp4774', headers: identity(ALICE), payload: { code: DIFFUSION_RESTREINTE } });
     assert.equal(label.statusCode, 200);
     const assertion: Assertion = {
@@ -274,60 +324,61 @@ describe('The label authority keys in a PKCS#11 token', () => {
     assert.equal(response.statusCode, 200);
     const signature = Buffer.from(response.json<{ signature: string }>().signature, 'base64url');
     // The certificate the job wrote checks it, as R || S (RFC 7518, section 3.4).
-    assert.ok(verify('sha256', Buffer.from(signingInput), { key: certificate, dsaEncoding: 'ieee-p1363' }, signature));
+    assert.ok(verify('sha256', Buffer.from(signingInput), { key: certificates.boundLabel, dsaEncoding: 'ieee-p1363' }, signature));
   });
 
-  it('publishes the key in the token as the one that checks bound labels', async () => {
+  it('publishes the P-256 key in the token as the one that checks bound labels', async () => {
     const response = await server.inject({ method: 'GET', url: '/labels/assertion-keys' });
 
     const { keys } = response.json() as { keys: { alg: string; publicKey: string }[] }; // SAFETY: the route's documented answer
     // OpenSSL reads the public key of the certificate the job wrote.
-    assert.deepEqual(keys, [{ alg: 'ES256', publicKey: execFileSync('openssl', ['x509', '-pubkey', '-noout'], { input: certificate, encoding: 'utf8' }) }]);
+    assert.deepEqual(keys, [{ alg: 'ES256', publicKey: execFileSync('openssl', ['x509', '-pubkey', '-noout'], { input: certificates.boundLabel, encoding: 'utf8' }) }]);
   });
 
-  it('keeps the key and its certificate when it runs again', async () => {
-    assert.equal(await provisioningJob('binding-signer'), certificate);
+  it('keeps the keys and their certificates when it runs again', async () => {
+    assert.deepEqual(await provisioningJob(), certificates);
   });
 
   it('gives a new key, with a certificate of its own, under a new label', async () => {
-    const renewed = await provisioningJob('binding-signer-renewed');
-    const renewedServer = await signingServer('binding-signer-renewed');
+    const renewed = await provisioningJob({ binding: 'binding-signer-renewed' });
+    const renewedServer = await signingServer({ binding: 'binding-signer-renewed' });
     try {
       const { docx, bindingXml } = await signedDocument(renewedServer);
 
-      assert.notEqual(new X509Certificate(renewed).publicKey.export({ type: 'spki', format: 'pem' }), new X509Certificate(certificate).publicKey.export({ type: 'spki', format: 'pem' }));
-      assert.ok(bindingXml.includes(certificateBody(renewed)), 'the binding carries the new certificate');
+      const spkiOf = (pem: string) => new X509Certificate(pem).publicKey.export({ type: 'spki', format: 'pem' });
+      assert.notEqual(spkiOf(renewed.binding), spkiOf(certificates.binding));
+      assert.equal(renewed.boundLabel, certificates.boundLabel);
+      assert.ok(bindingXml.includes(certificateBody(renewed.binding)), 'the binding carries the new certificate');
       assert.equal((await verifyWithXmlsec(docx, bindingXml, demoAuthority.pem)).status, 0);
     } finally {
       await renewedServer.close();
     }
   });
 
-  it('names the public key to certify when no authority certifies it, and the policy service does not start with that key', async () => {
-    await assert.rejects(provisioningJob('uncertified', { certifiedBy: null }), (error: unknown) => {
-      assert.match(stderrOf(error), /uncertified/);
-      assert.match(stderrOf(error), /-----BEGIN PUBLIC KEY-----/);
-      return true;
-    });
+  it('names the public keys to certify when no authority certifies them, and the policy service does not start with those keys', async () => {
+    const uncertified = { binding: 'uncertified', boundLabel: 'uncertified-bound-label' };
+    await publicKeysToCertify(uncertified);
 
-    await assert.rejects(startedService('uncertified'), (error: unknown) => {
+    await assert.rejects(startedService(uncertified), (error: unknown) => {
       assert.equal(exitCodeOf(error), 1);
       assert.match(stderrOf(error), /holds no certificate for the key "uncertified"/);
       return true;
     });
   });
 
-  it('keeps the certificate that another authority issued for the key, and the policy service signs with it', async () => {
+  it('keeps the certificates that another authority issued for the keys, and the policy service signs with them', async () => {
     const ownAuthority = await authority('Fictional own authority');
-    const publicKey = await publicKeyToCertify('certified-elsewhere');
-    const issued = await issuedFor(ownAuthority, publicKey);
+    const keyLabels = { binding: 'certified-elsewhere', boundLabel: 'certified-elsewhere-bound-label' };
+    const publicKeys = await publicKeysToCertify(keyLabels);
+    const issued = { binding: await issuedFor(ownAuthority, publicKeys.binding), boundLabel: await issuedFor(ownAuthority, publicKeys.boundLabel) };
 
-    assert.equal(certificateBody(await provisioningJob('certified-elsewhere', { certifiedBy: null, certificate: issued })), certificateBody(issued));
-    const ownServer = await signingServer('certified-elsewhere', { trustAnchors: ownAuthority.pem });
+    const kept = await provisioningJob(keyLabels, { certifiedBy: null, certificates: issued });
+    assert.deepEqual([certificateBody(kept.binding), certificateBody(kept.boundLabel)], [certificateBody(issued.binding), certificateBody(issued.boundLabel)]);
+    const ownServer = await signingServer(keyLabels, { trustAnchors: ownAuthority.pem });
     try {
       const { docx, bindingXml } = await signedDocument(ownServer);
 
-      assert.ok(bindingXml.includes(certificateBody(issued)), 'the binding carries the certificate the other authority issued');
+      assert.ok(bindingXml.includes(certificateBody(issued.binding)), 'the binding carries the certificate the other authority issued');
       assert.equal((await verifyWithXmlsec(docx, bindingXml, ownAuthority.pem)).status, 0);
     } finally {
       await ownServer.close();
@@ -336,12 +387,38 @@ describe('The label authority keys in a PKCS#11 token', () => {
 
   it('refuses a certificate of another key, and names the public key to certify', async () => {
     const ownAuthority = await authority('Fictional own authority');
-    const publicKey = await publicKeyToCertify('certified-wrongly');
-    const elsewhere = await issuedFor(ownAuthority, new X509Certificate(certificate).publicKey.export({ type: 'spki', format: 'pem' }).toString());
+    const keyLabels = { binding: 'certified-wrongly', boundLabel: 'certified-wrongly-bound-label' };
+    const publicKeys = await publicKeysToCertify(keyLabels);
+    const elsewhere = await issuedFor(ownAuthority, new X509Certificate(certificates.binding).publicKey.export({ type: 'spki', format: 'pem' }).toString());
 
-    await assert.rejects(provisioningJob('certified-wrongly', { certifiedBy: null, certificate: elsewhere }), (error: unknown) => {
+    await assert.rejects(provisioningJob(keyLabels, { certifiedBy: null, certificates: { binding: elsewhere } }), (error: unknown) => {
       assert.match(stderrOf(error), /another key, not the key "certified-wrongly"/);
-      assert.ok(stderrOf(error).includes(publicKey), 'the job names the public key to certify');
+      assert.ok(stderrOf(error).includes(publicKeys.binding), 'the job names the public key to certify');
+      return true;
+    });
+  });
+
+  // The one key of earlier versions, on P-256, signed both document label
+  // bindings and bound labels, under the label that the key that signs
+  // document label bindings keeps.
+  it('refuses a key on another curve than its use needs, gives the certificate kept beside it, and the policy service does not start with it', async () => {
+    const earlier = await provisioningJob({ binding: 'binding-signer-beside-earlier', boundLabel: 'earlier-signer' });
+
+    await assert.rejects(provisioningJob({ binding: 'earlier-signer', boundLabel: 'bound-label-signer-after-earlier' }), (error: unknown) => {
+      assert.match(stderrOf(error), /holds under "earlier-signer" a key on P-256, where the key that signs document label bindings must be on P-384: set BINDING_SIGNING_KEY_LABEL/);
+      assert.ok(stderrOf(error).includes(earlier.boundLabel), 'the job gives the certificate kept beside that key');
+      return true;
+    });
+    await assert.rejects(startedService({ binding: 'earlier-signer', boundLabel: KEY_LABELS.boundLabel }), (error: unknown) => {
+      assert.equal(exitCodeOf(error), 1);
+      assert.match(stderrOf(error), /Signing document label bindings with ecdsa-sha384 needs an EC P-384 key/);
+      return true;
+    });
+  });
+
+  it('refuses one label for both keys', async () => {
+    await assert.rejects(provisioningJob({ binding: 'one-signer', boundLabel: 'one-signer' }), (error: unknown) => {
+      assert.match(stderrOf(error), /BINDING_SIGNING_KEY_LABEL and BOUND_LABEL_SIGNING_KEY_LABEL must name two keys/);
       return true;
     });
   });
@@ -349,7 +426,7 @@ describe('The label authority keys in a PKCS#11 token', () => {
   // Logging in to a token holds for every session of a process: the job,
   // which runs alone, shows a wrong PIN refused.
   it('will not open the token with a wrong PIN', async () => {
-    await assert.rejects(provisioningJob('binding-signer', { pin: 'fictional-wrong-pin' }), (error: unknown) => {
+    await assert.rejects(provisioningJob({}, { pin: 'fictional-wrong-pin' }), (error: unknown) => {
       assert.match(stderrOf(error), /PIN_INCORRECT/);
       return true;
     });
@@ -363,7 +440,7 @@ describe('The label authority keys in a PKCS#11 token', () => {
       await run('softhsm2-util', ['--init-token', '--free', '--label', TOKEN_LABEL, '--pin', PIN, '--so-pin', SO_PIN], { env: { ...process.env, SOFTHSM2_CONF: shared } });
     }
 
-    await assert.rejects(provisioningJob('binding-signer', { configuration: shared }), (error: unknown) => {
+    await assert.rejects(provisioningJob({}, { configuration: shared }), (error: unknown) => {
       assert.match(stderrOf(error), /Several tokens are labelled "Fictional label authority"/);
       return true;
     });
@@ -383,7 +460,7 @@ describe('The label authority keys in a PKCS#11 token', () => {
   // nothing else in this process signs with the distant token.
   it('answers that it cannot sign while its token is out of reach, and logs why', async () => {
     const logLines: string[] = [];
-    const distantServer = await signingServer('binding-signer', { tokenLabel: DISTANT_TOKEN_LABEL, logLines });
+    const distantServer = await signingServer({}, { tokenLabel: DISTANT_TOKEN_LABEL, logLines });
     const away = path.join(directory, 'away');
     await rename(distantToken, away);
     try {

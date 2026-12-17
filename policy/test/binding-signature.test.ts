@@ -7,6 +7,7 @@ import { after, before, describe, it } from 'node:test';
 import { DOMParser } from '@xmldom/xmldom';
 import type { FastifyInstance } from 'fastify';
 import JSZip from 'jszip';
+import type { BindingSigner } from '../src/binding-signature.ts';
 import { buildPolicyServer } from '../src/server.ts';
 import { bindingSigner } from './certificates.ts';
 import { verifyWithXmlsec } from './xmlsec.ts';
@@ -23,15 +24,17 @@ const SIGNATURE_NAMESPACE = 'http://www.w3.org/2000/09/xmldsig#';
 const WSU_NAMESPACE = 'http://docs.oasis-open.org/wss/2004/01/oasis-200401-wss-wssecurity-utility-1.0.xsd';
 // The namespace of the signature property that names the document signed for.
 const SIGNED_DOCUMENT_NAMESPACE = 'urn:linagora:dcs:signature:1';
-// ADatP-4778.2 makes exclusive canonicalisation, SHA-384 digests and ECDSA
-// with SHA-256 signatures mandatory (Tables 2-2 to 2-4).
+// ADatP-4778.2 Edition A Version 2 allows exclusive canonicalisation (Annex
+// A.4.4), and makes SHA-384 digests and ECDSA with SHA-384 signatures
+// mandatory (Tables 3 and 4).
 const EXCLUSIVE_C14N = 'http://www.w3.org/2001/10/xml-exc-c14n#';
 const SHA384 = 'http://www.w3.org/2001/04/xmldsig-more#sha384';
-const ECDSA_SHA256 = 'http://www.w3.org/2001/04/xmldsig-more#ecdsa-sha256';
+const ECDSA_SHA384 = 'http://www.w3.org/2001/04/xmldsig-more#ecdsa-sha384';
+const XSD_NAMESPACE = 'http://www.w3.org/2001/XMLSchema';
 const NOW = new Date('2026-09-28T09:00:00.000Z');
 // The demo SPIF's policy identifier.
 const DEMO_POLICY_URI = 'urn:oid:2.25.166231019600111174217682845337071458325';
-// Parts ADatP-4778.2 Tables 5-2 and 5-3 require a whole-document binding to
+// Parts ADatP-4778.2 Tables 12 and 13 require a whole-document binding to
 // reference, when the package holds them; the relationship parts and the
 // content types; and the Custom XML parts, of which the demo templates hold
 // none but those the tests write. The binding references them all but its
@@ -72,19 +75,21 @@ describe('the signature of the document label binding', () => {
   let keys = '';
   let certificate = '';
 
-  // A key and its self-signed certificate, which a token would keep; the
-  // others belong to other signers.
+  // Keys and their self-signed certificates, which a token would keep: the
+  // P-384 key that signs bindings, and the P-256 key that signs bound labels;
+  // the other P-384 keys belong to other signers.
   before(async () => {
     keys = await mkdtemp(path.join(tmpdir(), 'binding-keys-'));
     // The unnamed signer's certificate has an empty subject, as one that names
     // its subject in its alternative names alone has.
-    const subjects: [string, string][] = [
-      ['signer', '/C=FR/O=Fictional ministry/CN=Fictional signer'],
-      ['other-signer', '/C=FR/O=Fictional ministry/CN=Fictional other-signer'],
-      ['unnamed-signer', '/'],
+    const signers: [string, string, string][] = [
+      ['signer', 'secp384r1', '/C=FR/O=Fictional ministry/CN=Fictional signer'],
+      ['other-signer', 'secp384r1', '/C=FR/O=Fictional ministry/CN=Fictional other-signer'],
+      ['unnamed-signer', 'secp384r1', '/'],
+      ['bound-label-signer', 'prime256v1', '/CN=Fictional bound-label-signer'],
     ];
-    for (const [name, subject] of subjects) {
-      execFileSync('openssl', ['ecparam', '-name', 'prime256v1', '-genkey', '-noout', '-out', path.join(keys, `${name}.key`)]);
+    for (const [name, curve, subject] of signers) {
+      execFileSync('openssl', ['ecparam', '-name', curve, '-genkey', '-noout', '-out', path.join(keys, `${name}.key`)]);
       execFileSync('openssl', ['req', '-new', '-x509', '-key', path.join(keys, `${name}.key`), '-out', path.join(keys, `${name}.pem`), '-days', '30', '-subj', subject]);
     }
     certificate = await readFile(path.join(keys, 'signer.pem'), 'utf8');
@@ -95,13 +100,14 @@ describe('the signature of the document label binding', () => {
     await rm(keys, { recursive: true, force: true });
   });
 
+  async function keySigner(name: string): Promise<BindingSigner> {
+    return bindingSigner({ privateKey: await readFile(path.join(keys, `${name}.key`), 'utf8'), certificate: await readFile(path.join(keys, `${name}.pem`), 'utf8') });
+  }
+
   async function signingServer(name: string, signingTime: Date = NOW): Promise<FastifyInstance> {
     return buildPolicyServer({
       spifDirectory: DEMO_SPIFS,
-      bindingSignature: {
-        secret: SECRET,
-        signer: bindingSigner({ privateKey: await readFile(path.join(keys, `${name}.key`), 'utf8'), certificate: await readFile(path.join(keys, `${name}.pem`), 'utf8') }),
-      },
+      bindingSignature: { secret: SECRET, signer: await keySigner(name), boundLabelSigner: await keySigner('bound-label-signer') },
       now: () => signingTime,
     });
   }
@@ -247,7 +253,7 @@ describe('the signature of the document label binding', () => {
     assert.equal(replacementOf(body), null);
     assert.deepEqual(declarationsOf(signed.xml), {
       canonicalization: [EXCLUSIVE_C14N],
-      signature: [ECDSA_SHA256],
+      signature: [ECDSA_SHA384],
       digests: [SHA384],
       signingTime: ['2026-09-28T09:00:00.000Z'],
       certificates: [certificate.replace(/-----(BEGIN|END) CERTIFICATE-----/g, '').replace(/\s/g, '')],
@@ -256,6 +262,30 @@ describe('the signature of the document label binding', () => {
     const verification = await verifyWithXmlsec(docx, signed.xml, certificate);
     const count = bindableParts(await JSZip.loadAsync(docx)).length;
     assert.deepEqual([verification.status, verification.manifest], [0, `${count}/${count}`]);
+  });
+
+  it('declares its Signature element without a namespace prefix, and the type of its signing time, xsd:dateTime', async () => {
+    const signed = signedOf((await sign(await labelledDocument(DIFFUSION_RESTREINTE, DIFFUSION_RESTREINTE))).body);
+
+    assert.match(signed.xml, /<Signature [^>]*xmlns="http:\/\/www\.w3\.org\/2000\/09\/xmldsig#"[ >]/);
+    assert.doesNotMatch(signed.xml, /<[\w.-]+:Signature[\s>/]/);
+    const [created] = Array.from(new DOMParser().parseFromString(signed.xml, 'text/xml').getElementsByTagNameNS(WSU_NAMESPACE, 'Created'));
+    assert.deepEqual([created?.getAttribute('ValueType'), created?.lookupNamespaceURI('xsd')], ['xsd:dateTime', XSD_NAMESPACE]);
+  });
+
+  it('finds the binding valid with its whitespace as signed, and altered with whitespace added to its signature', async () => {
+    const docx = await labelledDocument(DIFFUSION_RESTREINTE, DIFFUSION_RESTREINTE);
+    const signed = signedOf((await sign(docx)).body);
+    const stored = async (xml: string): Promise<Uint8Array> => withParts(docx, { [signed.part]: xml });
+
+    assert.deepEqual((await verdictOf(await stored(signed.xml))).body, { status: 'valid', labelInformationPart: null });
+    assert.match(signed.xml, /<SignedInfo>/);
+    assert.deepEqual((await verdictOf(await stored(signed.xml.replace('<SignedInfo>', '<SignedInfo>\n')))).body, {
+      status: 'altered',
+      reason: 'The signature does not hold',
+      changedParts: [],
+      labelInformationPart: null,
+    });
   });
 
   it('gives a binding that a part changed after signing no longer matches', async () => {
@@ -408,7 +438,7 @@ describe('the signature of the document label binding', () => {
   }
 
   // A text document that holds, besides its template's parts, every part that
-  // can hold its content: those of ADatP-4778.2 Tables 5-2 and 5-3 and those
+  // can hold its content: those of ADatP-4778.2 Tables 12 and 13 and those
   // the tables leave out; a SPECIAL FRANCE portion's part; and the properties
   // of its Custom XML parts. Its theme and web settings hold no content, as
   // the font table, the settings and the numbering definitions of the
@@ -568,7 +598,7 @@ describe('the signature of the document label binding', () => {
   });
 
   // A workbook that holds, besides its template's parts, every part that can
-  // hold its content: those of ADatP-4778.2 Tables 5-2 and 5-3, chart styles
+  // hold its content: those of ADatP-4778.2 Tables 12 and 13, chart styles
   // under both their names, and those the tables leave out; with its theme,
   // calculation chain and printer settings, which hold none.
   async function workbookWithEveryPart(): Promise<Uint8Array> {
