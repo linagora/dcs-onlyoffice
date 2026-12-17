@@ -27,7 +27,7 @@ The human-readable rendering of a label, in the language the security policy pro
 _Avoid_: label text, banner
 
 **Originator**:
-The person a label names as having set it: for a bound label, the person who had the label authority bind it, normally the author who sealed the portion.
+Who a label names as having set it: for a bound label, the person who had the label authority bind it, normally the author who sealed the portion; for a signed document label, the label authority, which computed it.
 _Avoid_: owner, signer
 
 **Sensitivity label**:
@@ -107,7 +107,7 @@ A document whose base label the person's clearance does not allow: the portal li
 _Avoid_: hidden document, protected document
 
 **Document label**:
-The label of the whole document, computed from its base label and its portion labels, and bound to the file as ADatP-4778.2 prescribes, in a binding the policy service signs.
+The label of the whole document, computed from its base label and its portion labels, and bound to the file as ADatP-4778.2 prescribes, in a binding the policy service signs. It keeps the time it was set, and the date of its review, as long as it stays the same.
 _Avoid_: global label, rollup
 
 **Page marking**:
