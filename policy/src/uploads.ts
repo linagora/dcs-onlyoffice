@@ -143,7 +143,8 @@ export function registerUploads(app: FastifyInstance, options: UploadOptions): v
     if (!base.ok) {
       return refuse(reply, 'unknown-label');
     }
-    const computed = options.documentLabelOf(base.code, labels.portionCodes);
+    // An upload is a new document: no stored file gives its label's dates.
+    const computed = options.documentLabelOf(base.code, labels.portionCodes, null);
     if (!computed.ok) {
       return refuse(reply, 'portion-labels');
     }
@@ -215,7 +216,7 @@ async function signatureStatus(zip: JSZip, labels: PackageLabels, options: Uploa
     return verdict.status === 'altered' ? 'not-matched' : 'absent';
   }
   const signed = boundLabelOf(labels, options);
-  const computed = options.documentLabelOf(labels.baseCode, labels.portionCodes);
+  const computed = options.documentLabelOf(labels.baseCode, labels.portionCodes, null);
   return signed?.ok === true && computed.ok && signed.code === computed.code ? 'matched' : 'not-matched';
 }
 

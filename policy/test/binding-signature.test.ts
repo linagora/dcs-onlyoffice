@@ -28,6 +28,8 @@ const EXCLUSIVE_C14N = 'http://www.w3.org/2001/10/xml-exc-c14n#';
 const SHA384 = 'http://www.w3.org/2001/04/xmldsig-more#sha384';
 const ECDSA_SHA256 = 'http://www.w3.org/2001/04/xmldsig-more#ecdsa-sha256';
 const NOW = new Date('2026-09-28T09:00:00.000Z');
+// The demo SPIF's policy identifier.
+const DEMO_POLICY_URI = 'urn:oid:2.25.166231019600111174217682845337071458325';
 // Parts ADatP-4778.2 Tables 5-2 and 5-3 require a whole-document binding to
 // reference, when the package holds them; the relationship parts and the
 // content types; and the Custom XML parts, of which the demo templates hold
@@ -314,6 +316,56 @@ describe('the signature of the document label binding', () => {
 
     assert.deepEqual(originatorsOf(signedOf(response.json()).xml), []);
   });
+
+  // A document label as an earlier save signed it. Its review falls on a day
+  // that no review period gives from its creation.
+  function storedLabelXml(classification: string): string {
+    return (
+      `<slab:originatorConfidentialityLabel xmlns:slab="${LABEL_NAMESPACE}" ReviewDateTime="2029-03-15T00:00:00Z"><slab:ConfidentialityInformation>` +
+      `<slab:PolicyIdentifier URI="${DEMO_POLICY_URI}">DEMO-FR</slab:PolicyIdentifier><slab:Classification>${classification}</slab:Classification>` +
+      '</slab:ConfidentialityInformation><slab:OriginatorID IDType="directoryName">CN=Fictional signer, O=Fictional ministry, C=FR</slab:OriginatorID>' +
+      '<slab:CreationDateTime>2026-03-02T10:20:30Z</slab:CreationDateTime></slab:originatorConfidentialityLabel>'
+    );
+  }
+
+  // The header in which the portal sends, with a save, the document label of
+  // the file it stored.
+  function storedLabelHeaders(labelXml: string): Record<string, string> {
+    return { 'x-stored-document-label': Buffer.from(labelXml).toString('base64') };
+  }
+
+  // When the label a binding holds was created, and when it is to be
+  // reviewed.
+  function labelDatesOf(xml: string): { creation: string | null; review: string | null } {
+    const document = new DOMParser().parseFromString(xml, 'text/xml');
+    const label = document.getElementsByTagNameNS(LABEL_NAMESPACE, 'originatorConfidentialityLabel')[0];
+    return { creation: label?.getElementsByTagNameNS(LABEL_NAMESPACE, 'CreationDateTime')[0]?.textContent ?? null, review: label?.getAttribute('ReviewDateTime') ?? null };
+  }
+
+  it('keeps the dates of the label the stored file holds while the document label stays the same', async () => {
+    const docx = await labelledDocument(DIFFUSION_RESTREINTE, DIFFUSION_RESTREINTE);
+
+    const signed = signedOf((await sign(docx, SECRET, DOCX_TYPE, storedLabelHeaders(storedLabelXml('DIFFUSION RESTREINTE')))).body);
+
+    assert.deepEqual(labelDatesOf(signed.xml), { creation: '2026-03-02T10:20:30Z', review: '2029-03-15T00:00:00Z' });
+  });
+
+  const datedAnew: [string, Record<string, string>][] = [
+    ['changed since the stored file', storedLabelHeaders(storedLabelXml('NON PROTEGE'))],
+    ['of a file stored without a label', {}],
+    ['of a stored file whose label does not read', storedLabelHeaders('<label/>')],
+  ];
+  for (const [kind, headers] of datedAnew) {
+    it(`dates a document label ${kind} anew`, async () => {
+      const docx = await labelledDocument(DIFFUSION_RESTREINTE, DIFFUSION_RESTREINTE);
+
+      const signed = signedOf((await sign(docx, SECRET, DOCX_TYPE, headers)).body);
+
+      // Created at the signing time, to be reviewed five years later, at the
+      // start of the day.
+      assert.deepEqual(labelDatesOf(signed.xml), { creation: '2026-09-28T09:00:00Z', review: '2031-09-28T00:00:00Z' });
+    });
+  }
 
   it('refuses a package whose base label has no binding', async () => {
     const zip = await JSZip.loadAsync(await readFile(TEMPLATE));

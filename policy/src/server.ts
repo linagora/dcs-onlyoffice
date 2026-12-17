@@ -1,6 +1,6 @@
 import { fastify, type FastifyInstance, type FastifyRequest } from 'fastify';
 import { accessDecision } from './access.ts';
-import { type DesignatedLabel, type Originator, readOriginatorLabel, reviewDateFor, serializeOriginatorLabel } from './adatp4774.ts';
+import { type DesignatedLabel, type LabelDates, type Originator, readOriginatorLabel, reviewDateFor, serializeOriginatorLabel } from './adatp4774.ts';
 import { DEFAULT_DOCUMENT_PARTS, serializeDocumentBinding } from './adatp4778.ts';
 import type { BindingSigner } from './binding-signature.ts';
 import { callerEmail, callerIsAdministrator } from './caller.ts';
@@ -155,12 +155,12 @@ export async function buildPolicyServer(options: PolicyServerOptions): Promise<F
     return enumeration.ok ? { ok: true, views: enumeration.labels.filter(keep).map((label) => toView(policy, label, language)) } : enumeration;
   };
 
-  // The ADatP-4774 originator label of a label, created now.
-  const originatorLabelXml = (policy: SecurityPolicy, label: Label, originator: Originator | null): string => {
+  // The ADatP-4774 originator label of a label, with the dates it keeps, or
+  // created now.
+  const originatorLabelXml = (policy: SecurityPolicy, label: Label, originator: Originator | null, keptDates: LabelDates | null = null): string => {
     const creationDateTime = now();
     return serializeOriginatorLabel(policy, label, {
-      creationDateTime,
-      reviewDateTime: reviewDateFor(creationDateTime, reviewPeriodYears),
+      ...(keptDates ?? { creationDateTime, reviewDateTime: reviewDateFor(creationDateTime, reviewPeriodYears) }),
       originator,
     });
   };
@@ -491,6 +491,17 @@ export async function buildPolicyServer(options: PolicyServerOptions): Promise<F
     return found?.ok === true ? { ok: true, code: labelCode(found.policy, found.label) } : { ok: false, refusal: 'invalid-label' };
   };
 
+  // The dates of a stored document label, while the document label stays the
+  // one it designates: CreationDateTime records when the label was set, and
+  // the review it plans can come (ADatP-4774 Appendix 1).
+  const storedDates = (storedLabelXml: string | null, code: string): LabelDates | null => {
+    if (storedLabelXml === null) {
+      return null;
+    }
+    const stored = labelOfXml(storedLabelXml);
+    return stored.ok && stored.code === code ? (readOriginatorLabel(storedLabelXml)?.dates ?? null) : null;
+  };
+
   const { bindingSignature } = options;
   if (bindingSignature !== undefined) {
     // A document without a base label counts as the least restrictive label
@@ -499,13 +510,17 @@ export async function buildPolicyServer(options: PolicyServerOptions): Promise<F
     // the subject of its certificate names it, if that subject is not empty.
     const authorityName = distinguishedNameOf(bindingSignature.signer.certificate);
     const labelAuthority: Originator | null = authorityName === '' ? null : { idType: 'directoryName', name: authorityName };
-    const documentLabelOf: DocumentLabelOf = (baseCode, portionCodes) => {
+    const documentLabelOf: DocumentLabelOf = (baseCode, portionCodes, storedLabelXml) => {
       const base = baseCode === null ? leastRestrictiveLabel() : labelOfCode(baseCode);
       if (base === null) {
         return { ok: false, error: 'The base label designates no valid label' };
       }
       const result = documentLabelUnder(base.policy, base.label, portionCodes);
-      return result.ok ? { ok: true, code: labelCode(base.policy, result.label), labelXml: originatorLabelXml(base.policy, result.label, labelAuthority) } : result;
+      if (!result.ok) {
+        return result;
+      }
+      const code = labelCode(base.policy, result.label);
+      return { ok: true, code, labelXml: originatorLabelXml(base.policy, result.label, labelAuthority, storedDates(storedLabelXml, code)) };
     };
     const trust = signatureTrust(bindingSignature.signer.certificate, bindingSignature.trustAnchors ?? '', bindingSignature.revocationLists ?? '', now());
     acceptPackages(app);

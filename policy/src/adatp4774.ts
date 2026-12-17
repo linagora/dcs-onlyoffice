@@ -15,9 +15,17 @@ export interface DesignatedLabel {
   // The originator's e-mail address, when the label names a single originator
   // by one.
   originatorEmail: string | null;
+  // Null unless the label gives both.
+  dates: LabelDates | null;
   // Whether its ConfidentialityInformation holds what the reader ignores: a
   // privacy mark, or elements of other namespaces.
   ignoredInformation: boolean;
+}
+
+// When a label was created, and when it is to be reviewed.
+export interface LabelDates {
+  creationDateTime: Date;
+  reviewDateTime: Date;
 }
 
 // Who a label names as its originator, in one of the forms ADatP-4774
@@ -28,9 +36,7 @@ export interface Originator {
   name: string;
 }
 
-export interface LabelMetadata {
-  creationDateTime: Date;
-  reviewDateTime: Date;
+export interface LabelMetadata extends LabelDates {
   originator: Originator | null;
 }
 
@@ -95,13 +101,23 @@ export function readOriginatorLabel(xml: string): DesignatedLabel | null {
   }
   const policyUri = policyIdentifier.getAttribute('URI');
   const originator = onlyChild(parsed.root, 'OriginatorID');
+  const creationDateTime = parseDateTime(textOf(onlyChild(parsed.root, 'CreationDateTime')));
+  const reviewDateTime = parseDateTime(parsed.root.getAttribute('ReviewDateTime'));
   return {
     policy,
     policyUri: policyUri === '' ? null : policyUri,
     request: { classification, categories },
     originatorEmail: originator?.getAttribute('IDType') === 'rfc822Name' ? textOf(originator) : null,
+    dates: creationDateTime === null || reviewDateTime === null ? null : { creationDateTime, reviewDateTime },
     ignoredInformation: childElements(information).some((element) => element.namespaceURI !== LABEL_NAMESPACE || element.localName === 'PrivacyMark'),
   };
+}
+
+// A date and time as the label writes it, null when it gives none, or one
+// that reads as no date.
+function parseDateTime(text: string | null): Date | null {
+  const date = text === null || text === '' ? null : new Date(text);
+  return date === null || Number.isNaN(date.getTime()) ? null : date;
 }
 
 const INFORMATION_ELEMENTS: readonly string[] = ['PolicyIdentifier', 'Classification', 'PrivacyMark', 'Category'];
