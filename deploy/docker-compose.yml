@@ -3,6 +3,15 @@ name: dcs
 # The KAS address, in the platform's key registry and in every new envelope.
 x-kas-uri: &kas-uri https://tdf.${DOMAIN}/kas
 
+# The label authority's token, which keeps the key that signs bindings and
+# bound labels, and its certificate (ADR 0012): SoftHSM's, in the
+# label-authority-token volume, unless deploy/.env names another.
+x-label-authority-token: &label-authority-token
+  PKCS11_MODULE: ${PKCS11_MODULE:-/usr/lib/softhsm/libsofthsm2.so}
+  PKCS11_TOKEN_LABEL: ${PKCS11_TOKEN_LABEL:-DCS label authority}
+  PKCS11_PIN: ${PKCS11_PIN:?set PKCS11_PIN in .env}
+  BINDING_SIGNING_KEY_LABEL: ${BINDING_SIGNING_KEY_LABEL:-binding-signer}
+
 services:
   onlyoffice:
     # ONLYOFFICE Docs Community Edition, with the change that
@@ -118,16 +127,18 @@ services:
       # bindings signed.
       DIRECTORY_ADMINISTRATION_SECRET: ${DIRECTORY_ADMINISTRATION_SECRET:?set DIRECTORY_ADMINISTRATION_SECRET in .env}
       BINDING_SIGNATURE_SECRET: ${BINDING_SIGNATURE_SECRET:?set BINDING_SIGNATURE_SECRET in .env}
-      BINDING_SIGNING_KEY: ${BINDING_SIGNING_KEY:?set BINDING_SIGNING_KEY in .env}
-      BINDING_SIGNING_CERTIFICATE: ${BINDING_SIGNING_CERTIFICATE:?set BINDING_SIGNING_CERTIFICATE in .env}
+      <<: *label-authority-token
       BINDING_TRUST_ANCHORS: ${BINDING_TRUST_ANCHORS:-}
       BINDING_REVOCATION_LISTS: ${BINDING_REVOCATION_LISTS:-}
       BINDING_PREVIOUS_CERTIFICATES: ${BINDING_PREVIOUS_CERTIFICATES:-}
     volumes:
       - ./spif:/spif:ro
       - ./directory/seeds:/directory/seeds:ro
+      - label-authority-token:/var/lib/softhsm/tokens
     depends_on:
       database-setup:
+        condition: service_completed_successfully
+      label-authority-token:
         condition: service_completed_successfully
     healthcheck:
       test: ["CMD", "wget", "-qO-", "http://127.0.0.1:3001/healthz"]
@@ -135,6 +146,27 @@ services:
       timeout: 5s
       retries: 10
     restart: unless-stopped
+
+  # Readies the label authority's token, then exits: initialises SoftHSM's
+  # token, generates the key in it, and keeps beside it the certificate given
+  # in BINDING_SIGNING_CERTIFICATE, else one the demo authority issues; it
+  # writes that certificate to its output. Running it again changes nothing;
+  # under another BINDING_SIGNING_KEY_LABEL, it readies another key, as a
+  # change of key needs.
+  label-authority-token:
+    build:
+      context: ..
+      dockerfile: policy/Dockerfile
+    image: dcs/policy:dev
+    command: ["node", "src/provision-token.ts"]
+    environment:
+      <<: *label-authority-token
+      PKCS11_SO_PIN: ${PKCS11_SO_PIN:?set PKCS11_SO_PIN in .env}
+      BINDING_SIGNING_CERTIFICATE: ${BINDING_SIGNING_CERTIFICATE:-}
+      BINDING_AUTHORITY_KEY: ${BINDING_AUTHORITY_KEY:-}
+      BINDING_TRUST_ANCHORS: ${BINDING_TRUST_ANCHORS:-}
+    volumes:
+      - label-authority-token:/var/lib/softhsm/tokens
 
   # Applies to OpenTDF the attributes and subject mappings that the policy
   # service derives from each SPIF, then exits. Running it again changes
@@ -336,3 +368,4 @@ volumes:
   pki-private:
   idp-conf:
   postgres-data:
+  label-authority-token:

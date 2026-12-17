@@ -12,11 +12,12 @@ domain: ""
 # ONLYOFFICE_JWT_SECRET, OIDC_CLIENT_SECRET, OPENTDF_PROVISIONER_CLIENT_SECRET,
 # OPENTDF_DB_PASSWORD, OPENTDF_PLATFORM_DB_PASSWORD, OPENTDF_KAS_ROOT_KEY,
 # DIRECTORY_DB_PASSWORD, DIRECTORY_READER_PASSWORD, JOURNAL_DB_PASSWORD,
-# DIRECTORY_ADMINISTRATION_SECRET, BINDING_SIGNATURE_SECRET,
-# BINDING_SIGNING_KEY, BINDING_SIGNING_CERTIFICATE and, optionally,
-# BINDING_TRUST_ANCHORS and BINDING_PREVIOUS_CERTIFICATES (docs/kubernetes.md).
-# Never change OPENTDF_KAS_ROOT_KEY once the stack has started, nor
-# OPENTDF_DB_PASSWORD, which PostgreSQL keeps from its first start.
+# DIRECTORY_ADMINISTRATION_SECRET, BINDING_SIGNATURE_SECRET, PKCS11_PIN,
+# PKCS11_SO_PIN for SoftHSM's token and, optionally, BINDING_SIGNING_CERTIFICATE,
+# BINDING_AUTHORITY_KEY, BINDING_TRUST_ANCHORS and BINDING_PREVIOUS_CERTIFICATES
+# (docs/kubernetes.md). Never change OPENTDF_KAS_ROOT_KEY once the stack has
+# started, nor OPENTDF_DB_PASSWORD, which PostgreSQL keeps from its first
+# start, nor the PINs, which the token keeps.
 existingSecret: ""
 
 images:
@@ -86,6 +87,23 @@ policy:
   # /repo/deploy/spif/demo-fr.label-mapping.json; empty: none.
   labelMappingFile: ""
   revocationLists: ""
+  # The label authority's token, which keeps the key that signs bindings and
+  # bound labels, and its certificate (ADR 0012). With no module, SoftHSM's
+  # token, in a volume of its own, which an init container readies at each
+  # start: it generates the key there, and keeps beside it the certificate
+  # BINDING_SIGNING_CERTIFICATE gives, else one that the demo authority of
+  # BINDING_AUTHORITY_KEY issues. Another module, a hardware token's, must be
+  # in the image, and its token readied outside the chart (docs/kubernetes.md).
+  labelAuthorityToken:
+    module: ""
+    # At most 32 bytes.
+    label: DCS label authority
+    # A new label gives a new key: the way to change keys (docs/kubernetes.md).
+    keyLabel: binding-signer
+    storage:
+      size: 64Mi
+      # Empty: the cluster's default class.
+      storageClassName: ""
   # Clearances the policy service adds at start when the directory lacks them,
   # as files of deploy/directory/seeds: {"<name>.json": "<content>"}. Empty:
   # the image's deploy/directory/seeds, whose accounts end in @dcs.test.
