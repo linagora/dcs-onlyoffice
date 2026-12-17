@@ -2,7 +2,7 @@ import { fastify, type FastifyInstance, type FastifyRequest } from 'fastify';
 import { accessDecision } from './access.ts';
 import { type DesignatedLabel, type LabelDates, type Originator, readOriginatorLabel, reviewDateFor, serializeOriginatorLabel } from './adatp4774.ts';
 import { DEFAULT_DOCUMENT_PARTS, serializeDocumentBinding } from './adatp4778.ts';
-import type { BindingSigner } from './binding-signature.ts';
+import type { BindingSigner, KeySigner } from './binding-signature.ts';
 import { callerEmail, callerIsAdministrator } from './caller.ts';
 import { registerDirectoryAdministration } from './directory/administration.ts';
 import { type ClearanceTerms, type ClearanceTermsRequest, clearanceChoicesOf, readClearanceTerms } from './directory/clearance.ts';
@@ -30,7 +30,7 @@ import type { SecurityPolicy } from './spif/model.ts';
 import { policyNamed } from './spif/lookup.ts';
 import { PortionLocks, registerPortionLocks } from './portion-locks.ts';
 import type { MappedSensitivityLabel } from './sensitivity-label.ts';
-import { distinguishedNameOf, previousCertificates, signatureTrust } from './signature-trust.ts';
+import { distinguishedNameOf, labelAuthorityTrust } from './signature-trust.ts';
 import { loadPolicies } from './spif/reader.ts';
 import { registerSealedCopies } from './sealed-copies.ts';
 import { type ReadLabel, registerUploads } from './uploads.ts';
@@ -44,16 +44,18 @@ export interface PolicyServerOptions {
   directoryAdministrationSecret?: string;
   // The label authority's two keys, with their certificates: the P-384 key
   // that signs document label bindings, and the P-256 key that signs bound
-  // labels, of portions and sealed copies (ADR 0013). With them, the secret
-  // the portal holds to ask for signatures; the certificates of the
-  // authorities that issue signing certificates, and their revocation lists,
-  // as PEM, one after the other. Without authorities, the binding signing
-  // certificate alone is trusted. The previous certificates of the key that
-  // signs bound labels, as PEM, one after the other, still check the bound
-  // labels they signed.
+  // labels, of portions and sealed copies (ADR 0013); and every certificate
+  // their token keeps, as PEM, through which certification paths go. With
+  // them, the secret the portal holds to ask for signatures; the
+  // certificates of the trust anchors, and the revocation lists of the
+  // anchors and of the authorities the token keeps, as PEM, one after the
+  // other. Without trust anchors, the binding signing certificate alone is
+  // trusted. The previous certificates of the key that signs bound labels,
+  // as PEM, one after the other, still check the bound labels they signed.
   bindingSignature?: {
-    signer: BindingSigner;
-    boundLabelSigner: BindingSigner;
+    signer: KeySigner;
+    boundLabelSigner: KeySigner;
+    tokenCertificates?: readonly string[];
     secret: string;
     trustAnchors?: string;
     revocationLists?: string;
@@ -532,16 +534,27 @@ export async function buildPolicyServer(options: PolicyServerOptions): Promise<F
       const code = labelCode(base.policy, result.label);
       return { ok: true, code, labelXml: originatorLabelXml(base.policy, result.label, labelAuthority, storedDates(storedLabelXml, code)) };
     };
-    const trust = signatureTrust(
-      { binding: bindingSignature.signer.certificate, boundLabel: bindingSignature.boundLabelSigner.certificate },
-      bindingSignature.trustAnchors ?? '',
-      bindingSignature.revocationLists ?? '',
+    const { trust, bindingChain, previous } = labelAuthorityTrust(
+      {
+        binding: bindingSignature.signer.certificate,
+        boundLabel: bindingSignature.boundLabelSigner.certificate,
+        tokenCertificates: bindingSignature.tokenCertificates ?? [],
+      },
+      {
+        trustAnchors: bindingSignature.trustAnchors ?? '',
+        revocationLists: bindingSignature.revocationLists ?? '',
+        previousCertificates: bindingSignature.previousCertificates ?? '',
+      },
       now(),
     );
+    // The bindings it signs carry the binding signing certificate's chain up
+    // to and excluding the trust anchor, as Annex B.8 recommends.
+    const { signer } = bindingSignature;
+    const bindingSigner: BindingSigner = { certificate: signer.certificate, chain: bindingChain, sign: (data) => signer.sign(data) };
     acceptPackages(app);
     registerPackageSignatures(app, {
       secret: bindingSignature.secret,
-      signer: bindingSignature.signer,
+      signer: bindingSigner,
       trust,
       now,
       sensitivityLabelOf,
@@ -574,7 +587,6 @@ export async function buildPolicyServer(options: PolicyServerOptions): Promise<F
     // The previous signing certificates the trust keeps still check the
     // bindings of the portions sealed before a change of key; each one set
     // aside is logged, with what names it and why.
-    const previous = previousCertificates(bindingSignature.previousCertificates ?? '', trust);
     for (const { position, certificate, reason } of previous.setAside) {
       app.log.warn({ position, subject: certificate?.subject ?? null, serialNumber: certificate?.serialNumber ?? null, reason }, 'A previous signing certificate is set aside');
     }

@@ -1,7 +1,7 @@
 import { createHash, randomBytes, verify } from 'node:crypto';
 import pkcs11js from 'pkcs11js';
 import type { Handle } from 'pkcs11js';
-import { type BindingSigner, SignerUnavailable, signingHashOf } from './binding-signature.ts';
+import { type KeySigner, SignerUnavailable, signingHashOf } from './binding-signature.ts';
 import { certificateLabelled, closeSession, loaded, loggedIn, objectLabelled, slotOf, type TokenSettings } from './label-authority-token.ts';
 
 // A key of the label authority in its token. It signs the digest that its
@@ -9,7 +9,7 @@ import { certificateLabelled, closeSession, loaded, loggedIn, objectLabelled, sl
 // signature that fails opens a new session and tries once more. A token that
 // cannot sign then, out of reach, fails the signature, and the portal stores
 // the save unsigned (ADR 0012).
-class TokenKey implements BindingSigner {
+class TokenKey implements KeySigner {
   readonly certificate: string;
   readonly #pkcs11: pkcs11js.PKCS11;
   readonly #settings: TokenSettings;
@@ -103,6 +103,6 @@ class TokenKey implements BindingSigner {
 // certificate kept beside it. It throws when the token cannot be opened, holds
 // no such key or certificate, holds a certificate of another key, or a key
 // on a curve other than P-384 and P-256.
-export function tokenSigner(settings: TokenSettings, keyLabel: string): BindingSigner {
+export function tokenSigner(settings: TokenSettings, keyLabel: string): KeySigner {
   return new TokenKey(settings, keyLabel);
 }

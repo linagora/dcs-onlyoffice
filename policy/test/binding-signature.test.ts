@@ -7,7 +7,7 @@ import { after, before, describe, it } from 'node:test';
 import { DOMParser } from '@xmldom/xmldom';
 import type { FastifyInstance } from 'fastify';
 import JSZip from 'jszip';
-import type { BindingSigner } from '../src/binding-signature.ts';
+import type { KeySigner } from '../src/binding-signature.ts';
 import { buildPolicyServer } from '../src/server.ts';
 import { bindingSigner } from './certificates.ts';
 import { verifyWithXmlsec } from './xmlsec.ts';
@@ -100,7 +100,7 @@ describe('the signature of the document label binding', () => {
     await rm(keys, { recursive: true, force: true });
   });
 
-  async function keySigner(name: string): Promise<BindingSigner> {
+  async function keySigner(name: string): Promise<KeySigner> {
     return bindingSigner({ privateKey: await readFile(path.join(keys, `${name}.key`), 'utf8'), certificate: await readFile(path.join(keys, `${name}.pem`), 'utf8') });
   }
 
@@ -899,8 +899,7 @@ describe('the signature of the document label binding', () => {
       statusCode: 200,
       body: { status: 'altered', reason: 'The signature does not hold', changedParts: [], labelInformationPart: null },
     });
-    // Without trusted authorities, the service trusts its own certificate
-    // alone.
+    // Without trust anchors, the service trusts its own certificate alone.
     assert.deepEqual(await verdictOf(signedElsewhere), {
       statusCode: 200,
       body: { status: 'altered', reason: 'The signing certificate is not trusted', changedParts: [], labelInformationPart: null },
@@ -930,6 +929,7 @@ describe('the signature of the document label binding', () => {
       '</slab:originatorConfidentialityLabel>';
     const additions: ((xml: string) => string)[] = [
       (xml) => xml.replace('<X509Data>', `${forged}<X509Data>`),
+      (xml) => xml.replace('</X509Data>', '<X509SubjectName>CN=Fictional signer</X509SubjectName></X509Data>'),
       (xml) => xml.replace('</Signature>', `<Object>${forged}</Object></Signature>`),
       (xml) => xml.replace('<mb:MetadataBindingContainer>', `<mb:MetadataBindingContainer><mb:Metadata>${forged}</mb:Metadata></mb:MetadataBindingContainer><mb:MetadataBindingContainer>`),
       (xml) => xml.replace('</mb:MetadataBindingContainer>', '</mb:MetadataBindingContainer><mb:DataReference URI="pack:///word/fictional.xml"/>'),

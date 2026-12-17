@@ -1,5 +1,5 @@
 import { PostgresClearanceStore } from './directory/store.ts';
-import { labelAuthorityKeys } from './label-authority-token.ts';
+import { certificatesInToken, labelAuthorityKeys } from './label-authority-token.ts';
 import { isRollupRule, ROLLUP_RULES } from './rollup.ts';
 import { buildPolicyServer, type PolicyServerOptions } from './server.ts';
 import { tokenSigner } from './token-signer.ts';
@@ -56,11 +56,12 @@ if (directoryHost !== '') {
 // never a setting (ADR 0012, ADR 0013). Without the token's library, or the
 // secret the service shares with the portal, it signs nothing; a token it
 // cannot open, or that does not hold both keys and their certificates, stops
-// it from starting. The certificates of the authorities trusted to issue
-// signing certificates, their revocation lists and the previous certificates
-// of the key that signs bound labels are base64-encoded PEM, which keeps each
-// on one line of deploy/.env, and may hold several. Without authorities, the
-// binding signing certificate alone is trusted.
+// it from starting. Certification paths go through the certificates the
+// token keeps. The certificates of the trust anchors, the revocation lists
+// and the previous certificates of the key that signs bound labels are
+// base64-encoded PEM, which keeps each on one line of deploy/.env, and may
+// hold several. Without trust anchors, the binding signing certificate alone
+// is trusted.
 const pkcs11Module = process.env.PKCS11_MODULE ?? '';
 const signatureSecret = process.env.BINDING_SIGNATURE_SECRET ?? '';
 if (pkcs11Module !== '' && signatureSecret !== '') {
@@ -69,6 +70,7 @@ if (pkcs11Module !== '' && signatureSecret !== '') {
     secret: signatureSecret,
     signer: tokenSigner(token, keyLabels.binding),
     boundLabelSigner: tokenSigner(token, keyLabels.boundLabel),
+    tokenCertificates: certificatesInToken(token),
     trustAnchors: decodedPem(process.env.BINDING_TRUST_ANCHORS ?? ''),
     revocationLists: decodedPem(process.env.BINDING_REVOCATION_LISTS ?? ''),
     previousCertificates: decodedPem(process.env.BINDING_PREVIOUS_CERTIFICATES ?? ''),

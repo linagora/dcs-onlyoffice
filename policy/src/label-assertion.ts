@@ -1,7 +1,7 @@
 import { createHash, X509Certificate } from 'node:crypto';
 import type { FastifyInstance, FastifyRequest } from 'fastify';
 import { LABEL_NAMESPACE } from './adatp4774.ts';
-import type { BindingSigner } from './binding-signature.ts';
+import type { KeySigner } from './binding-signature.ts';
 import { hasExactly, readField, readTextField } from './guards.ts';
 import { isP256Key } from './signature-trust.ts';
 
@@ -13,7 +13,7 @@ export interface AssertionRefusal {
 }
 
 export interface LabelAssertionOptions {
-  signer: BindingSigner;
+  signer: KeySigner;
   // The label authority's previous signing certificates that the deployment's
   // trust keeps, in their order.
   previousCertificates: readonly X509Certificate[];
@@ -83,7 +83,7 @@ export function registerLabelAssertions(app: FastifyInstance, options: LabelAsse
 
 // The signer of bound labels, which ES256 can use only if its key is an EC
 // P-256 key.
-export function es256Signer(signer: BindingSigner): BindingSigner {
+export function es256Signer(signer: KeySigner): KeySigner {
   if (!isP256Key(new X509Certificate(signer.certificate).publicKey)) {
     throw new Error('Signing bound labels with ES256 needs an EC P-256 key');
   }
@@ -92,7 +92,7 @@ export function es256Signer(signer: BindingSigner): BindingSigner {
 
 // The ES256 signature of a JWS signing input, base64url encoded: JWS carries
 // ECDSA signatures as R || S (RFC 7518, section 3.4), as the signer gives them.
-export function es256Signature(signer: BindingSigner, signingInput: string): string {
+export function es256Signature(signer: KeySigner, signingInput: string): string {
   return Buffer.from(signer.sign(Buffer.from(signingInput, 'ascii'))).toString('base64url');
 }
 

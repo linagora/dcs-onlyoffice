@@ -8,8 +8,8 @@ import { BINDING_NAMESPACE, bindablePartsOf, serializeDocumentBinding } from './
 import { type LabelMapping, labelOfSensitivityLabel } from './label-mapping.ts';
 import { appendRelationship, CONTENT_TYPES_PART, customXmlParts, declareContentType, declaredContentTypes, loadPackage, mainPartOf, type PackageKind, RELATIONSHIPS_NAMESPACE, xmlPartOf } from './opc.ts';
 import { bindingLabelXml, bindingVerdict, DOCX_TYPE, type DocumentLabelOf, type PackageLabels, packageBody, readPackageLabels, XLSX_TYPE } from './package-signing.ts';
+import type { SignatureTrust } from './certification-paths.ts';
 import { removeLabelInformation } from './sensitivity-label.ts';
-import type { SignatureTrust } from './signature-trust.ts';
 import { parseXml } from './xml.ts';
 
 // The media type of a prepared package of each kind.

@@ -3,7 +3,7 @@ import type { Element } from '@xmldom/xmldom';
 import { type HashAlgorithm, type SignatureAlgorithm, SignedXml } from 'xml-crypto';
 import { escapeXml } from './adatp4774.ts';
 import { BINDING_NAMESPACE, DOCUMENT_BINDING_ID, packPartName, packUri, serializeDocumentBinding } from './adatp4778.ts';
-import { type DistrustReason, distrustOf, type SignatureTrust } from './signature-trust.ts';
+import { type DistrustReason, MAX_PATH_CERTIFICATES, type SignatureTrust } from './certification-paths.ts';
 import { childElements, childrenNamed, parseXml } from './xml.ts';
 
 const SIGNATURE_NAMESPACE = 'http://www.w3.org/2000/09/xmldsig#';
@@ -51,15 +51,21 @@ export type BindingVerification =
 
 // A key the label authority signs with, wherever it is kept, and the
 // certificate, as PEM, that says whose key it is: the P-384 key that signs
-// document label bindings, or the P-256 key that signs bound labels. It signs
-// with ECDSA over the digest of what it is given that its key's curve pairs
-// with, SHA-384 for P-384 and SHA-256 for P-256, and gives r and s
+// document label bindings, or the P-256 key that signs bound labels. It
+// signs with ECDSA over the digest of what it is given that its key's curve
+// pairs with, SHA-384 for P-384 and SHA-256 for P-256, and gives r and s
 // concatenated, as both XML Signature 1.1 (section 6.4.3) and JWS (RFC 7518,
 // section 3.4) carry them. It throws SignerUnavailable when its key cannot
 // sign.
-export interface BindingSigner {
+export interface KeySigner {
   certificate: string;
   sign(data: Uint8Array): Uint8Array;
+}
+
+// The key that signs document label bindings, with the chain that its
+// bindings carry after its certificate, its issuer's first, as PEM.
+export interface BindingSigner extends KeySigner {
+  chain: readonly string[];
 }
 
 // The digest a key signs over, as its curve pairs them: SHA-384 for an EC
@@ -179,7 +185,9 @@ function signedInfoBytes(signedInfo: BinaryLike): Uint8Array {
 // so a verifier digests those parts again itself. The signature also covers
 // the MetadataBinding, whose label it vouches for, and its properties: the
 // signing time and the document signed for. It goes first in the
-// BindingInformation element.
+// BindingInformation element. Its key information carries the signing
+// certificate, then the signer's chain, each certificate in an
+// X509Certificate element of one X509Data, as Annex B.8 asks.
 export function signedDocumentBinding(
   labelXml: string,
   parts: ReadonlyMap<string, Uint8Array>,
@@ -195,7 +203,7 @@ export function signedDocumentBinding(
     // signature algorithm; the signer's algorithm signs with the key the
     // signer keeps, and ignores this one.
     privateKey: Buffer.alloc(0),
-    publicCert: signer.certificate,
+    publicCert: [signer.certificate, ...signer.chain].join('\n'),
     signatureAlgorithm: ECDSA_SHA384,
     canonicalizationAlgorithm: EXCLUSIVE_C14N,
     objects: [
@@ -243,9 +251,10 @@ export function signedDocumentBinding(
 // service trusts. Only a binding as signedDocumentBinding writes it counts:
 // the signature and the MetadataBinding it covers, nothing beside them; the
 // signature's algorithms alone, and references to the MetadataBinding, the
-// Manifest and the signature properties. The signature must hold with the
-// certificate its KeyInfo holds, and that certificate be trusted at the
-// signing time its properties give. The package parts the signed Manifest
+// Manifest and the signature properties. The signature must hold with one of
+// the certificates its KeyInfo holds, and that certificate be trusted at the
+// signing time its properties give, the others serving to build its
+// certification path. The package parts the signed Manifest
 // names are then digested again. A part among `bindable`, those the binding
 // would reference now, that the Manifest does not name counts as changed too:
 // it was added since signing, or an earlier signature left it out. A package
@@ -270,22 +279,23 @@ export function verifyDocumentBinding(
   if (!holdsOnlySignedContent(parsed.root)) {
     return bindingAltered('The binding holds what its signature does not cover');
   }
-  const certificate = signingCertificateOf(signature);
-  if (certificate === null) {
+  const carried = carriedCertificatesOf(signature);
+  const signing = carried === null ? null : signingVerifierOf(carried, signature.toString(), bindingXml);
+  if (carried === null || signing === null) {
     return bindingAltered('The signature does not hold');
   }
-  const verifier = new SignedXml({ publicCert: certificate.toString(), getCertFromKeyInfo: () => null });
-  // Bindings signed before Version 2 carry ECDSA with SHA-256.
-  verifier.SignatureAlgorithms = { [ECDSA_SHA256]: EcdsaSha256, [ECDSA_SHA384]: EcdsaSha384 };
-  verifier.HashAlgorithms = { [SHA384]: Sha384 };
+  const { verifier, certificate } = signing;
   const expectedReferences = [DOCUMENT_BINDING_ID, MANIFEST_ID, PROPERTIES_ID].map((id) => `#${id}`);
-  const holds = signatureHolds(verifier, signature.toString(), bindingXml);
-  const manifest = holds ? signedElement(verifier.getSignedReferences(), 'Manifest') : null;
+  const manifest = signedElement(verifier.getSignedReferences(), 'Manifest');
   if (manifest === null || verifier.getReferences().map((reference) => reference.uri).join(' ') !== expectedReferences.join(' ')) {
     return bindingAltered('The signature does not hold');
   }
   const properties = signedElement(verifier.getSignedReferences(), 'SignatureProperties');
-  const distrust = distrustOf(certificate, signingTimeOf(properties), trust);
+  const distrust = trust.distrustOf(
+    certificate,
+    carried.filter((other) => other !== certificate),
+    signingTimeOf(properties),
+  );
   if (distrust !== null) {
     return bindingAltered(distrust);
   }
@@ -324,21 +334,21 @@ export function bindingAltered(reason: AlterationReason): BindingVerification {
 
 // Whether a signed binding holds the elements signedDocumentBinding writes and
 // no other: first the signature, with its signed info, its value, the signing
-// certificate and one object holding the Manifest and the signature
-// properties; then
-// one container of the MetadataBinding the signature references. Anything else,
-// a label a reader could take for the document's included, is unsigned.
+// certificate and its chain, and one object holding the Manifest and the
+// signature properties; then one container of the MetadataBinding the
+// signature references. Anything else, a label a reader could take for the
+// document's included, is unsigned.
 function holdsOnlySignedContent(root: Element): boolean {
   const [signature, container, ...rest] = childElements(root);
   const [binding, ...otherBindings] = container === undefined ? [] : childElements(container);
   const [signedInfo, value, keyInfo, object, ...otherSignatureElements] = signature === undefined ? [] : childElements(signature);
   const [certificateData, ...otherKeys] = keyInfo === undefined ? [] : childElements(keyInfo);
-  const [certificates, ...otherCertificateData] = certificateData === undefined ? [] : childElements(certificateData);
+  const certificates = certificateData === undefined ? [] : childElements(certificateData);
   const [manifest, properties, ...otherObjects] = object === undefined ? [] : childElements(object);
   return (
-    [rest, otherBindings, otherSignatureElements, otherKeys, otherCertificateData, otherObjects].every((extra) => extra.length === 0) &&
-    certificates !== undefined &&
-    childElements(certificates).length === 0 &&
+    [rest, otherBindings, otherSignatureElements, otherKeys, otherObjects].every((extra) => extra.length === 0) &&
+    certificates.length > 0 &&
+    certificates.every((certificate) => isElement(certificate, SIGNATURE_NAMESPACE, 'X509Certificate') && childElements(certificate).length === 0) &&
     isElement(signature, SIGNATURE_NAMESPACE, 'Signature') &&
     isElement(container, BINDING_NAMESPACE, 'MetadataBindingContainer') &&
     isElement(binding, BINDING_NAMESPACE, 'MetadataBinding', DOCUMENT_BINDING_ID) &&
@@ -346,7 +356,6 @@ function holdsOnlySignedContent(root: Element): boolean {
     isElement(value, SIGNATURE_NAMESPACE, 'SignatureValue') &&
     isElement(keyInfo, SIGNATURE_NAMESPACE, 'KeyInfo') &&
     isElement(certificateData, SIGNATURE_NAMESPACE, 'X509Data') &&
-    isElement(certificates, SIGNATURE_NAMESPACE, 'X509Certificate') &&
     isElement(object, SIGNATURE_NAMESPACE, 'Object') &&
     isElement(manifest, SIGNATURE_NAMESPACE, 'Manifest', MANIFEST_ID) &&
     isElement(properties, SIGNATURE_NAMESPACE, 'SignatureProperties', PROPERTIES_ID)
@@ -372,20 +381,38 @@ function signatureHolds(verifier: SignedXml, signatureXml: string, bindingXml: s
   }
 }
 
-// The certificate a signature's KeyInfo holds, which holdsOnlySignedContent
-// found alone in its X509Data; null when it does not read as one.
-function signingCertificateOf(signature: Element): X509Certificate | null {
+// The certificates a signature's KeyInfo holds, which holdsOnlySignedContent
+// found alone in its X509Data, in their order; null when one does not read
+// as a certificate. No more are read than a certification path holds: a
+// signature that carries more, to slow the verifier down, gets no further.
+function carriedCertificatesOf(signature: Element): X509Certificate[] | null {
   const [keyInfo] = childrenNamed(signature, SIGNATURE_NAMESPACE, 'KeyInfo');
   const [data] = keyInfo === undefined ? [] : childrenNamed(keyInfo, SIGNATURE_NAMESPACE, 'X509Data');
-  const [certificate] = data === undefined ? [] : childrenNamed(data, SIGNATURE_NAMESPACE, 'X509Certificate');
+  const elements = (data === undefined ? [] : childrenNamed(data, SIGNATURE_NAMESPACE, 'X509Certificate')).slice(0, MAX_PATH_CERTIFICATES);
   try {
-    return new X509Certificate(Buffer.from(certificate?.textContent ?? '', 'base64'));
+    return elements.map((element) => new X509Certificate(Buffer.from(element.textContent ?? '', 'base64')));
   } catch (error: unknown) {
     if (error instanceof Error) {
       return null;
     }
     throw error;
   }
+}
+
+// The verifier of a signature that holds, and the certificate, among those it
+// carries, whose key it holds with; null when it holds with none. Annex B.8
+// sets no order on the certificates of an X509Data.
+function signingVerifierOf(carried: readonly X509Certificate[], signatureXml: string, bindingXml: string): { verifier: SignedXml; certificate: X509Certificate } | null {
+  for (const certificate of carried) {
+    const verifier = new SignedXml({ publicCert: certificate.toString(), getCertFromKeyInfo: () => null });
+    // Bindings signed before Version 2 carry ECDSA with SHA-256.
+    verifier.SignatureAlgorithms = { [ECDSA_SHA256]: EcdsaSha256, [ECDSA_SHA384]: EcdsaSha384 };
+    verifier.HashAlgorithms = { [SHA384]: Sha384 };
+    if (signatureHolds(verifier, signatureXml, bindingXml)) {
+      return { verifier, certificate };
+    }
+  }
+  return null;
 }
 
 // When a signature says it was made, as its signed properties give it; null

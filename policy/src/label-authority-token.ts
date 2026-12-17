@@ -145,3 +145,41 @@ export function certificateLabelled(pkcs11: pkcs11js.PKCS11, session: Handle, la
   const handle = objectLabelled(pkcs11, session, pkcs11js.CKO_CERTIFICATE, label);
   return handle === null ? null : { handle, certificate: new X509Certificate(bufferAttribute(pkcs11, session, handle, pkcs11js.CKA_VALUE)) };
 }
+
+// Every certificate the token that the settings name keeps, as PEM: those of
+// the label authority's keys, and those of the authorities that certify
+// them, now and before. Certification paths go through them.
+export function certificatesInToken(settings: TokenSettings): string[] {
+  const pkcs11 = loaded(settings.module);
+  const slot = slotOf(pkcs11, settings.tokenLabel);
+  if (slot === null) {
+    throw new Error(`The label authority's token "${settings.tokenLabel}" could not be opened: no token is labelled "${settings.tokenLabel}" in ${settings.module}`);
+  }
+  const session = loggedIn(pkcs11, slot, settings.pin, 0);
+  try {
+    return certificatesKept(pkcs11, session).map((certificate) => certificate.toString());
+  } finally {
+    closeSession(pkcs11, session);
+  }
+}
+
+// Every certificate the token keeps, whatever its label; one that does not
+// read as a certificate is left out.
+export function certificatesKept(pkcs11: pkcs11js.PKCS11, session: Handle): X509Certificate[] {
+  pkcs11.C_FindObjectsInit(session, [{ type: pkcs11js.CKA_CLASS, value: pkcs11js.CKO_CERTIFICATE }]);
+  const handles: Handle[] = [];
+  try {
+    for (let found = pkcs11.C_FindObjects(session, 16); found.length > 0; found = pkcs11.C_FindObjects(session, 16)) {
+      handles.push(...found);
+    }
+  } finally {
+    pkcs11.C_FindObjectsFinal(session);
+  }
+  return handles.flatMap((handle) => {
+    try {
+      return [new X509Certificate(bufferAttribute(pkcs11, session, handle, pkcs11js.CKA_VALUE))];
+    } catch {
+      return [];
+    }
+  });
+}

@@ -4,44 +4,97 @@ import { createPrivateKey, createPublicKey, randomBytes, sign, webcrypto } from 
 import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
+import { AsnConvert } from '@peculiar/asn1-schema';
+import { GeneralName, GeneralSubtree, GeneralSubtrees, id_ce_nameConstraints, NameConstraints } from '@peculiar/asn1-x509';
 import * as x509 from '@peculiar/x509';
-import { type BindingSigner, signingHashOf } from '../src/binding-signature.ts';
+import { type KeySigner, signingHashOf } from '../src/binding-signature.ts';
 
 x509.cryptoProvider.set(webcrypto);
 
 // The tests' clock, around which certificates are valid.
 export const NOW: Date = new Date('2026-09-28T09:00:00.000Z');
 export const DAY_MS: number = 24 * 60 * 60 * 1000;
-// ECDSA P-256 with SHA-256, with which the authorities of these tests sign
-// certificates and revocation lists.
-const ALGORITHM = { name: 'ECDSA', namedCurve: 'P-256', hash: 'SHA-256' } as const;
 
-// A certificate authority: its keys, its private key as PEM, and its
-// self-signed certificate.
+// The keys an authority of these tests may hold, P-256 unless a test says
+// otherwise: an EC key, which signs certificates with ECDSA and the digest
+// its curve pairs with, or an RSA key, which signs them with PKCS #1 v1.5 and
+// SHA-256.
+export type AuthorityKey = 'P-256' | 'P-384' | 'P-521' | 'RSA';
+
+// The algorithm an authority signs certificates with.
+interface SigningAlgorithm {
+  name: string;
+  hash: string;
+}
+
+const AUTHORITY_KEYS: Readonly<Record<AuthorityKey, { generation: webcrypto.EcKeyGenParams | webcrypto.RsaHashedKeyGenParams; signing: SigningAlgorithm }>> = {
+  'P-256': { generation: { name: 'ECDSA', namedCurve: 'P-256' }, signing: { name: 'ECDSA', hash: 'SHA-256' } },
+  'P-384': { generation: { name: 'ECDSA', namedCurve: 'P-384' }, signing: { name: 'ECDSA', hash: 'SHA-384' } },
+  'P-521': { generation: { name: 'ECDSA', namedCurve: 'P-521' }, signing: { name: 'ECDSA', hash: 'SHA-512' } },
+  RSA: {
+    generation: { name: 'RSASSA-PKCS1-v1_5', modulusLength: 2048, publicExponent: new Uint8Array([1, 0, 1]), hash: 'SHA-256' },
+    signing: { name: 'RSASSA-PKCS1-v1_5', hash: 'SHA-256' },
+  },
+};
+
+// The extensions a test certificate may hold besides, marked critical: name
+// constraints, which permit the names of one domain only; an extension of a
+// private type, which no software knows; and certificate policies, which
+// admit any policy.
+export type CriticalExtension = 'nameConstraints' | 'privateType' | 'certificatePolicies';
+
+const CRITICAL_EXTENSIONS: Readonly<Record<CriticalExtension, () => x509.Extension>> = {
+  nameConstraints: () =>
+    new x509.Extension(
+      id_ce_nameConstraints,
+      true,
+      AsnConvert.serialize(new NameConstraints({ permittedSubtrees: new GeneralSubtrees([new GeneralSubtree({ base: new GeneralName({ dNSName: 'example.org' }) })]) })),
+    ),
+  // A type under the arc of UUIDs (ITU-T X.667), whose value is a DER NULL.
+  privateType: () => new x509.Extension('2.25.329800735698586629295641978511506172918', true, new Uint8Array([0x05, 0x00])),
+  // anyPolicy (RFC 5280, section [REDACTED-IP-ac5de0ba]).
+  certificatePolicies: () => new x509.CertificatePolicyExtension(['2.5.29.32.0'], true),
+};
+
+function criticalExtensions(kinds: readonly CriticalExtension[] = []): x509.Extension[] {
+  return kinds.map((kind) => CRITICAL_EXTENSIONS[kind]());
+}
+
+// A certificate authority: its keys, the algorithm it signs certificates
+// with, its private key as PEM, its certificate, and the certificates of the
+// authorities above it, as PEM, its issuer's first and the root's last; none
+// for a root, whose certificate is self-signed.
 export interface Authority {
   keys: webcrypto.CryptoKeyPair;
+  signingAlgorithm: SigningAlgorithm;
   privateKey: string;
   certificate: x509.X509Certificate;
   pem: string;
+  chain: string[];
 }
 
-// A signing key and the certificate an authority issued for it, as PEM.
+// A signing key, the certificate an authority issued for it, and the chain
+// that authority delivers with it: its own certificate, then those of the
+// authorities above it, the root's last; all as PEM.
 export interface Signer {
   privateKey: string;
   certificate: string;
   serialNumber: string;
+  chain: string[];
 }
 
-// A signing key the tests keep in memory, and its certificate, as PEM.
+// A signing key the tests keep in memory, its certificate, and the chain the
+// token would keep with it, as PEM; none unless given.
 export interface PemSigner {
   privateKey: string;
   certificate: string;
+  chain?: string[];
 }
 
 // The binding signer of a key the tests keep in memory: their stand-in for
 // the label authority's token, which the token's own tests open. It hashes
 // with the digest its key's curve pairs with, as the token's signer does.
-export function bindingSigner({ privateKey, certificate }: PemSigner): BindingSigner {
+export function bindingSigner({ privateKey, certificate }: PemSigner): KeySigner {
   const key = createPrivateKey(privateKey);
   return { certificate, sign: (data) => sign(signingHashOf(key), data, { key, dsaEncoding: 'ieee-p1363' }) };
 }
@@ -64,31 +117,84 @@ export async function selfSigned(name: string, namedCurve: 'P-256' | 'P-384'): P
   return { privateKey, certificate: certificate.toString('pem') };
 }
 
-export async function authority(name: string): Promise<Authority> {
-  const keys = await webcrypto.subtle.generateKey(ALGORITHM, true, ['sign', 'verify']);
+// A root authority, whose certificate is self-signed, with a key of that kind.
+export async function authority(name: string, key: AuthorityKey = 'P-256'): Promise<Authority> {
+  const { generation, signing } = AUTHORITY_KEYS[key];
+  const keys = await webcrypto.subtle.generateKey(generation, true, ['sign', 'verify']);
   const certificate = await x509.X509CertificateGenerator.createSelfSigned({
     serialNumber: '01',
     name: `CN=${name}`,
     notBefore: new Date(NOW.getTime() - 365 * DAY_MS),
     notAfter: new Date(NOW.getTime() + 3650 * DAY_MS),
-    signingAlgorithm: ALGORITHM,
+    signingAlgorithm: signing,
     keys,
     extensions: [new x509.BasicConstraintsExtension(true, undefined, true), new x509.KeyUsagesExtension(x509.KeyUsageFlags.keyCertSign | x509.KeyUsageFlags.cRLSign, true)],
   });
   const privateKey = x509.PemConverter.encode(await webcrypto.subtle.exportKey('pkcs8', keys.privateKey), 'PRIVATE KEY');
-  return { keys, privateKey, certificate, pem: certificate.toString('pem') };
+  return { keys, signingAlgorithm: signing, privateKey, certificate, pem: certificate.toString('pem'), chain: [] };
+}
+
+// The key usages a test certificate may hold, as RFC 5280 names them.
+export type KeyUsage = 'digitalSignature' | 'nonRepudiation' | 'keyAgreement' | 'keyCertSign' | 'cRLSign';
+
+function keyUsagesExtension(usages: readonly KeyUsage[]): x509.KeyUsagesExtension {
+  return new x509.KeyUsagesExtension(
+    usages.reduce((flags, usage) => flags | x509.KeyUsageFlags[usage], 0),
+    true,
+  );
+}
+
+// What an intermediate authority's certificate is issued with, when not the
+// defaults: its key, its validity, a path length constraint, basic
+// constraints that make it no authority or no basic constraints at all, its
+// key usage, and critical extensions besides.
+export interface AuthorityIssuance {
+  key?: AuthorityKey;
+  notBefore?: Date;
+  notAfter?: Date;
+  pathLength?: number;
+  notAuthority?: boolean;
+  withoutBasicConstraints?: boolean;
+  keyUsage?: KeyUsage[];
+  critical?: CriticalExtension[];
+}
+
+// An intermediate authority that `by` certifies, valid from half a year
+// before the tests' clock to five years after it, which may issue
+// certificates and sign revocation lists, unless told otherwise.
+export async function intermediate(by: Authority, serialNumber: string, issuance: AuthorityIssuance = {}): Promise<Authority> {
+  const { generation, signing } = AUTHORITY_KEYS[issuance.key ?? 'P-256'];
+  const keys = await webcrypto.subtle.generateKey(generation, true, ['sign', 'verify']);
+  const basicConstraints = issuance.withoutBasicConstraints === true ? [] : [new x509.BasicConstraintsExtension(issuance.notAuthority !== true, issuance.pathLength, true)];
+  const certificate = await x509.X509CertificateGenerator.create({
+    serialNumber,
+    subject: `CN=Fictional intermediate authority ${serialNumber}`,
+    issuer: by.certificate.subject,
+    notBefore: issuance.notBefore ?? new Date(NOW.getTime() - 180 * DAY_MS),
+    notAfter: issuance.notAfter ?? new Date(NOW.getTime() + 1825 * DAY_MS),
+    signingAlgorithm: by.signingAlgorithm,
+    publicKey: keys.publicKey,
+    signingKey: by.keys.privateKey,
+    extensions: [...basicConstraints, keyUsagesExtension(issuance.keyUsage ?? ['keyCertSign', 'cRLSign']), ...criticalExtensions(issuance.critical)],
+  });
+  const privateKey = x509.PemConverter.encode(await webcrypto.subtle.exportKey('pkcs8', keys.privateKey), 'PRIVATE KEY');
+  return { keys, signingAlgorithm: signing, privateKey, certificate, pem: certificate.toString('pem'), chain: [by.pem, ...by.chain] };
 }
 
 // What a signing certificate is issued with, when not the defaults: its
-// validity, and the curve of its key.
+// validity, the curve of its key, its key usage, and critical extensions
+// besides.
 export interface Issuance {
   notBefore?: Date;
   notAfter?: Date;
   namedCurve?: 'P-256' | 'P-384';
+  keyUsage?: KeyUsage[];
+  critical?: CriticalExtension[];
 }
 
 // A signing certificate the authority issues, for a P-256 key valid from a
-// month before the tests' clock to a year after it, unless told otherwise.
+// month before the tests' clock to a year after it, for digital signatures,
+// unless told otherwise.
 export async function issued(by: Authority, serialNumber: string, issuance: Issuance = {}): Promise<Signer> {
   const keys = await webcrypto.subtle.generateKey({ name: 'ECDSA', namedCurve: issuance.namedCurve ?? 'P-256' }, true, ['sign', 'verify']);
   const certificate = await x509.X509CertificateGenerator.create({
@@ -97,13 +203,13 @@ export async function issued(by: Authority, serialNumber: string, issuance: Issu
     issuer: by.certificate.subject,
     notBefore: issuance.notBefore ?? new Date(NOW.getTime() - 30 * DAY_MS),
     notAfter: issuance.notAfter ?? new Date(NOW.getTime() + 365 * DAY_MS),
-    signingAlgorithm: ALGORITHM,
+    signingAlgorithm: by.signingAlgorithm,
     publicKey: keys.publicKey,
     signingKey: by.keys.privateKey,
-    extensions: [new x509.KeyUsagesExtension(x509.KeyUsageFlags.digitalSignature, true)],
+    extensions: [keyUsagesExtension(issuance.keyUsage ?? ['digitalSignature']), ...criticalExtensions(issuance.critical)],
   });
   const privateKey = x509.PemConverter.encode(await webcrypto.subtle.exportKey('pkcs8', keys.privateKey), 'PRIVATE KEY');
-  return { privateKey, certificate: certificate.toString('pem'), serialNumber };
+  return { privateKey, certificate: certificate.toString('pem'), serialNumber, chain: [by.pem, ...by.chain] };
 }
 
 // A signing certificate the authority issues for a public key, PEM, on P-256
@@ -120,7 +226,7 @@ export async function issuedFor(by: Authority, publicKey: string): Promise<strin
     issuer: by.certificate.subject,
     notBefore: new Date(Date.now() - DAY_MS),
     notAfter: new Date(Date.now() + 365 * DAY_MS),
-    signingAlgorithm: ALGORITHM,
+    signingAlgorithm: by.signingAlgorithm,
     publicKey: await webcrypto.subtle.importKey('spki', spki, { name: 'ECDSA', namedCurve }, true, ['verify']),
     signingKey: by.keys.privateKey,
     extensions: [new x509.KeyUsagesExtension(x509.KeyUsageFlags.digitalSignature, true)],
