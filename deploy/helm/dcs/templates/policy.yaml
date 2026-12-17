@@ -137,6 +137,8 @@ spec:
             {{- include "dcs.secretEnv" (dict "root" $root "env" "BINDING_PREVIOUS_CERTIFICATES" "optional" true) | nindent 12 }}
             - name: BINDING_REVOCATION_LISTS
               value: {{ .Values.policy.revocationLists | quote }}
+            - name: BINDING_STATUS_MAX_AGE_HOURS
+              value: {{ .Values.policy.statusMaxAgeHours | quote }}
             - name: ADMINISTRATORS_GROUP
               value: {{ .Values.groups.administrators | quote }}
           ports:
