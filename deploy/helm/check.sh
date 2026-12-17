@@ -158,16 +158,19 @@ if ! grep -qF documentServer.engine <<< "$error"; then
   exit 1
 fi
 
-# The policy service signs with the key of SoftHSM's token, in a volume of its
-# own that an init container readies, which the node user may write to; no
-# setting gives it a private key (ADR 0012).
+# The policy service signs with the two keys of SoftHSM's token, in a volume
+# of its own that an init container readies, which the node user may write
+# to; no setting gives it a private key (ADR 0012, ADR 0013).
 render_policy
 holds "claimName: label-authority-token" \
   'command: ["node", "src/provision-token.ts"]' \
   "mountPath: /var/lib/softhsm/tokens" \
   'value: "/usr/lib/softhsm/libsofthsm2.so"' \
+  'value: "binding-signer"' \
+  'value: "bound-label-signer"' \
   "key: PKCS11_PIN" \
   "key: PKCS11_SO_PIN" \
+  "key: BOUND_LABEL_SIGNING_CERTIFICATE" \
   "fsGroup: 1000"
 lacks "key: BINDING_SIGNING_KEY"
 

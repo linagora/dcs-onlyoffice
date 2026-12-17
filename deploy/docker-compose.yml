@@ -3,14 +3,16 @@ name: dcs
 # The KAS address, in the platform's key registry and in every new envelope.
 x-kas-uri: &kas-uri https://tdf.${DOMAIN}/kas
 
-# The label authority's token, which keeps the key that signs bindings and
-# bound labels, and its certificate (ADR 0012): SoftHSM's, in the
-# label-authority-token volume, unless deploy/.env names another.
+# The label authority's token, which keeps its two keys and their
+# certificates (ADR 0012, ADR 0013): the EC P-384 key that signs document
+# label bindings and the EC P-256 key that signs bound labels. SoftHSM's, in
+# the label-authority-token volume, unless deploy/.env names another.
 x-label-authority-token: &label-authority-token
   PKCS11_MODULE: ${PKCS11_MODULE:-/usr/lib/softhsm/libsofthsm2.so}
   PKCS11_TOKEN_LABEL: ${PKCS11_TOKEN_LABEL:-DCS label authority}
   PKCS11_PIN: ${PKCS11_PIN:?set PKCS11_PIN in .env}
   BINDING_SIGNING_KEY_LABEL: ${BINDING_SIGNING_KEY_LABEL:-binding-signer}
+  BOUND_LABEL_SIGNING_KEY_LABEL: ${BOUND_LABEL_SIGNING_KEY_LABEL:-bound-label-signer}
 
 services:
   onlyoffice:
@@ -148,11 +150,12 @@ services:
     restart: unless-stopped
 
   # Readies the label authority's token, then exits: initialises SoftHSM's
-  # token, generates the key in it, and keeps beside it the certificate given
-  # in BINDING_SIGNING_CERTIFICATE, else one the demo authority issues; it
-  # writes that certificate to its output. Running it again changes nothing;
-  # under another BINDING_SIGNING_KEY_LABEL, it readies another key, as a
-  # change of key needs.
+  # token, generates its two keys in it, and keeps beside each the
+  # certificate given in BINDING_SIGNING_CERTIFICATE or
+  # BOUND_LABEL_SIGNING_CERTIFICATE, else one the demo authority issues; it
+  # writes both certificates to its output, each after a line that names its
+  # key. Running it again changes nothing; under another key label, it
+  # readies another key, as a change of key needs.
   label-authority-token:
     build:
       context: ..
@@ -163,6 +166,7 @@ services:
       <<: *label-authority-token
       PKCS11_SO_PIN: ${PKCS11_SO_PIN:?set PKCS11_SO_PIN in .env}
       BINDING_SIGNING_CERTIFICATE: ${BINDING_SIGNING_CERTIFICATE:-}
+      BOUND_LABEL_SIGNING_CERTIFICATE: ${BOUND_LABEL_SIGNING_CERTIFICATE:-}
       BINDING_AUTHORITY_KEY: ${BINDING_AUTHORITY_KEY:-}
       BINDING_TRUST_ANCHORS: ${BINDING_TRUST_ANCHORS:-}
     volumes:

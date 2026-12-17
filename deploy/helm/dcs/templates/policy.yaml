@@ -82,9 +82,10 @@ spec:
         {{- include "dcs.waitForDatabase" . | nindent 8 }}
         {{- if $softhsm }}
         # Readies SoftHSM's token, as the label-authority-token job of
-        # deploy/docker-compose.yml does: initialises it, generates the key in
-        # it, and keeps beside it the certificate the Secret gives, else one
-        # the demo authority issues. Running it again changes nothing.
+        # deploy/docker-compose.yml does: initialises it, generates the two
+        # keys in it, and keeps beside each the certificate the Secret gives,
+        # else one the demo authority issues. Running it again changes
+        # nothing.
         - name: label-authority-token
           image: {{ include "dcs.image" (dict "root" $root "name" "policy") }}
           imagePullPolicy: {{ .Values.images.pullPolicy }}
@@ -93,6 +94,7 @@ spec:
             {{- include "dcs.labelAuthorityTokenEnv" . | nindent 12 }}
             {{- include "dcs.secretEnv" (dict "root" $root "env" "PKCS11_SO_PIN") | nindent 12 }}
             {{- include "dcs.secretEnv" (dict "root" $root "env" "BINDING_SIGNING_CERTIFICATE" "optional" true) | nindent 12 }}
+            {{- include "dcs.secretEnv" (dict "root" $root "env" "BOUND_LABEL_SIGNING_CERTIFICATE" "optional" true) | nindent 12 }}
             {{- include "dcs.secretEnv" (dict "root" $root "env" "BINDING_AUTHORITY_KEY" "optional" true) | nindent 12 }}
             {{- include "dcs.secretEnv" (dict "root" $root "env" "BINDING_TRUST_ANCHORS" "optional" true) | nindent 12 }}
           resources:
