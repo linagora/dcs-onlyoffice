@@ -12,15 +12,21 @@ The Helm chart [`deploy/helm/dcs`](../deploy/helm/dcs) runs the [hosted mode](ho
 
 ## Secret
 
-The chart creates no secret. `existingSecret` names a Secret of the release's namespace that holds the stack's secrets under their names in `deploy/.env`, which `deploy/scripts/init-env.sh` generates: `ONLYOFFICE_JWT_SECRET`, `OIDC_CLIENT_SECRET`, `OPENTDF_PROVISIONER_CLIENT_SECRET`, `OPENTDF_DB_PASSWORD`, `OPENTDF_PLATFORM_DB_PASSWORD`, `OPENTDF_KAS_ROOT_KEY`, `DIRECTORY_DB_PASSWORD`, `DIRECTORY_READER_PASSWORD`, `JOURNAL_DB_PASSWORD`, `DIRECTORY_ADMINISTRATION_SECRET`, `BINDING_SIGNATURE_SECRET`, `BINDING_SIGNING_KEY`, `BINDING_SIGNING_CERTIFICATE` and, optionally, `BINDING_TRUST_ANCHORS` and `BINDING_PREVIOUS_CERTIFICATES`, the label authority's previous signing certificates. For instance, on a workstation, with the provider's client secrets set in `deploy/.env`:
+The chart creates no secret. `existingSecret` names a Secret of the release's namespace that holds the stack's secrets under their names in `deploy/.env`, which `deploy/scripts/init-env.sh` generates: `ONLYOFFICE_JWT_SECRET`, `OIDC_CLIENT_SECRET`, `OPENTDF_PROVISIONER_CLIENT_SECRET`, `OPENTDF_DB_PASSWORD`, `OPENTDF_PLATFORM_DB_PASSWORD`, `OPENTDF_KAS_ROOT_KEY`, `DIRECTORY_DB_PASSWORD`, `DIRECTORY_READER_PASSWORD`, `JOURNAL_DB_PASSWORD`, `DIRECTORY_ADMINISTRATION_SECRET`, `BINDING_SIGNATURE_SECRET`, `PKCS11_PIN`, `PKCS11_SO_PIN` and, optionally, `BINDING_SIGNING_CERTIFICATE`, `BINDING_AUTHORITY_KEY`, `BINDING_TRUST_ANCHORS` and `BINDING_PREVIOUS_CERTIFICATES`, the label authority's previous signing certificates. For instance, on a workstation, with the provider's client secrets set in `deploy/.env`:
 
 ```sh
 deploy/scripts/init-env.sh
-grep -E '^(ONLYOFFICE_JWT_SECRET|OIDC_CLIENT_SECRET|OPENTDF_PROVISIONER_CLIENT_SECRET|OPENTDF_DB_PASSWORD|OPENTDF_PLATFORM_DB_PASSWORD|OPENTDF_KAS_ROOT_KEY|DIRECTORY_DB_PASSWORD|DIRECTORY_READER_PASSWORD|JOURNAL_DB_PASSWORD|DIRECTORY_ADMINISTRATION_SECRET|BINDING_SIGNATURE_SECRET|BINDING_SIGNING_KEY|BINDING_SIGNING_CERTIFICATE|BINDING_TRUST_ANCHORS|BINDING_PREVIOUS_CERTIFICATES)=' deploy/.env |
+grep -E '^(ONLYOFFICE_JWT_SECRET|OIDC_CLIENT_SECRET|OPENTDF_PROVISIONER_CLIENT_SECRET|OPENTDF_DB_PASSWORD|OPENTDF_PLATFORM_DB_PASSWORD|OPENTDF_KAS_ROOT_KEY|DIRECTORY_DB_PASSWORD|DIRECTORY_READER_PASSWORD|JOURNAL_DB_PASSWORD|DIRECTORY_ADMINISTRATION_SECRET|BINDING_SIGNATURE_SECRET|PKCS11_PIN|PKCS11_SO_PIN|BINDING_SIGNING_CERTIFICATE|BINDING_AUTHORITY_KEY|BINDING_TRUST_ANCHORS|BINDING_PREVIOUS_CERTIFICATES)=' deploy/.env |
   kubectl create secret generic dcs-stack --namespace dcs --from-env-file=/dev/stdin
 ```
 
-`BINDING_AUTHORITY_KEY`, the demo authority's key, stays out of the cluster. As in hosted mode, never change `OPENTDF_KAS_ROOT_KEY` once the stack has started, nor `OPENTDF_DB_PASSWORD`, which PostgreSQL keeps from its first start.
+As in hosted mode, never change `OPENTDF_KAS_ROOT_KEY` once the stack has started, nor `OPENTDF_DB_PASSWORD`, which PostgreSQL keeps from its first start, nor the PINs, which the label authority's token keeps.
+
+## Label authority's token
+
+The label authority's key, which signs document label bindings and the labels bound to envelopes, lives in a PKCS#11 token with its certificate, and never leaves it ([ADR 0012](adr/0012-the-label-authority-keeps-its-key-in-a-pkcs11-token.md)). By default, the token is SoftHSM's, in the `label-authority-token` volume, which `helm uninstall` keeps, and the `label-authority-token` init container of the policy service's pod readies it at each start, as the [Compose job](hosting.md#configuration) does: it initialises the token, generates the key in it, and keeps beside it the certificate that the Secret's `BINDING_SIGNING_CERTIFICATE` gives, else one that the demo authority issues with `BINDING_AUTHORITY_KEY`, which the command above copies into the Secret, and which the init container alone reads. With your own PKI, leave `BINDING_AUTHORITY_KEY` out of the Secret: the init container then fails and names the public key to certify in its log, `kubectl --namespace dcs logs deployment/policy -c label-authority-token`. Certify it with your authority, add the certificate to the Secret as `BINDING_SIGNING_CERTIFICATE`, base64-encoded PEM, with your authority's certificate in `BINDING_TRUST_ANCHORS`, and delete the pod. Once the key is certified, the init container writes its certificate to that log at each start.
+
+To change the key, add the certificate of the key it replaces, from that log, to `BINDING_PREVIOUS_CERTIFICATES`, set `policy.labelAuthorityToken.keyLabel` to a label the token does not hold yet, empty `BINDING_SIGNING_CERTIFICATE`, and run `helm upgrade`: the init container generates the new key and names its public key to certify, as above. `policy.labelAuthorityToken.module` names a hardware token's PKCS#11 library instead, which the policy service's image must then hold, in an image built from `policy/Dockerfile` with the library added; the chart then mounts no volume and runs no init container, and the [hosting guide](hosting.md#configuration) tells how to ready such a token. A token reached over the network needs a network policy of its own when `networkPolicy.enabled` is set.
 
 ## Install
 
@@ -68,7 +74,7 @@ To switch from one Document Server to another, or back with `engine: onlyoffice`
 ## What runs
 
 - `postgres`, a StatefulSet whose `database-setup` container runs `deploy/postgres/setup.sh` at each start of the pod. The database's Service sends connections only once the setup has run, and the other services wait for them.
-- `policy`, `opentdf`, `portal` and `onlyoffice`, one replica each, replaced rather than rolled: portion locks, sessions and editing sessions live in memory.
+- `policy`, `opentdf`, `portal` and `onlyoffice`, one replica each, replaced rather than rolled: portion locks, sessions and editing sessions live in memory. The policy service's pod readies the label authority's token first, in its `label-authority-token` init container.
 - `opentdf-provisioning-<revision>`, the provisioning job of each release revision, which does what the [Compose job](hosting.md#start) does. It retries while the provider cannot be reached or the provisioning client is not registered; `kubectl logs job/opentdf-provisioning-<revision>` shows `KAS key provisioned`, then `Policy provisioned` for each policy.
 - The stored documents' volume, which `helm uninstall` keeps, as Kubernetes keeps the database's. The portal copies the demo documents there at each start, those the volume lacks, unless `portal.seedDemoDocuments` is `false`.
 - Three Ingresses: `portail.`, `docs.` and `tdf.` lead to the portal, the Document Server and OpenTDF.
@@ -94,6 +100,8 @@ networkPolicy:
 ## Upgrade
 
 Run `helm upgrade` with the chart of the new commit and its tag. Each revision runs the provisioning job again. PostgreSQL restarts only when the database setup changes.
+
+From a version whose Secret held the label authority's key in `BINDING_SIGNING_KEY`, give the Secret `PKCS11_PIN` and `PKCS11_SO_PIN`, which `init-env.sh` generates, and `BINDING_AUTHORITY_KEY` when the demo authority certifies the key, add the certificate it holds in `BINDING_SIGNING_CERTIFICATE` to `BINDING_PREVIOUS_CERTIFICATES`, and remove `BINDING_SIGNING_KEY` and that certificate before running `helm upgrade`: the token generates a new key, whose certificate the [label authority's token](#label-authoritys-token) section tells how to give, and the portions sealed before still open without a warning.
 
 ## Reset
 
