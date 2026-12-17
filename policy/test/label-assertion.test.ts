@@ -8,7 +8,7 @@ import { after, before, describe, it } from 'node:test';
 import type { FastifyInstance } from 'fastify';
 import { buildPolicyServer } from '../src/server.ts';
 import { type Assertion, LABEL_SCHEMA, signingInputOf } from './assertion-signing-input.ts';
-import { type Authority, authority, bindingSigner, DAY_MS, issued, NOW, type PemSigner, revocationList, type Signer, selfSigned } from './certificates.ts';
+import { type Authority, authority, bindingSigner, DAY_MS, intermediate, issued, NOW, type PemSigner, revocationList, type Signer, selfSigned } from './certificates.ts';
 import { MemoryClearanceStore } from './clearance-store.ts';
 
 const DEMO_SPIFS = path.join(import.meta.dirname, '..', '..', 'deploy', 'spif');
@@ -44,6 +44,7 @@ function labelAssertion(labelXml: string, format: 'xml-structured' | 'xml' = 'xm
 // bindings is the tests' self-signed P-384 key unless given.
 interface BindingSettings {
   bindingKey?: PemSigner;
+  tokenCertificates?: string[];
   trustAnchors?: string;
   revocationLists?: string;
   previousCertificates?: string;
@@ -87,11 +88,18 @@ describe('the signature of portion label assertions', () => {
   // given these other binding settings, and that writes its log lines to
   // `logLines` when given them.
   async function policyService(signer: PemSigner, settings: BindingSettings = {}, logLines: string[] | null = null): Promise<FastifyInstance> {
-    const { bindingKey: binding = bindingKey, ...others } = settings;
+    const { bindingKey: binding = bindingKey, tokenCertificates = [], ...others } = settings;
     return buildPolicyServer({
       spifDirectory: DEMO_SPIFS,
       clearanceDirectory: { store: new MemoryClearanceStore(), seedFolder: DEMO_SEEDS },
-      bindingSignature: { secret: SECRET, signer: bindingSigner(binding), boundLabelSigner: bindingSigner(signer), ...others },
+      bindingSignature: {
+        secret: SECRET,
+        signer: bindingSigner(binding),
+        boundLabelSigner: bindingSigner(signer),
+        // The token keeps the certificates of both keys and their chains.
+        tokenCertificates: [binding.certificate, ...(binding.chain ?? []), signer.certificate, ...(signer.chain ?? []), ...tokenCertificates],
+        ...others,
+      },
       now: () => NOW,
       logger: logLines === null ? false : { stream: { write: (line) => logLines.push(line) } },
     });
@@ -252,12 +260,12 @@ describe('the signature of portion label assertions', () => {
     });
 
     // What a policy service that signs bound labels with the current
-    // certificate, which the demo authority issued, and that trusts the demo
-    // authority unless told otherwise, publishes and logs when it starts with
-    // these settings.
-    async function startedWith(settings: BindingSettings): Promise<Started> {
+    // certificate, which the demo authority issued unless another is given,
+    // and that trusts the demo authority unless told otherwise, publishes and
+    // logs when it starts with these settings.
+    async function startedWith(settings: BindingSettings, signer: Signer = current): Promise<Started> {
       const logLines: string[] = [];
-      const service = await policyService(current, { bindingKey: binding, trustAnchors: demo.pem, ...settings }, logLines);
+      const service = await policyService(signer, { bindingKey: binding, trustAnchors: demo.pem, ...settings }, logLines);
       try {
         const response = await service.inject({ method: 'GET', url: '/labels/assertion-keys' });
         assert.equal(response.statusCode, 200);
@@ -281,13 +289,29 @@ describe('the signature of portion label assertions', () => {
       });
     });
 
-    it('sets aside, with a log line, a previous signing certificate that no configured authority issued', async () => {
+    it('sets aside, with a log line, a previous signing certificate from which no certification path leads to a trust anchor', async () => {
       const [foreign, kept] = [await issued(other, '21'), await issued(demo, '22')];
 
       assert.deepEqual(await startedWith({ previousCertificates: `${foreign.certificate}${kept.certificate}` }), {
         keys: keysOf(current, kept),
-        setAside: [{ position: 1, subject: 'CN=Fictional binding signer 21', serialNumber: '21', reason: 'No trusted authority issued it' }],
+        setAside: [{ position: 1, subject: 'CN=Fictional binding signer 21', serialNumber: '21', reason: 'No certification path leads from it to a trust anchor' }],
       });
+    });
+
+    it('keeps a previous signing certificate that an authority its token keeps issued, on the current key\'s chain or not, and sets aside one whose authority the token does not keep', async () => {
+      const issuing = await intermediate(demo, '81');
+      const former = await intermediate(demo, '82');
+      const elsewhere = await intermediate(demo, '83');
+      const throughChain = await issued(issuing, '84');
+      const [onChain, offChain, foreign] = [await issued(issuing, '85'), await issued(former, '86'), await issued(elsewhere, '87')];
+
+      assert.deepEqual(
+        await startedWith({ previousCertificates: `${onChain.certificate}${offChain.certificate}${foreign.certificate}`, tokenCertificates: [former.pem] }, throughChain),
+        {
+          keys: keysOf(throughChain, onChain, offChain),
+          setAside: [{ position: 3, subject: 'CN=Fictional binding signer 87', serialNumber: '87', reason: 'No certification path leads from it to a trust anchor' }],
+        },
+      );
     });
 
     it('sets aside, with a log line, a previous signing certificate that a configured list revokes', async () => {

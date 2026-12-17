@@ -8,7 +8,7 @@ import { after, before, describe, it } from 'node:test';
 import { DOMParser } from '@xmldom/xmldom';
 import type { FastifyInstance } from 'fastify';
 import JSZip from 'jszip';
-import type { BindingSigner } from '../src/binding-signature.ts';
+import type { KeySigner } from '../src/binding-signature.ts';
 import { buildPolicyServer } from '../src/server.ts';
 import { type Assertion, LABEL_SCHEMA, signingInputOf } from './assertion-signing-input.ts';
 import { bindingSigner, NOW } from './certificates.ts';
@@ -103,7 +103,7 @@ describe('the sealed copies that the portal asks the label authority for', () =>
     });
   }
 
-  async function keySigner(name: string): Promise<BindingSigner> {
+  async function keySigner(name: string): Promise<KeySigner> {
     return bindingSigner({ privateKey: await readFile(path.join(keys, `${name}.key`), 'utf8'), certificate: await readFile(path.join(keys, `${name}.pem`), 'utf8') });
   }
 

@@ -1,4 +1,5 @@
 import { labelAuthorityKeys } from './label-authority-token.ts';
+import { certificatesIn } from './pem.ts';
 import { type KeyProvisioning, provisionedCertificates } from './provisioning/label-authority-token.ts';
 
 // Readies the label authority's token for the policy service, then exits:
@@ -12,6 +13,8 @@ import { type KeyProvisioning, provisionedCertificates } from './provisioning/la
 // the deployment's own authority issued, else one the demo authority issues
 // with the key BINDING_AUTHORITY_KEY gives; all base64-encoded PEM, as
 // deploy/.env keeps them. Without either, it names the public key to certify.
+// The certificates of the authorities that either setting gives after the
+// key's certificate, which certify it, go into the token as well.
 
 function decodedPem(name: string): string {
   return Buffer.from(process.env[name] ?? '', 'base64').toString('utf8');
@@ -24,7 +27,7 @@ function givenCertificate(name: string): string | null {
 
 // The first certificate of BINDING_TRUST_ANCHORS is the demo authority's.
 function firstCertificate(pem: string): string {
-  return /-----BEGIN CERTIFICATE-----[^-]+-----END CERTIFICATE-----/.exec(pem)?.[0] ?? '';
+  return certificatesIn(pem)[0]?.toString() ?? '';
 }
 
 try {

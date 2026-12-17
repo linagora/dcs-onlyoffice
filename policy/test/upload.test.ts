@@ -8,7 +8,7 @@ import { after, before, describe, it } from 'node:test';
 import { DOMParser, type Element } from '@xmldom/xmldom';
 import type { FastifyInstance } from 'fastify';
 import JSZip from 'jszip';
-import type { BindingSigner } from '../src/binding-signature.ts';
+import type { KeySigner } from '../src/binding-signature.ts';
 import { buildPolicyServer } from '../src/server.ts';
 import { bindingSigner, type PemSigner, selfSigned } from './certificates.ts';
 import { verifyWithXmlsec } from './xmlsec.ts';
@@ -215,7 +215,7 @@ describe('uploads', () => {
   });
 
   // The binding signature settings of the policy services of these tests.
-  async function signatureSettings(): Promise<{ secret: string; signer: BindingSigner; boundLabelSigner: BindingSigner }> {
+  async function signatureSettings(): Promise<{ secret: string; signer: KeySigner; boundLabelSigner: KeySigner }> {
     return {
       secret: SECRET,
       signer: bindingSigner({ privateKey: await readFile(path.join(keys, 'signer.key'), 'utf8'), certificate }),

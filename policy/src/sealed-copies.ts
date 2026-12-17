@@ -1,12 +1,12 @@
 import type { FastifyInstance, FastifyRequest } from 'fastify';
 import type JSZip from 'jszip';
 import { LABEL_NAMESPACE } from './adatp4774.ts';
-import type { BindingSigner, ServedDocument } from './binding-signature.ts';
+import type { KeySigner, ServedDocument } from './binding-signature.ts';
+import type { SignatureTrust } from './certification-paths.ts';
 import { hasExactly, readField, readTextField } from './guards.ts';
 import { decodedBase64url, es256Signature, es256Signer, parsedJson, signingInputRefusal } from './label-assertion.ts';
 import { bindingLabelXml, bindingVerdict, packageOf, readPackageLabels, servedDocumentOf } from './package-signing.ts';
 import { labelInformationPartOf } from './sensitivity-label.ts';
-import type { SignatureTrust } from './signature-trust.ts';
 
 // The id of the handling assertion that binds a sealed copy's document label
 // to it, where a portion's envelope has "portion-label".
@@ -28,7 +28,7 @@ export interface SealedCopyLabel {
 
 export interface SealedCopyOptions {
   secret: string;
-  signer: BindingSigner;
+  signer: KeySigner;
   // What a binding signature's certificate is trusted by.
   trust: SignatureTrust;
   // The valid label an ADatP-4774 originator label element designates, with

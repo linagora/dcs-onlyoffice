@@ -14,9 +14,9 @@ import {
   signedDocumentBinding,
   verifyDocumentBinding,
 } from './binding-signature.ts';
+import type { SignatureTrust } from './certification-paths.ts';
 import { customXmlParts, declaredContentTypes, loadPackage, mainPartOf, partNamesOf } from './opc.ts';
 import { labelInformationPartOf, type MappedSensitivityLabel, writeSensitivityLabel } from './sensitivity-label.ts';
-import type { SignatureTrust } from './signature-trust.ts';
 import { parseXml } from './xml.ts';
 
 export const DOCX_TYPE = 'application/vnd.openxmlformats-officedocument.wordprocessingml.document';
