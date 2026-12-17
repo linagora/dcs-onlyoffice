@@ -8,6 +8,7 @@ import { DOMParser } from '@xmldom/xmldom';
 import type { FastifyInstance } from 'fastify';
 import JSZip from 'jszip';
 import { buildPolicyServer } from '../src/server.ts';
+import { bindingSigner } from './certificates.ts';
 import { verifyWithXmlsec } from './xmlsec.ts';
 
 const DEMO_SPIFS = path.join(import.meta.dirname, '..', '..', 'deploy', 'spif');
@@ -77,7 +78,7 @@ describe('the sensitivity label of a stored document', () => {
       ...(labelMappingFile === null ? {} : { labelMappingFile }),
       bindingSignature: {
         secret: SECRET,
-        signer: { privateKey: await readFile(path.join(keys, 'signer.key'), 'utf8'), certificate: await readFile(path.join(keys, 'signer.pem'), 'utf8') },
+        signer: bindingSigner({ privateKey: await readFile(path.join(keys, 'signer.key'), 'utf8'), certificate: await readFile(path.join(keys, 'signer.pem'), 'utf8') }),
       },
       now: clock,
     });

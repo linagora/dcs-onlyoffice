@@ -1,10 +1,11 @@
 import 'reflect-metadata';
 import { execFileSync } from 'node:child_process';
-import { webcrypto } from 'node:crypto';
+import { createPrivateKey, sign, webcrypto } from 'node:crypto';
 import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import * as x509 from '@peculiar/x509';
+import type { BindingSigner } from '../src/binding-signature.ts';
 
 x509.cryptoProvider.set(webcrypto);
 
@@ -28,6 +29,19 @@ export interface Signer {
   privateKey: string;
   certificate: string;
   serialNumber: string;
+}
+
+// A signing key the tests keep in memory, and its certificate, as PEM.
+export interface PemSigner {
+  privateKey: string;
+  certificate: string;
+}
+
+// The binding signer of a key the tests keep in memory: their stand-in for
+// the label authority's token, which the token's own tests open.
+export function bindingSigner({ privateKey, certificate }: PemSigner): BindingSigner {
+  const key = createPrivateKey(privateKey);
+  return { certificate, sign: (data) => sign('sha256', data, { key, dsaEncoding: 'ieee-p1363' }) };
 }
 
 export async function authority(name: string): Promise<Authority> {
@@ -70,6 +84,27 @@ export async function issued(by: Authority, serialNumber: string, issuance: Issu
   });
   const privateKey = x509.PemConverter.encode(await webcrypto.subtle.exportKey('pkcs8', keys.privateKey), 'PRIVATE KEY');
   return { privateKey, certificate: certificate.toString('pem'), serialNumber };
+}
+
+// A signing certificate the authority issues for a public key, PEM, that
+// another holds, valid from a day before now to a year after.
+export async function issuedFor(by: Authority, publicKey: string): Promise<string> {
+  const [spki] = x509.PemConverter.decode(publicKey);
+  if (spki === undefined) {
+    throw new Error('Expected a public key in PEM');
+  }
+  const certificate = await x509.X509CertificateGenerator.create({
+    serialNumber: '7f01',
+    subject: 'CN=Fictional binding signer certified elsewhere',
+    issuer: by.certificate.subject,
+    notBefore: new Date(Date.now() - DAY_MS),
+    notAfter: new Date(Date.now() + 365 * DAY_MS),
+    signingAlgorithm: ALGORITHM,
+    publicKey: await webcrypto.subtle.importKey('spki', spki, { name: 'ECDSA', namedCurve: 'P-256' }, true, ['verify']),
+    signingKey: by.keys.privateKey,
+    extensions: [new x509.KeyUsagesExtension(x509.KeyUsageFlags.digitalSignature, true)],
+  });
+  return certificate.toString('pem');
 }
 
 // A certificate revocation list the authority signs, made by OpenSSL's

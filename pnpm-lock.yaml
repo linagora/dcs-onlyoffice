@@ -71,6 +71,9 @@ importers:
       '@peculiar/asn1-x509':
         specifier: 2.10.0
         version: 2.10.0
+      '@peculiar/x509':
+        specifier: 2.1.0
+        version: 2.1.0
       '@xmldom/xmldom':
         specifier: 0.9.12
         version: 0.9.12
@@ -83,22 +86,22 @@ importers:
       pg:
         specifier: 8.23.0
         version: 8.23.0
+      pkcs11js:
+        specifier: 2.1.7
+        version: 2.1.7
+      reflect-metadata:
+        specifier: 0.2.2
+        version: 0.2.2
       xml-crypto:
         specifier: 6.3.2
         version: 6.3.2
     devDependencies:
-      '@peculiar/x509':
-        specifier: 2.1.0
-        version: 2.1.0
       '@types/node':
         specifier: ^22.0.0
         version: 22.20.4
       '@types/pg':
         specifier: 8.23.1
         version: 8.23.1
-      reflect-metadata:
-        specifier: 0.2.2
-        version: 0.2.2
       typescript:
         specifier: 7.0.2
         version: 7.0.2
@@ -644,6 +647,7 @@ packages:
   glob@13.0.6:
     resolution: {integrity: sha512-Wjlyrolmm8uDpm/ogGyXZXb1Z+Ca2B8NbJwqBVg0axK9GbBeoS7yGV6vjXnYdGm6X53iehEuxxbyiKp8QmN4Vw==}
     engines: {node: 18 || 20 || >=22}
+    deprecated: Old versions of glob are not supported, and contain widely publicized security vulnerabilities, which have been fixed in the current version. Please update. Support for old versions may be purchased (at exorbitant rates) by contacting i@izs.me
 
   hash.js@1.1.7:
     resolution: {integrity: sha512-taOaskGt4z4SOANNseOviYDvjEJinIkRgmp7LbKP2YTTmVxWBl87s/uzK9r+44BclBSp2X7K1hqeNfz9JbBeXA==}
@@ -856,6 +860,10 @@ packages:
   pino@10.3.1:
     resolution: {integrity: sha512-r34yH/GlQpKZbU1BvFFqOjhISRo1MNx1tWYsYvmj6KIRHSPMT2+yHOEb1SG6NMvRoHRF0a07kCOox/9yakl1vg==}
     hasBin: true
+
+  pkcs11js@2.1.7:
+    resolution: {integrity: sha512-hstUuhkFoISF8BmTVRtaZzbF09WjE39K3gzZzUrI8WtRu4cYl4gakkd06I4Kq36kR/mkwVw2T2y3kHXk6JvuHQ==}
+    engines: {node: '>=18.0.0'}
 
   playwright-core@1.63.0:
     resolution: {integrity: sha512-rYCsBF/M5HjUch52bbtVONEFjv6Xu8sm8h72dNlR5bzIE1fvC/bxgspzkjSfU+MweEMmPM8KJebG6nnyxo5mCg==}
@@ -1762,6 +1770,8 @@ snapshots:
       safe-stable-stringify: 2.5.0
       sonic-boom: 4.2.1
       thread-stream: 4.2.0
+
+  pkcs11js@2.1.7: {}
 
   playwright-core@1.63.0: {}
 

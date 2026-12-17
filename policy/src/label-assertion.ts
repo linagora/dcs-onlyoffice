@@ -1,4 +1,4 @@
-import { createHash, createPrivateKey, type KeyObject, sign, X509Certificate } from 'node:crypto';
+import { createHash, X509Certificate } from 'node:crypto';
 import type { FastifyInstance, FastifyRequest } from 'fastify';
 import { LABEL_NAMESPACE } from './adatp4774.ts';
 import type { BindingSigner } from './binding-signature.ts';
@@ -56,7 +56,7 @@ const HASH_BYTES = 32;
 // hash, which the SDK puts in the JWS payload: the service never sees the
 // text, only the hash of the assertion and the aggregate hash after it.
 export function registerLabelAssertions(app: FastifyInstance, options: LabelAssertionOptions): void {
-  const privateKey = es256PrivateKey(options.signer);
+  const signer = es256Signer(options.signer);
   const certificates = [new X509Certificate(options.signer.certificate), ...options.previousCertificates];
   const keys = certificates.map((certificate) => ({ alg: 'ES256', publicKey: certificate.publicKey.export({ type: 'spki', format: 'pem' }).toString() }));
 
@@ -77,23 +77,22 @@ export function registerLabelAssertions(app: FastifyInstance, options: LabelAsse
     if (refusal !== null) {
       return reply.code(refusal.status).send({ error: refusal.error });
     }
-    return { signature: es256Signature(privateKey, body.signingInput) };
+    return { signature: es256Signature(signer, body.signingInput) };
   });
 }
 
-// The binding signing key, which ES256 can use only if it is an EC P-256 key.
-export function es256PrivateKey(signer: BindingSigner): KeyObject {
-  const privateKey = createPrivateKey(signer.privateKey);
-  if (!isP256Key(privateKey)) {
+// The binding signer, which ES256 can use only if its key is an EC P-256 key.
+export function es256Signer(signer: BindingSigner): BindingSigner {
+  if (!isP256Key(new X509Certificate(signer.certificate).publicKey)) {
     throw new Error('Signing label assertions with ES256 needs an EC P-256 binding signing key');
   }
-  return privateKey;
+  return signer;
 }
 
 // The ES256 signature of a JWS signing input, base64url encoded: JWS carries
-// ECDSA signatures as R || S (RFC 7518, section 3.4).
-export function es256Signature(privateKey: KeyObject, signingInput: string): string {
-  return sign('sha256', Buffer.from(signingInput, 'ascii'), { key: privateKey, dsaEncoding: 'ieee-p1363' }).toString('base64url');
+// ECDSA signatures as R || S (RFC 7518, section 3.4), as the signer gives them.
+export function es256Signature(signer: BindingSigner, signingInput: string): string {
+  return Buffer.from(signer.sign(Buffer.from(signingInput, 'ascii'))).toString('base64url');
 }
 
 // The label assertion, exactly as the panel writes it, and nothing else.

@@ -22,9 +22,10 @@ jobs:
           node-version-file: .nvmrc
           cache: pnpm
       - run: pnpm install --frozen-lockfile
-      # The independent verifier of the document label binding's signature.
-      - name: Install xmlsec1
-        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends xmlsec1
+      # The independent verifier of the document label binding's signature, and
+      # SoftHSM, the token the policy service's tests sign with.
+      - name: Install xmlsec1 and SoftHSM
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends xmlsec1 softhsm2
       - run: pnpm typecheck
       - run: pnpm test
       # The Kubernetes chart renders with the settings it requires, network

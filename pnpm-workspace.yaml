@@ -4,3 +4,8 @@ packages:
   - plugin
   - e2e
   - deploy/demo
+
+# pkcs11js, which reaches the label authority's token, is a native addon
+# that compiles when it installs.
+onlyBuiltDependencies:
+  - pkcs11js
