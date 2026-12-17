@@ -2,6 +2,7 @@ import { readFile } from 'node:fs/promises';
 import { type CreateTDFOptions, OpenTDF, type OpenTDFOptions } from '@opentdf/sdk';
 import type { FastifyBaseLogger } from 'fastify';
 import type { UserIdentity } from './auth/sessions.ts';
+import { LABEL_NAMESPACE } from './binding.ts';
 import { type CheckedDocument, DOCUMENT_ID_HEADER, LATEST_SIGNATURE_HEADER, NOT_THE_LATEST } from './binding-signature.ts';
 import { DOCUMENT_FORMATS, type StoredDocument } from './documents.ts';
 import { type Journal, journalPerson } from './journal.ts';
@@ -11,7 +12,6 @@ type AssertionConfig = NonNullable<CreateTDFOptions['assertionConfigs']>[number]
 type CryptoService = OpenTDF['cryptoService'];
 type SigningKey = Parameters<CryptoService['sign']>[1];
 
-const LABEL_NAMESPACE = 'urn:nato:stanag:4774:confidentialitymetadatalabel:1:0';
 // The handling assertion that binds a sealed copy's document label to it,
 // where an envelope's has "portion-label".
 const DOCUMENT_LABEL_ASSERTION_ID = 'document-label';
