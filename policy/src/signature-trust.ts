@@ -71,6 +71,13 @@ export function signatureTrust(signingCertificate: string, trustAnchors: string,
   return { kind: 'authorities', authorities };
 }
 
+// The subject of a certificate, given as PEM, as a distinguished name in a
+// string, its most specific part first (ADatP-4774 Appendix 1, Table 9). Node
+// gives the parts one a line, most general first, escaped as RFC 2253 asks.
+export function distinguishedNameOf(certificatePem: string): string {
+  return new X509Certificate(certificatePem).subject.split('\n').reverse().join(', ');
+}
+
 // Why a signature made at `signingTime` with `certificate` is not trusted,
 // null when it is: a trusted authority issued the certificate and did not
 // revoke it, and the signature was made within the certificate's validity.

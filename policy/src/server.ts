@@ -1,6 +1,6 @@
 import { fastify, type FastifyInstance, type FastifyRequest } from 'fastify';
 import { accessDecision } from './access.ts';
-import { type DesignatedLabel, readOriginatorLabel, reviewDateFor, serializeOriginatorLabel } from './adatp4774.ts';
+import { type DesignatedLabel, type Originator, readOriginatorLabel, reviewDateFor, serializeOriginatorLabel } from './adatp4774.ts';
 import { DEFAULT_DOCUMENT_PARTS, serializeDocumentBinding } from './adatp4778.ts';
 import type { BindingSigner } from './binding-signature.ts';
 import { callerEmail, callerIsAdministrator } from './caller.ts';
@@ -30,7 +30,7 @@ import type { SecurityPolicy } from './spif/model.ts';
 import { policyNamed } from './spif/lookup.ts';
 import { PortionLocks, registerPortionLocks } from './portion-locks.ts';
 import type { MappedSensitivityLabel } from './sensitivity-label.ts';
-import { previousCertificates, signatureTrust } from './signature-trust.ts';
+import { distinguishedNameOf, previousCertificates, signatureTrust } from './signature-trust.ts';
 import { loadPolicies } from './spif/reader.ts';
 import { registerSealedCopies } from './sealed-copies.ts';
 import { type ReadLabel, registerUploads } from './uploads.ts';
@@ -156,13 +156,19 @@ export async function buildPolicyServer(options: PolicyServerOptions): Promise<F
   };
 
   // The ADatP-4774 originator label of a label, created now.
-  const originatorLabelXml = (policy: SecurityPolicy, label: Label, originatorEmail: string | null): string => {
+  const originatorLabelXml = (policy: SecurityPolicy, label: Label, originator: Originator | null): string => {
     const creationDateTime = now();
     return serializeOriginatorLabel(policy, label, {
       creationDateTime,
       reviewDateTime: reviewDateFor(creationDateTime, reviewPeriodYears),
-      originatorEmail,
+      originator,
     });
+  };
+
+  // The caller, as the originator of a label they ask for.
+  const callerAsOriginator = (request: FastifyRequest): Originator | null => {
+    const email = callerEmail(request);
+    return email === null ? null : { idType: 'rfc822Name', name: email };
   };
 
   // The policy a label names, with that identifier when it gives one; null
@@ -401,7 +407,7 @@ export async function buildPolicyServer(options: PolicyServerOptions): Promise<F
       if (validation === null || !validation.valid) {
         return reply.code(422).send({ error: `${code} is not a valid label of ${policy.name}` });
       }
-      const xml = originatorLabelXml(policy, validation.label, callerEmail(request));
+      const xml = originatorLabelXml(policy, validation.label, callerAsOriginator(request));
       return { xml, label: toView(policy, validation.label, request.query.lang ?? defaultLanguage) };
     },
   );
@@ -488,15 +494,18 @@ export async function buildPolicyServer(options: PolicyServerOptions): Promise<F
   const { bindingSignature } = options;
   if (bindingSignature !== undefined) {
     // A document without a base label counts as the least restrictive label
-    // of the first policy, as the panel shows it. The signed label names no
-    // originator: the policy service computed it.
+    // of the first policy, as the panel shows it. The policy service computed
+    // the signed label: it names the label authority as its originator, as
+    // the subject of its certificate names it, if that subject is not empty.
+    const authorityName = distinguishedNameOf(bindingSignature.signer.certificate);
+    const labelAuthority: Originator | null = authorityName === '' ? null : { idType: 'directoryName', name: authorityName };
     const documentLabelOf: DocumentLabelOf = (baseCode, portionCodes) => {
       const base = baseCode === null ? leastRestrictiveLabel() : labelOfCode(baseCode);
       if (base === null) {
         return { ok: false, error: 'The base label designates no valid label' };
       }
       const result = documentLabelUnder(base.policy, base.label, portionCodes);
-      return result.ok ? { ok: true, code: labelCode(base.policy, result.label), labelXml: originatorLabelXml(base.policy, result.label, null) } : result;
+      return result.ok ? { ok: true, code: labelCode(base.policy, result.label), labelXml: originatorLabelXml(base.policy, result.label, labelAuthority) } : result;
     };
     const trust = signatureTrust(bindingSignature.signer.certificate, bindingSignature.trustAnchors ?? '', bindingSignature.revocationLists ?? '', now());
     acceptPackages(app);
@@ -607,7 +616,7 @@ export async function buildPolicyServer(options: PolicyServerOptions): Promise<F
       if (!result.ok) {
         return reply.code(422).send({ error: result.error });
       }
-      const labelXml = originatorLabelXml(policy, result.label, callerEmail(request));
+      const labelXml = originatorLabelXml(policy, result.label, callerAsOriginator(request));
       return {
         label: toView(policy, result.label, request.query.lang ?? defaultLanguage),
         moreRestrictivePortions: result.moreRestrictivePortions,

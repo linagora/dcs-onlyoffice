@@ -20,10 +20,18 @@ export interface DesignatedLabel {
   ignoredInformation: boolean;
 }
 
+// Who a label names as its originator, in one of the forms ADatP-4774
+// Appendix 1 Table 9 lists: an e-mail address, or a distinguished name as a
+// string.
+export interface Originator {
+  idType: 'rfc822Name' | 'directoryName';
+  name: string;
+}
+
 export interface LabelMetadata {
   creationDateTime: Date;
   reviewDateTime: Date;
-  originatorEmail: string | null;
+  originator: Originator | null;
 }
 
 // Element order follows the ADatP-4774 XSD. ReviewDateTime is always written:
@@ -38,9 +46,9 @@ export function serializeOriginatorLabel(policy: SecurityPolicy, label: Label, m
     })
     .join('');
   const originator =
-    metadata.originatorEmail === null
+    metadata.originator === null
       ? ''
-      : `<slab:OriginatorID IDType="rfc822Name">${escapeXml(metadata.originatorEmail)}</slab:OriginatorID>`;
+      : `<slab:OriginatorID IDType="${metadata.originator.idType}">${escapeXml(metadata.originator.name)}</slab:OriginatorID>`;
   return (
     `<slab:originatorConfidentialityLabel xmlns:slab="${LABEL_NAMESPACE}" ReviewDateTime="${formatDateTime(metadata.reviewDateTime)}">` +
     '<slab:ConfidentialityInformation>' +

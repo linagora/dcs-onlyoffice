@@ -17,6 +17,7 @@ const DOCX_TYPE = 'application/vnd.openxmlformats-officedocument.wordprocessingm
 const XLSX_TYPE = 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet';
 const SECRET = 'fictional-binding-signature-secret';
 const BINDING_NAMESPACE = 'urn:nato:stanag:4778:bindinginformation:1:0';
+const LABEL_NAMESPACE = 'urn:nato:stanag:4774:confidentialitymetadatalabel:1:0';
 const SIGNATURE_NAMESPACE = 'http://www.w3.org/2000/09/xmldsig#';
 const WSU_NAMESPACE = 'http://docs.oasis-open.org/wss/2004/01/oasis-200401-wss-wssecurity-utility-1.0.xsd';
 // The namespace of the signature property that names the document signed for.
@@ -72,9 +73,16 @@ describe('the signature of the document label binding', () => {
   // the other one belongs to another signer.
   before(async () => {
     keys = await mkdtemp(path.join(tmpdir(), 'binding-keys-'));
-    for (const name of ['signer', 'other-signer']) {
+    // The unnamed signer's certificate has an empty subject, as one that names
+    // its subject in its alternative names alone has.
+    const subjects: [string, string][] = [
+      ['signer', '/C=FR/O=Fictional ministry/CN=Fictional signer'],
+      ['other-signer', '/C=FR/O=Fictional ministry/CN=Fictional other-signer'],
+      ['unnamed-signer', '/'],
+    ];
+    for (const [name, subject] of subjects) {
       execFileSync('openssl', ['ecparam', '-name', 'prime256v1', '-genkey', '-noout', '-out', path.join(keys, `${name}.key`)]);
-      execFileSync('openssl', ['req', '-new', '-x509', '-key', path.join(keys, `${name}.key`), '-out', path.join(keys, `${name}.pem`), '-days', '30', '-subj', `/CN=Fictional ${name}`]);
+      execFileSync('openssl', ['req', '-new', '-x509', '-key', path.join(keys, `${name}.key`), '-out', path.join(keys, `${name}.pem`), '-days', '30', '-subj', subject]);
     }
     certificate = await readFile(path.join(keys, 'signer.pem'), 'utf8');
     server = await signingServer('signer');
@@ -200,6 +208,12 @@ describe('the signature of the document label binding', () => {
     return body.replacement;
   }
 
+  // The originators the labels in a binding name.
+  function originatorsOf(xml: string): { idType: string | null; name: string | null }[] {
+    const document = new DOMParser().parseFromString(xml, 'text/xml');
+    return Array.from(document.getElementsByTagNameNS(LABEL_NAMESPACE, 'OriginatorID')).map((element) => ({ idType: element.getAttribute('IDType'), name: element.textContent }));
+  }
+
   function declarationsOf(xml: string): Declarations {
     const document = new DOMParser().parseFromString(xml, 'text/xml');
     const algorithms = (localName: string): string[] =>
@@ -278,8 +292,27 @@ describe('the signature of the document label binding', () => {
 
     assert.equal(declarationsOf(signed.xml).metadataBindings, 1);
     assert.doesNotMatch(signed.xml, /forged/);
-    // The policy service computed the label: it names no originator.
-    assert.doesNotMatch(signed.xml, /OriginatorID/);
+  });
+
+  it('names the label authority, by the subject of its certificate, as the originator of the label it signs', async () => {
+    // The panel's binding names its author.
+    const docx = await labelledDocument(DIFFUSION_RESTREINTE, DIFFUSION_RESTREINTE);
+
+    const signed = signedOf((await sign(docx)).body);
+
+    // A distinguished name as a string, its most specific part first
+    // (ADatP-4774 Appendix 1, Table 9).
+    assert.deepEqual(originatorsOf(signed.xml), [{ idType: 'directoryName', name: 'CN=Fictional signer, O=Fictional ministry, C=FR' }]);
+  });
+
+  it('names no originator when the subject of its certificate is empty', async () => {
+    const unnamed = await signingServer('unnamed-signer');
+    const docx = await labelledDocument(DIFFUSION_RESTREINTE, DIFFUSION_RESTREINTE);
+
+    const response = await unnamed.inject({ method: 'POST', url: '/bindings/sign', headers: { 'content-type': DOCX_TYPE, authorization: `Bearer ${SECRET}` }, payload: Buffer.from(docx) });
+    await unnamed.close();
+
+    assert.deepEqual(originatorsOf(signedOf(response.json()).xml), []);
   });
 
   it('refuses a package whose base label has no binding', async () => {
