@@ -150,6 +150,25 @@ test('a file stored before signing existed is logged as unsigned, opens, and is 
   expect(await verifyBindingSignature(await storedFile(page, documentId), demoAuthorityCertificate())).toEqual({ status: 0, manifest: `${parts}/${parts}` });
 });
 
+// Anyone able to edit a document can write its binding and have a save
+// stored unsigned: the label authority keeps the dates of a label it signed
+// only.
+test('the next save of a file stored unsigned dates its document label anew, even when the label stays the same', async ({ page }) => {
+  const unsigned = await rewritten(await signedFile(page), (_name, xml) =>
+    xml.includes(BINDING_NAMESPACE) ? xml.replace(/<Signature\b[\s\S]*<\/Signature>/, '') : xml,
+  );
+  const stored = (await inspectDocx(Buffer.from(unsigned))).bindings[0];
+  const documentId = await storedAsNewDocument(unsigned);
+  await openDocument(page, documentId);
+
+  // A portion under the document label leaves the label as it is.
+  await insertPortion(page, { marking: DIFFUSION_RESTREINTE, text: markedText('Fictional paragraph under the same label') });
+  const saved = (await forceSavedDocx(page, documentId, (docx) => docx.portionParts.length === 1 && docx.bindings[0]?.signed === true)).bindings[0];
+
+  expect(saved?.label).toEqual(stored?.label);
+  expect(Date.parse(saved?.labelCreated ?? '')).toBeGreaterThan(Date.parse(stored?.labelCreated ?? ''));
+});
+
 test('after a change of the key that signs document label bindings, a file signed with the previous one is not logged when it is served, and its next save is signed with the new one', async ({
   page,
 }) => {

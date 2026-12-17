@@ -1,9 +1,10 @@
 import path from 'node:path';
-import { type Document, XMLSerializer } from '@xmldom/xmldom';
+import { type Document, type Element, type Node, XMLSerializer } from '@xmldom/xmldom';
 import JSZip from 'jszip';
 import { parsePackageXml } from './xml.ts';
 
 const BINDING_NAMESPACE = 'urn:nato:stanag:4778:bindinginformation:1:0';
+export const LABEL_NAMESPACE = 'urn:nato:stanag:4774:confidentialitymetadatalabel:1:0';
 const RELATIONSHIPS_NAMESPACE = 'http://schemas.openxmlformats.org/package/2006/relationships';
 const CUSTOM_XML_ITEM = /^customXml\/item\d+\.xml$/;
 // The relationship to a Custom XML Data Storage part, Transitional and Strict.
@@ -23,10 +24,10 @@ export async function withoutSignature(file: Uint8Array): Promise<Uint8Array> {
   let changed = false;
   for (const { name, document } of await customXmlParts(zip)) {
     const root = document.documentElement;
-    if (root === null || root.namespaceURI !== BINDING_NAMESPACE || root.localName !== 'BindingInformation') {
+    if (!isBinding(root)) {
       continue;
     }
-    const signatures = Array.from(root.childNodes).filter((node) => node.namespaceURI === SIGNATURE_NAMESPACE && node.localName === 'Signature');
+    const signatures = signaturesOf(root);
     for (const signature of signatures) {
       root.removeChild(signature);
     }
@@ -36,6 +37,33 @@ export async function withoutSignature(file: Uint8Array): Promise<Uint8Array> {
     }
   }
   return changed ? zip.generateAsync({ type: 'uint8array', compression: 'DEFLATE' }) : file;
+}
+
+// The document label a package's signed binding holds, as the ADatP-4774
+// element the label authority wrote; null when the package holds no binding,
+// or one without a signature or a label. The portal drops the signature of
+// each save before the label authority signs it: a stored binding without one
+// is the editor's, for a save it could not sign, and anyone able to edit the
+// document could have written it.
+export async function signedBindingLabelOf(zip: JSZip): Promise<string | null> {
+  for (const { document } of await customXmlParts(zip)) {
+    const root = document.documentElement;
+    if (isBinding(root)) {
+      const label = root.getElementsByTagNameNS(LABEL_NAMESPACE, 'originatorConfidentialityLabel')[0];
+      return label === undefined || signaturesOf(root).length === 0 ? null : new XMLSerializer().serializeToString(label);
+    }
+  }
+  return null;
+}
+
+// Whether the root element of a Custom XML part is an ADatP-4778.2 binding.
+function isBinding(root: Element | null): root is Element {
+  return root !== null && root.namespaceURI === BINDING_NAMESPACE && root.localName === 'BindingInformation';
+}
+
+// The XML signatures of a binding.
+function signaturesOf(binding: Element): Node[] {
+  return Array.from(binding.childNodes).filter((node) => node.namespaceURI === SIGNATURE_NAMESPACE && node.localName === 'Signature');
 }
 
 // The Custom XML parts of a package, parsed, whatever their names: the

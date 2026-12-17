@@ -1,18 +1,21 @@
 import type { FastifyBaseLogger } from 'fastify';
 import JSZip from 'jszip';
 import type { UserIdentity } from './auth/sessions.ts';
+import { signedBindingLabelOf } from './binding.ts';
 import { DOCUMENT_FORMATS, type DocumentFormat, formatOfContentType, type StoredDocument } from './documents.ts';
 import { type Journal, journalPerson } from './journal.ts';
 
 const SIGNATURE_TIMEOUT_MS = 30_000;
 const STORED_CUSTOM_PROPERTIES_HEADER = 'x-stored-custom-properties';
+const STORED_DOCUMENT_LABEL_HEADER = 'x-stored-document-label';
 // The document a file is stored or served as, and the latest signature the
 // portal stored for that document.
 export const DOCUMENT_ID_HEADER = 'x-document-id';
 export const LATEST_SIGNATURE_HEADER = 'x-latest-signature';
-// Beyond this, once encoded, a header could exceed what the policy service
-// accepts.
+// Beyond these, once encoded, the headers could together exceed what the
+// policy service accepts, 16 KiB.
 const STORED_CUSTOM_PROPERTIES_LIMIT = 8 * 1024;
+const STORED_DOCUMENT_LABEL_LIMIT = 4 * 1024;
 // The portal stores what ONLYOFFICE saves, which keeps the custom properties
 // in this part.
 const CUSTOM_PROPERTIES_PART = 'docProps/custom.xml';
@@ -134,11 +137,13 @@ export class BindingSignatures {
     this.#latestSignatureOf = latestSignatureOf;
   }
 
-  // `stored` is the file as stored before this save: the editor never sees
+  // `stored` is the file as stored before this save. The editor never sees
   // the sensitivity label the policy service writes, so the label's date and
-  // action id come from the stored file's custom properties.
+  // action id come from the stored file's custom properties; and the panel
+  // dates each binding it writes, so the document label keeps the dates of
+  // the label the stored file's binding holds while it stays the same.
   async signed(file: Uint8Array, document: DocumentRef, stored: Uint8Array | null): Promise<SignedFile> {
-    const headers = await this.#storedPropertiesHeader(stored, document.id);
+    const headers = stored === null ? {} : await this.#storedFileHeaders(stored, document.id);
     return (await this.#signedOrNull(file, document, headers, 'The binding of a save could not be signed')) ?? { content: file, signatureValue: null };
   }
 
@@ -255,16 +260,27 @@ export class BindingSignatures {
     }
   }
 
+  // The headers that carry what the policy service keeps of the stored file:
+  // its custom properties and its document label. None when the stored file
+  // cannot be read.
+  async #storedFileHeaders(stored: Uint8Array, documentId: string): Promise<Record<string, string>> {
+    let zip: JSZip;
+    try {
+      zip = await JSZip.loadAsync(stored);
+    } catch (error: unknown) {
+      this.#log.warn({ documentId, err: error }, 'A stored file could not be read');
+      return {};
+    }
+    return { ...(await this.#storedPropertiesHeader(zip, documentId)), ...(await this.#storedLabelHeader(zip, documentId)) };
+  }
+
   // The header that carries the stored file's custom properties, empty when
   // it has none; no header when they cannot be read or are too large, and the
   // policy service then goes by the saved file.
-  async #storedPropertiesHeader(stored: Uint8Array | null, documentId: string): Promise<Record<string, string>> {
-    if (stored === null) {
-      return {};
-    }
+  async #storedPropertiesHeader(stored: JSZip, documentId: string): Promise<Record<string, string>> {
     let properties: Uint8Array | null;
     try {
-      properties = (await (await JSZip.loadAsync(stored)).file(CUSTOM_PROPERTIES_PART)?.async('uint8array')) ?? null;
+      properties = (await stored.file(CUSTOM_PROPERTIES_PART)?.async('uint8array')) ?? null;
     } catch (error: unknown) {
       this.#log.warn({ documentId, err: error }, 'The custom properties of a stored file could not be read');
       return {};
@@ -275,6 +291,28 @@ export class BindingSignatures {
       return {};
     }
     return { [STORED_CUSTOM_PROPERTIES_HEADER]: encoded };
+  }
+
+  // The header that carries the document label the stored file's signed
+  // binding holds; no header when it holds none, when it cannot be read or is
+  // too large, and the policy service then dates the label anew.
+  async #storedLabelHeader(stored: JSZip, documentId: string): Promise<Record<string, string>> {
+    let label: string | null;
+    try {
+      label = await signedBindingLabelOf(stored);
+    } catch (error: unknown) {
+      this.#log.warn({ documentId, err: error }, 'The document label of a stored file could not be read');
+      return {};
+    }
+    if (label === null) {
+      return {};
+    }
+    const encoded = Buffer.from(label).toString('base64');
+    if (encoded.length > STORED_DOCUMENT_LABEL_LIMIT) {
+      this.#log.warn({ documentId, bytes: label.length }, 'The document label of a stored file is too large to send');
+      return {};
+    }
+    return { [STORED_DOCUMENT_LABEL_HEADER]: encoded };
   }
 
   async #ask<T>(route: string, file: Uint8Array, format: DocumentFormat, read: (body: unknown) => T | null, headers: Record<string, string> = {}): Promise<T> {

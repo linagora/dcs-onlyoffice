@@ -15,3 +15,4 @@ The ADatP-4778.2 binding of the document label is signed on the server, not by t
 - A signature proves that the platform computed and bound the label when it stored the file, not who wrote the content.
 - The demonstrator signs with a key that a demo certificate authority certifies, which `init-env.sh` generates; the key itself lives in a PKCS#11 token since [ADR 0012](0012-the-label-authority-keeps-its-key-in-a-pkcs11-token.md), which generates it. A deployment would use a certificate from its PKI, and trust its authority.
 - Files saved before signing existed get a signature at their next save.
+- The label the policy service computes names the label authority as its originator. Since the panel dates each binding it writes, the label keeps the creation and review dates of the label the stored file's signed binding holds while it stays the same, which the portal sends with each save, as it sends the stored custom properties.

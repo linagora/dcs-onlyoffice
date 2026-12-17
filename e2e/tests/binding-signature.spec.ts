@@ -35,6 +35,25 @@ test('each save signs the document label binding with ecdsa-sha384, by the key t
   });
 });
 
+test('a document label keeps its dates from one save to the next while it stays the same, and names the label authority', async ({ page }) => {
+  const documentId = await openNewDocument(page, 'exercise-northwind.docx');
+  await pluginPanel(page).getByLabel('Base label').selectOption({ label: DIFFUSION_RESTREINTE });
+  const first = (await forceSavedDocx(page, documentId, (saved) => saved.bindings[0]?.signed === true)).bindings[0];
+
+  // The panel writes the binding again with each portion, dated anew: a
+  // portion under the document label leaves the label as it is.
+  await insertPortion(page, { marking: DIFFUSION_RESTREINTE, text: markedText('Fictional paragraph under the same label') });
+  const second = (await forceSavedDocx(page, documentId, (saved) => saved.portionParts.length === 1 && saved.bindings[0]?.signed === true)).bindings[0];
+  // A SPECIAL FRANCE portion changes it.
+  await insertPortion(page, { marking: SPECIAL_FRANCE, text: markedText('Fictional paragraph that changes the label') });
+  const third = (await forceSavedDocx(page, documentId, (saved) => saved.portionParts.length === 2 && saved.bindings[0]?.label?.categories.length === 1)).bindings[0];
+
+  expect(first?.labelCreated).toMatch(/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z$/);
+  expect([second?.labelCreated, second?.labelReview]).toEqual([first?.labelCreated, first?.labelReview]);
+  expect(Date.parse(third?.labelCreated ?? '')).toBeGreaterThan(Date.parse(first?.labelCreated ?? ''));
+  expect(third?.labelOriginator).toEqual({ idType: 'directoryName', name: 'CN=DCS ONLYOFFICE demo binding signer' });
+});
+
 test('a document label written in the file by hand is replaced at the next save, which the portal logs', async ({ page }) => {
   const since = new Date();
   const documentId = await openNewDocument(page, 'exercise-northwind.docx');

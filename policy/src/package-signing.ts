@@ -33,14 +33,20 @@ const USER_PROTECTED_RANGES_EXTENSION = '{231B7EB2-2AFC-4442-B178-5FFDF5851E7C}'
 // Saved documents, pictures included, stay well below this.
 const PACKAGE_LIMIT_BYTES = 100 * 1024 * 1024;
 const STORED_CUSTOM_PROPERTIES_HEADER = 'x-stored-custom-properties';
+const STORED_DOCUMENT_LABEL_HEADER = 'x-stored-document-label';
 // The document the portal stores or serves a package as, and the latest
 // signature it stored for that document.
 const DOCUMENT_ID_HEADER = 'x-document-id';
 const LATEST_SIGNATURE_HEADER = 'x-latest-signature';
 
 // The document label that a base label and portion labels give, as the panel
-// computes it: its code and its ADatP-4774 label element.
-export type DocumentLabelOf = (baseCode: string | null, portionCodes: string[]) => { ok: true; code: string; labelXml: string } | { ok: false; error: string };
+// computes it: its code and its ADatP-4774 label element, which keeps the
+// dates of the stored file's label while it stays the same.
+export type DocumentLabelOf = (
+  baseCode: string | null,
+  portionCodes: string[],
+  storedLabelXml: string | null,
+) => { ok: true; code: string; labelXml: string } | { ok: false; error: string };
 
 export interface PackageSignatureOptions {
   secret: string;
@@ -76,8 +82,10 @@ export interface PackageLabels {
 // holds the secret. To sign, the policy service computes the document label
 // again from the base label and the portion labels in clear, as the panel
 // does, and writes the binding again with that label and the package parts it
-// referenced, so that nothing written in it by hand gets signed. It reports a
-// label that differed, then signs.
+// referenced, so that nothing written in it by hand gets signed. The panel
+// dates each binding it writes, so the label keeps the dates of the label the
+// stored file holds instead, while it stays the same. It reports a label that
+// differed, then signs.
 export function registerPackageSignatures(app: FastifyInstance, options: PackageSignatureOptions): void {
   const signer = ecdsaSha384Signer(options.signer);
   app.post('/bindings/sign', async (request, reply) => {
@@ -98,7 +106,7 @@ export function registerPackageSignatures(app: FastifyInstance, options: Package
       const { writtenParts } = unlabelled === null ? { writtenParts: [] } : await writeSensitivityLabel(zip, unlabelled, options.now(), storedCustomProperties(request));
       return { signed: null, parts: await partsWritten(zip, writtenParts), replacement: null };
     }
-    const computed = options.documentLabelOf(labels.baseCode, labels.portionCodes);
+    const computed = options.documentLabelOf(labels.baseCode, labels.portionCodes, storedDocumentLabel(request));
     if (!computed.ok) {
       return reply.code(422).send({ error: computed.error });
     }
@@ -159,6 +167,14 @@ function headerOf(request: FastifyRequest, name: string): string | null {
 function storedCustomProperties(request: FastifyRequest): string | null {
   const header = request.headers[STORED_CUSTOM_PROPERTIES_HEADER];
   return typeof header === 'string' ? Buffer.from(header, 'base64').toString('utf8') : null;
+}
+
+// The document label of the file as stored before this save, as its binding
+// holds it, which the portal sends base64-encoded in a header; null when it
+// sends none.
+function storedDocumentLabel(request: FastifyRequest): string | null {
+  const header = headerOf(request, STORED_DOCUMENT_LABEL_HEADER);
+  return header === null ? null : Buffer.from(header, 'base64').toString('utf8');
 }
 
 // The package a request from the portal carries, or why it is refused.
