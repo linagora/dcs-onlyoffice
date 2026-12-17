@@ -21,4 +21,4 @@ The policy service, as label authority, signs each document label binding at a s
 - Within one process, a PKCS#11 login holds for every session, so a wrong PIN shows when the service starts, not at each signature.
 - A new session recovers from a session the token dropped, not from a token that its library lost: SoftHSM, for one, does not find a token again once its folder has gone, and the policy service signs again once restarted.
 - The policy service's image holds SoftHSM's library, and installs `pkcs11js`, a native module built when it installs. A hardware token's library comes with an image derived from it, and the token is initialised with its vendor's tools.
-- The signer gives the signing certificate alone, not the chain of authorities above it: bindings carry that chain once they verify along certification paths (#270).
+- The token also keeps the certificates of the authorities above the keys, as the deployment's PKI delivers them: bindings carry the signing certificate's chain, up to and excluding the trust anchor, and verify along RFC 5280 certification paths built through those certificates (#270).

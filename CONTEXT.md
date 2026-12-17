@@ -96,8 +96,20 @@ The policy service, as the signer of labels' bindings: a document label's bindin
 _Avoid_: label signer, trusted labeller, authority (alone, which names a certificate authority)
 
 **Label authority's token**:
-The PKCS#11 token that keeps the label authority's two keys, which never leave it, each with its certificate beside it under the same key label: the EC P-384 key that signs document label bindings and the EC P-256 key that signs bound labels. SoftHSM's in the stack, a hardware security module's or a smart card's where a deployment has one.
+The PKCS#11 token that keeps the label authority's two keys, which never leave it, each with its certificate beside it under the same key label: the EC P-384 key that signs document label bindings and the EC P-256 key that signs bound labels. It also keeps the certificates of the authorities above them, as the deployment's PKI delivered them. SoftHSM's in the stack, a hardware security module's or a smart card's where a deployment has one.
 _Avoid_: HSM (which names hardware only), keystore
+
+**Trust anchor**:
+A certificate authority that a deployment trusts as it configures it, whatever its own validity and extensions, and from which certification paths lead to the certificates that sign bindings. A deployment may configure several, such as its national PKI's root and a partner's.
+_Avoid_: trusted CA, trust store, root (an intermediate authority can be a trust anchor too)
+
+**Certification path**:
+The certificates from a signing certificate up to a trust anchor, each issued by the next, along which a binding's signature is trusted when each holds (RFC 5280). It is built from the chain that the binding carries and from the certificates the label authority's token keeps.
+_Avoid_: trust chain
+
+**Chain**:
+The certificates of the authorities above a certificate, its issuer's first: as a PKI delivers them with it, as the label authority's token keeps them, or as a binding carries them after its signing certificate, without a self-signed root. Certification paths are built from chains; a chain alone proves nothing until a path through it reaches a trust anchor.
+_Avoid_: certificate bundle
 
 **Base label**:
 The label an author gives to the document's unprotected content. It decides who may open the document; anyone may raise it, but only an administrator whose clearance allows it may lower it. A document without one counts as the least restrictive label.
