@@ -607,6 +607,23 @@ describe('uploads', () => {
       });
     });
 
+    it('reads the document label of a binding whose label carries what else ADatP-4774 Appendix 1 allows', async () => {
+      const extension = 'xmlns:nat="urn:example:fictional-national-extension"';
+      const label = originatorLabel('DEMO-FR', DEMO_POLICY_URI, 'DIFFUSION RESTREINTE', `<slab:PrivacyMark>CLEAR</slab:PrivacyMark><nat:Handling ${extension}>Fictional national handling</nat:Handling>`)
+        .replace('<slab:originatorConfidentialityLabel ', `<slab:originatorConfidentialityLabel Id="fictional-label" ${extension} nat:origin="Fictional system" `)
+        .replace(
+          '</slab:ConfidentialityInformation>',
+          '</slab:ConfidentialityInformation><slab:OriginatorID IDType="directoryName">CN=Fictional author, O=Fictional ministry</slab:OriginatorID>' +
+            '<slab:CreationDateTime>2026-09-26T12:00:00Z</slab:CreationDateTime><slab:SuccessionHandling><slab:SuccessionDateTime>2030-01-01T00:00:00Z</slab:SuccessionDateTime>' +
+            `<slab:SuccessorConfidentialityLabel><slab:ConfidentialityInformation><slab:PolicyIdentifier URI="${DEMO_POLICY_URI}">DEMO-FR</slab:PolicyIdentifier>` +
+            '<slab:Classification>NON PROTEGE</slab:Classification></slab:ConfidentialityInformation><slab:CreationDateTime>2026-09-26T12:00:00Z</slab:CreationDateTime>' +
+            `</slab:SuccessorConfidentialityLabel></slab:SuccessionHandling><nat:Origin ${extension}>Fictional system</nat:Origin>`,
+        );
+      const docx = await minimalDocx([], [bindingOf(label)]);
+
+      assert.deepEqual((await read(docx)).json, { label: { code: DIFFUSION_RESTREINTE, source: 'binding' }, documentLabel: DIFFUSION_RESTREINTE, signature: 'absent' });
+    });
+
     it('reads no label from a file that carries none', async () => {
       assert.deepEqual(await read(await minimalDocx()), { statusCode: 200, json: { label: null, documentLabel: null, signature: 'absent' } });
     });

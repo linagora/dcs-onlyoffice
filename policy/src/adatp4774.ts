@@ -15,12 +15,29 @@ export interface DesignatedLabel {
   // The originator's e-mail address, when the label names a single originator
   // by one.
   originatorEmail: string | null;
+  // Null unless the label gives both.
+  dates: LabelDates | null;
+  // Whether its ConfidentialityInformation holds what the reader ignores: a
+  // privacy mark, or elements of other namespaces.
+  ignoredInformation: boolean;
 }
 
-export interface LabelMetadata {
+// When a label was created, and when it is to be reviewed.
+export interface LabelDates {
   creationDateTime: Date;
   reviewDateTime: Date;
-  originatorEmail: string | null;
+}
+
+// Who a label names as its originator, in one of the forms ADatP-4774
+// Appendix 1 Table 9 lists: an e-mail address, or a distinguished name as a
+// string.
+export interface Originator {
+  idType: 'rfc822Name' | 'directoryName';
+  name: string;
+}
+
+export interface LabelMetadata extends LabelDates {
+  originator: Originator | null;
 }
 
 // Element order follows the ADatP-4774 XSD. ReviewDateTime is always written:
@@ -35,9 +52,9 @@ export function serializeOriginatorLabel(policy: SecurityPolicy, label: Label, m
     })
     .join('');
   const originator =
-    metadata.originatorEmail === null
+    metadata.originator === null
       ? ''
-      : `<slab:OriginatorID IDType="rfc822Name">${escapeXml(metadata.originatorEmail)}</slab:OriginatorID>`;
+      : `<slab:OriginatorID IDType="${metadata.originator.idType}">${escapeXml(metadata.originator.name)}</slab:OriginatorID>`;
   return (
     `<slab:originatorConfidentialityLabel xmlns:slab="${LABEL_NAMESPACE}" ReviewDateTime="${formatDateTime(metadata.reviewDateTime)}">` +
     '<slab:ConfidentialityInformation>' +
@@ -52,16 +69,18 @@ export function serializeOriginatorLabel(policy: SecurityPolicy, label: Label, m
 }
 
 // Reverse of serializeOriginatorLabel, for a label read from a file or an
-// envelope. Null unless the XML is an originator label in the form this
-// service writes: one policy identifier, one classification, and categories
-// that hold generic values only.
+// envelope. Null unless the XML is an originator label with one policy
+// identifier, one classification, and categories that hold generic values
+// only. What else ADatP-4774 Appendix 1 lets a label carry is ignored: a
+// privacy mark, a succession, and elements and attributes of other
+// namespaces, which other systems MAY ignore.
 export function readOriginatorLabel(xml: string): DesignatedLabel | null {
   const parsed = parseXml(xml);
   if (!parsed.ok || parsed.root.namespaceURI !== LABEL_NAMESPACE || parsed.root.localName !== 'originatorConfidentialityLabel') {
     return null;
   }
   const information = onlyChild(parsed.root, 'ConfidentialityInformation');
-  if (information === null || !childElements(information).every((element) => isLabelElement(element, INFORMATION_ELEMENTS))) {
+  if (information === null || !childElements(information).every(isInformationElement)) {
     return null;
   }
   const policyIdentifier = onlyChild(information, 'PolicyIdentifier');
@@ -82,15 +101,34 @@ export function readOriginatorLabel(xml: string): DesignatedLabel | null {
   }
   const policyUri = policyIdentifier.getAttribute('URI');
   const originator = onlyChild(parsed.root, 'OriginatorID');
+  const creationDateTime = parseDateTime(textOf(onlyChild(parsed.root, 'CreationDateTime')));
+  const reviewDateTime = parseDateTime(parsed.root.getAttribute('ReviewDateTime'));
   return {
     policy,
     policyUri: policyUri === '' ? null : policyUri,
     request: { classification, categories },
     originatorEmail: originator?.getAttribute('IDType') === 'rfc822Name' ? textOf(originator) : null,
+    dates: creationDateTime === null || reviewDateTime === null ? null : { creationDateTime, reviewDateTime },
+    ignoredInformation: childElements(information).some((element) => element.namespaceURI !== LABEL_NAMESPACE || element.localName === 'PrivacyMark'),
   };
 }
 
-const INFORMATION_ELEMENTS: readonly string[] = ['PolicyIdentifier', 'Classification', 'Category'];
+// A date and time as the label writes it, null when it gives none, or one
+// that reads as no date.
+function parseDateTime(text: string | null): Date | null {
+  const date = text === null || text === '' ? null : new Date(text);
+  return date === null || Number.isNaN(date.getTime()) ? null : date;
+}
+
+const INFORMATION_ELEMENTS: readonly string[] = ['PolicyIdentifier', 'Classification', 'PrivacyMark', 'Category'];
+
+// Whether an element can be a child of ConfidentialityInformation: one the
+// schema lists there, or one of another namespace (xs:any ##other, which
+// leaves out elements of no namespace).
+function isInformationElement(element: Element): boolean {
+  const namespace = element.namespaceURI ?? '';
+  return namespace === LABEL_NAMESPACE ? INFORMATION_ELEMENTS.includes(element.localName ?? '') : namespace !== '';
+}
 
 function isLabelElement(element: Element, localNames: readonly string[]): boolean {
   return element.namespaceURI === LABEL_NAMESPACE && localNames.includes(element.localName ?? '');

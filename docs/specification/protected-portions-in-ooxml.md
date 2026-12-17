@@ -164,10 +164,10 @@ Where a label travels in full, it is an `originatorConfidentialityLabel` element
   - `PolicyIdentifier`, with the attribute `URI` set to `urn:oid:` followed by the policy's OID, and the policy's name as text;
   - `Classification`, with the classification's name in the policy as text;
   - one `Category` for each tag set that has categories in the label, with the attributes `Type` (`RESTRICTIVE`, `PERMISSIVE` or `INFORMATIVE`), `TagName` (the tag set's name) and `URI` (`urn:oid:` followed by the tag set's OID), which holds one `GenericValue` for each category, with the category's name in the policy as text;
-- `OriginatorID`, with the attribute `IDType` set to `rfc822Name` and the originator's e-mail address as text, when the label names an originator;
-- `CreationDateTime`, as `YYYY-MM-DDTHH:MM:SSZ` in UTC.
+- `OriginatorID`, when the label names an originator: for a person, with the attribute `IDType` set to `rfc822Name` and the person's e-mail address as text; for the label authority, with `IDType` set to `directoryName` and the subject of its signing certificate as text, a distinguished name written as a string as [ADatP-4774] Appendix 1, Table 9 shows it, its most specific part first and its parts separated by a comma and a space;
+- `CreationDateTime`, the time the label was created, as `YYYY-MM-DDTHH:MM:SSZ` in UTC.
 
-Category values are the names of the policy, never their `lacv` ([ADatP-4774.1], Table 10). A portion label names its originator, the author who seals the portion; the document label that the label authority signs names none (Section 10.3).
+Category values are the names of the policy, never their `lacv` ([ADatP-4774.1], Table 10). A portion label names its originator, the author who seals the portion; the document label that the label authority signs names the label authority, and keeps the dates of the label that the stored file's signed binding holds while the two designate the same label (Section 10.3).
 
 An envelope and a portion part carry the label as text. A reader MUST NOT reformat it: the label assertion's hash covers its text (Section 7.6).
 
@@ -195,10 +195,12 @@ An envelope and a portion part carry the label as text. A reader MUST NOT reform
 A reader of labels MUST read an `originatorConfidentialityLabel` as follows, and MUST NOT take a text that does not follow these rules for a label:
 
 - The text is well-formed XML with no document type declaration. The root element is `originatorConfidentialityLabel` in the label namespace.
-- The root holds exactly one `ConfidentialityInformation`, whose child elements are `PolicyIdentifier`, `Classification` and `Category` elements of the label namespace, and no other element.
+- The root holds exactly one `ConfidentialityInformation`, whose child elements are `PolicyIdentifier`, `Classification`, `PrivacyMark` and `Category` elements of the label namespace, and elements of other namespaces: no other element of the label namespace, and no element of no namespace.
 - It holds exactly one `PolicyIdentifier` and exactly one `Classification`, each with text that is not empty once white space is trimmed.
 - Each `Category` has a `TagName` that is not empty, and at least one child, and all its children are `GenericValue` elements whose text is not empty. A reader finds the tag set by its `TagName`, not by `Type` or `URI`.
 - The originator is the text of the `OriginatorID` child, when there is exactly one and its `IDType` is `rfc822Name`; otherwise there is none.
+
+A reader ignores what else [ADatP-4774] Appendix 1 lets a label carry: a `PrivacyMark`, a `SuccessionHandling`, and the elements and attributes of other namespaces, which it allows other systems to ignore.
 
 The text then designates a label under a security policy: the policy that `PolicyIdentifier` names; when `PolicyIdentifier` has a `URI`, it MUST be `urn:oid:` followed by that policy's OID. The policy, the classification, the tag sets and the categories are found by their names, which match without regard to case but with their accents, and the label MUST satisfy the rules of the policy:
 
@@ -645,6 +647,7 @@ The label authority MUST refuse, before it signs:
 - a request of another shape (the reference status is 400);
 - a signing input that does not have exactly two segments that decode, each in its only base64url form, to the header `{"alg":"ES256"}` and to a payload that is exactly the compact JSON text of Section 7.6 with a lower-case hexadecimal `assertionHash` of 64 digits and a string `assertionSig`; whose `assertionHash` is not the hash of the `assertion` it was sent, computed for the format it names; or whose `assertionSig` is not canonical base64, or is no longer than 32 bytes, or does not end with the 32 bytes of `assertionHash` (422);
 - a `statement.value` that is not an ADatP-4774 originator label that designates a valid label (Section 3.3) (422);
+- a label whose `ConfidentialityInformation` holds a `PrivacyMark` or an element of another namespace, which a reader ignores and the label authority would sign without reading (422);
 - a label whose `OriginatorID` is not the e-mail address of the person who asks (403). The reference label authority takes that address from the header `X-User-Email`, which the portal's relay sets after it has signed the person in. Unlike the routes that sign the bindings of documents and of sealed copies, this one asks the caller for no secret: it takes the header's word from any caller that reaches the policy service, and the person's clearance with it (Section 13);
 - a label that the person's clearance does not allow, by the access decision of the label's security policy (403).
 
@@ -698,6 +701,8 @@ The label authority signs a document label's binding in the form of Annexes A an
   - one `Object`, with a `Manifest` whose `Id` is `binding-parts`, which has a `Reference` for each part of Section 10.4, with the `URI` `pack:///<part name>`, the SHA-384 digest method and the digest, in base64, of the part's bytes; then `SignatureProperties`, whose `Id` is `binding-signing-time`, with a `SignatureProperty` whose `Target` is `#binding-signature` and which holds a `wsu:Timestamp` with a `wsu:Created` that gives the time of signing (namespace `http://docs.oasis-open.org/wss/2004/01/oasis-200401-wss-wssecurity-utility-1.0.xsd`), and, when the label authority is told which document the file is stored as, a second `SignatureProperty` with the same `Target` which holds a `sig:document` element, in `urn:linagora:dcs:signature:1`, whose text is the identifier of that document;
 - `MetadataBindingContainer`, with the one `MetadataBinding` of Section 10.2.
 
+The document label in the `MetadataBinding` names the label authority as its originator (Section 3.2), unless the subject of its signing certificate is empty. It keeps the `CreationDateTime` and `ReviewDateTime` of the document label that the binding of the stored file holds, the file as stored before the save, when that binding holds a signature, and that label gives both dates and designates the same label (Section 3.3), so that its review date can come. Otherwise, and for a file that it uploads, the label authority creates the label when it signs. It does not keep the dates of the label in the binding of the save, which the panel dates anew whenever it writes the binding, nor those of a stored binding without a signature, which anyone able to edit the document could have written for a save that the label authority could not sign (Section 10.2).
+
 *Example (informative): a signed binding, abridged.*
 
 ```xml
@@ -750,6 +755,7 @@ The label authority signs a document label's binding in the form of Annexes A an
               <slab:GenericValue>MORE RESTRICTIVE PORTIONS</slab:GenericValue>
             </slab:Category>
           </slab:ConfidentialityInformation>
+          <slab:OriginatorID IDType="directoryName">CN=DCS ONLYOFFICE demo binding signer</slab:OriginatorID>
           <slab:CreationDateTime>2026-12-06T10:59:29Z</slab:CreationDateTime>
         </slab:originatorConfidentialityLabel>
       </mb:Metadata>
@@ -900,7 +906,7 @@ A sealed copy is a ZTDF object as Section 7.1 describes, and its manifest follow
 
 ### 11.3 The document label assertion
 
-The assertion has the same members as the portion label assertion (Section 7.5), with these differences: its `id` is `document-label`, and its statement `value` is the document label, the `originatorConfidentialityLabel` element that the binding of the stored file holds, as that file holds it (Section 10.3); it names no originator. Its binding is the JWS of Section 7.6, signed by the label authority.
+The assertion has the same members as the portion label assertion (Section 7.5), with these differences: its `id` is `document-label`, and its statement `value` is the document label, the `originatorConfidentialityLabel` element that the binding of the stored file holds, as that file holds it (Section 10.3). Its binding is the JWS of Section 7.6, signed by the label authority.
 
 A sealed copy writer MUST write no other assertion.
 
@@ -967,7 +973,7 @@ A sealed copy reader opens a sealed copy for the person who brings it, and goes 
 
 *(Informative.)* The portion part, placeholder, workbook placeholder, envelope manifest, document part and signed binding of the examples come from a DOCX and an XLSX that the platform's stack wrote in its continuous integration, with fictional accounts, a fictional security policy (`DEMO-FR`) and fictional documents. Key material, digests, signatures and certificates are replaced by `...`; the envelope's text is not shown.
 
-The sealed copy of Section 11.2 was exported by a deployment of the Helm chart of the reference implementation ([`deploy/helm/dcs`](../../deploy/helm/dcs)) at commit `4ba7390`, from a text document of the walkthrough, under the same fictional security policy. The address of its KAS was replaced by `tdf.dcs.localhost`, which the other examples show. The initialization vector, the sizes, the label and the policy are as the copy holds them; key material, digests and signatures are replaced by `...` as above.
+The sealed copy of Section 11.2 was exported by a deployment of the Helm chart of the reference implementation ([`deploy/helm/dcs`](../../deploy/helm/dcs)) at commit `4ba7390`, from a text document of the walkthrough, under the same fictional security policy, before the label authority named itself as the document label's originator. The address of its KAS was replaced by `tdf.dcs.localhost`, which the other examples show. The initialization vector, the sizes, the label and the policy are as the copy holds them; key material, digests and signatures are replaced by `...` as above.
 
 ## Annex B. Differences from the OpenTDF text
 
@@ -998,3 +1004,5 @@ The sealed copy of Section 11.2 was exported by a deployment of the Helm chart o
 ## Annex D. Changes
 
 *(Informative.)* **Version 1, 6 December 2026.** First publication. It describes the envelopes whose label statement is written in the format `xml-structured` and whose binding is signed by the label authority with ES256; the earlier statement format `xml` and the earlier binding under the envelope's own key are read as Section 7.7 says.
+
+**Version 1, amended 17 December 2026.** The document label that the label authority signs names it as its originator, and keeps its dates while it designates the same label (Sections 3.2 and 10.3). A reader reads a label that carries a `PrivacyMark`, or elements of other namespaces in its `ConfidentialityInformation` (Section 3.3); the label authority binds no such portion label (Section 9.2).

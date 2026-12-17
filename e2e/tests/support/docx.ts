@@ -41,6 +41,11 @@ export interface ConfidentialityLabel {
 
 export interface DocumentBinding {
   label: ConfidentialityLabel | null;
+  // When the label was created and is to be reviewed, and who it names as
+  // its originator, as the label writes them; null where it gives none.
+  labelCreated: string | null;
+  labelReview: string | null;
+  labelOriginator: { idType: string | null; name: string } | null;
   references: string[];
   // Whether an XML signature opens the binding.
   signed: boolean;
@@ -293,8 +298,12 @@ function readBinding(xml: string): DocumentBinding | null {
   }
   const label = elements(root, LABEL_NAMESPACE, 'originatorConfidentialityLabel')[0];
   const first = childElements(root)[0];
+  const originator = label === undefined ? undefined : elements(label, LABEL_NAMESPACE, 'OriginatorID')[0];
   return {
     label: label === undefined ? null : readLabel(label),
+    labelCreated: label === undefined ? null : (elements(label, LABEL_NAMESPACE, 'CreationDateTime')[0]?.textContent ?? null),
+    labelReview: label?.getAttribute('ReviewDateTime') ?? null,
+    labelOriginator: originator === undefined ? null : { idType: originator.getAttribute('IDType'), name: originator.textContent ?? '' },
     references: elements(root, BINDING_NAMESPACE, 'DataReference').map((reference) => reference.getAttribute('URI') ?? ''),
     signed: first?.namespaceURI === SIGNATURE_NAMESPACE && first.localName === 'Signature',
     signingCertificate: elements(root, SIGNATURE_NAMESPACE, 'X509Certificate')[0]?.textContent?.replace(/\s/g, '') ?? null,
