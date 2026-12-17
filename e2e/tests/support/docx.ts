@@ -44,6 +44,8 @@ export interface DocumentBinding {
   references: string[];
   // Whether an XML signature opens the binding.
   signed: boolean;
+  // The algorithm of the signature, null without one.
+  signatureMethod: string | null;
   // The certificate the signature's KeyInfo holds, in base64; null without
   // one.
   signingCertificate: string | null;
@@ -297,6 +299,7 @@ function readBinding(xml: string): DocumentBinding | null {
     label: label === undefined ? null : readLabel(label),
     references: elements(root, BINDING_NAMESPACE, 'DataReference').map((reference) => reference.getAttribute('URI') ?? ''),
     signed: first?.namespaceURI === SIGNATURE_NAMESPACE && first.localName === 'Signature',
+    signatureMethod: elements(root, SIGNATURE_NAMESPACE, 'SignatureMethod')[0]?.getAttribute('Algorithm') ?? null,
     signingCertificate: elements(root, SIGNATURE_NAMESPACE, 'X509Certificate')[0]?.textContent?.replace(/\s/g, '') ?? null,
   };
 }

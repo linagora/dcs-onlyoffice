@@ -138,46 +138,84 @@ function startPortal(settings: Record<string, string>): void {
   composeWith(settings, 'up', '-d', '--wait', '--no-deps', 'portal');
 }
 
-// The certificates of the keys in the label authority's token, by key label,
-// the stack's own under null: the token keeps each key's for good.
-const signingCertificates = new Map<string | null, string>();
+// The label authority's two keys (ADR 0013): the one that signs document
+// label bindings, and the one that signs bound labels, by the setting that
+// names each one's label.
+type LabelAuthorityKey = 'BINDING_SIGNING_KEY_LABEL' | 'BOUND_LABEL_SIGNING_KEY_LABEL';
+
+// The certificates of the keys in the label authority's token, by key and
+// key label, the stack's own under null: the token keeps each key's for good.
+const signingCertificates = new Map<string, string>();
 
 // The certificate of a key in the label authority's token, as base64-encoded
 // PEM, as the stack's settings hold certificates: that of the key deploy/.env
 // has the stack sign with, unless another key's label is given. The job that
-// readies the token writes it: run again, it changes nothing, and under a new
-// label, it readies a new key, which the demo authority certifies.
-export function signingCertificate(keyLabel: string | null = null): string {
-  const known = signingCertificates.get(keyLabel);
+// readies the token writes the certificate of each key, after a line that
+// names it, the key that signs document label bindings first: run again, it
+// changes nothing, and under a new label, it readies a new key, which the
+// demo authority certifies.
+function labelAuthorityCertificate(key: LabelAuthorityKey, keyLabel: string | null): string {
+  const cacheKey = `${key}:${keyLabel ?? ''}`;
+  const known = signingCertificates.get(cacheKey);
   if (known !== undefined) {
     return known;
   }
-  const settings: Record<string, string> = keyLabel === null ? {} : { BINDING_SIGNING_KEY_LABEL: keyLabel };
-  const certificate = Buffer.from(composeWith(settings, 'run', '--rm', '--no-deps', '-T', 'label-authority-token')).toString('base64');
-  signingCertificates.set(keyLabel, certificate);
+  const output = composeWith(keyLabel === null ? {} : { [key]: keyLabel }, 'run', '--rm', '--no-deps', '-T', 'label-authority-token');
+  const written = Array.from(output.matchAll(/^Key "[^"\n]*", which signs [^\n]*:\n(-----BEGIN CERTIFICATE-----\n[^-]+-----END CERTIFICATE-----\n)/gm), ([, pem = '']) => pem);
+  const pem = written[key === 'BINDING_SIGNING_KEY_LABEL' ? 0 : 1];
+  if (written.length !== 2 || pem === undefined) {
+    throw new Error(`The label authority's token job wrote ${written.length} certificates, not the two of its keys`);
+  }
+  const certificate = Buffer.from(pem).toString('base64');
+  signingCertificates.set(cacheKey, certificate);
   return certificate;
 }
 
-// The key label and the previous signing certificates that a change of key
-// gives, as deploy/.env sets them.
-export type SigningKeySettings = { BINDING_SIGNING_KEY_LABEL: string; BINDING_PREVIOUS_CERTIFICATES: string };
+// The certificate of the key that signs document label bindings: the
+// stack's, unless another key's label is given.
+export function bindingCertificate(keyLabel: string | null = null): string {
+  return labelAuthorityCertificate('BINDING_SIGNING_KEY_LABEL', keyLabel);
+}
 
-// The settings that a change of key gives, as the hosting guide has one
-// made: the token readies a new key under a new label, which the demo
-// authority certifies, and the certificate of the key replaced joins the
-// previous signing certificates. deploy/.env stays as it is.
-export async function newSigningKey(): Promise<SigningKeySettings> {
+// The certificate of the key that signs bound labels: the stack's, unless
+// another key's label is given.
+export function boundLabelCertificate(keyLabel: string | null = null): string {
+  return labelAuthorityCertificate('BOUND_LABEL_SIGNING_KEY_LABEL', keyLabel);
+}
+
+// A new key label of the label authority, under which the token holds a new
+// key, certified, before the policy service restarts with that label; the
+// tests ask its certificate later. deploy/.env stays as it is.
+function newKeyLabel(key: LabelAuthorityKey, prefix: string): string {
   if (settingOf('BINDING_AUTHORITY_KEY') === null) {
-    throw new Error('deploy/.env has no demo authority, BINDING_AUTHORITY_KEY, to certify a new key in the label authority\'s token');
+    throw new Error("deploy/.env has no demo authority, BINDING_AUTHORITY_KEY, to certify a new key in the label authority's token");
   }
-  const keyLabel = `binding-signer-${randomUUID()}`;
-  // The token holds the new key, certified, before the policy service
-  // restarts with its label; the tests ask its certificate later.
-  signingCertificate(keyLabel);
-  const previous = [settingOf('BINDING_PREVIOUS_CERTIFICATES') ?? '', signingCertificate()]
+  const keyLabel = `${prefix}-${randomUUID()}`;
+  labelAuthorityCertificate(key, keyLabel);
+  return keyLabel;
+}
+
+// The setting that a change of the key that signs document label bindings
+// gives, as the hosting guide has one made: the files that the key replaced
+// signed carry its certificate, which the demo authority issued.
+export type BindingKeySettings = { BINDING_SIGNING_KEY_LABEL: string };
+
+export async function newBindingKey(): Promise<BindingKeySettings> {
+  return { BINDING_SIGNING_KEY_LABEL: newKeyLabel('BINDING_SIGNING_KEY_LABEL', 'binding-signer') };
+}
+
+// The key label and the previous certificates that a change of the key that
+// signs bound labels gives, as the hosting guide has one made: the
+// certificate of the key replaced joins the previous certificates, whose keys
+// the label authority still publishes.
+export type BoundLabelKeySettings = { BOUND_LABEL_SIGNING_KEY_LABEL: string; BINDING_PREVIOUS_CERTIFICATES: string };
+
+export async function newBoundLabelKey(): Promise<BoundLabelKeySettings> {
+  const keyLabel = newKeyLabel('BOUND_LABEL_SIGNING_KEY_LABEL', 'bound-label-signer');
+  const previous = [settingOf('BINDING_PREVIOUS_CERTIFICATES') ?? '', boundLabelCertificate()]
     .map((certificates) => Buffer.from(certificates, 'base64').toString('utf8').trim())
     .filter((certificates) => certificates !== '');
-  return { BINDING_SIGNING_KEY_LABEL: keyLabel, BINDING_PREVIOUS_CERTIFICATES: Buffer.from(`${previous.join('\n')}\n`).toString('base64') };
+  return { BOUND_LABEL_SIGNING_KEY_LABEL: keyLabel, BINDING_PREVIOUS_CERTIFICATES: Buffer.from(`${previous.join('\n')}\n`).toString('base64') };
 }
 
 // What running `sql` on the stack's database as the role with which the

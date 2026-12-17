@@ -1,5 +1,5 @@
 import { DEMO_ACCOUNTS, signedInPage } from './support/accounts.ts';
-import { newSigningKey, signingCertificate, withPolicySettings, withUnreadableDirectory } from './support/deployment.ts';
+import { boundLabelCertificate, newBoundLabelKey, withPolicySettings, withUnreadableDirectory } from './support/deployment.ts';
 import { openDocument, openNewDocument } from './support/documents.ts';
 import { labelOfXml } from './support/docx.ts';
 import {
@@ -97,7 +97,7 @@ test('an inserted portion is stored as an envelope and read back in the panel', 
   // The label statement's format is one the OpenTDF manifest schema lists.
   expect(manifest.assertions.map(({ type, statementFormat }) => ({ type, statementFormat }))).toEqual([{ type: 'handling', statementFormat: 'xml-structured' }]);
   expect(labelOfXml(manifest.assertions[0]?.statementValue ?? '')).toEqual(portionLabel);
-  expect(await labelBindingOf(part.content, signingCertificate())).toEqual({
+  expect(await labelBindingOf(part.content, boundLabelCertificate())).toEqual({
     header: { alg: 'ES256' },
     signedWith: true,
     coversAssertion: true,
@@ -220,7 +220,7 @@ test('an envelope whose label was bound again with a key it names does not open'
   const labelXml = await labelXmlOf(frame, 'DEMO-FR', 'DEMO-FR:2');
   const envelope = await envelopeWithLabelBoundByOwnKey(part.content, labelXml, 'naming the key');
   // Only the key is wrong: the binding covers the relabelled assertion.
-  expect(await labelBindingOf(envelope, signingCertificate())).toEqual({
+  expect(await labelBindingOf(envelope, boundLabelCertificate())).toEqual({
     header: { alg: 'ES256', jwk: expect.any(Object) },
     signedWith: false,
     coversAssertion: true,
@@ -243,7 +243,7 @@ test('an envelope whose label was bound again with a key the label authority doe
   const frame = await pluginFrame(page);
   const labelXml = await labelXmlOf(frame, 'DEMO-FR', 'DEMO-FR:2/1.1');
   const envelope = await envelopeWithLabelBoundByOwnKey(sealed.envelope, labelXml, 'naming no key');
-  expect(await labelBindingOf(envelope, signingCertificate())).toEqual({
+  expect(await labelBindingOf(envelope, boundLabelCertificate())).toEqual({
     header: { alg: 'ES256' },
     signedWith: false,
     coversAssertion: true,
@@ -257,17 +257,17 @@ test('an envelope whose label was bound again with a key the label authority doe
   await expect(pluginPanel(page).getByTestId('portion-item').getByRole('button', { name: 'Change', exact: true })).toBeVisible();
 });
 
-// A change of signing key made as the hosting guide says keeps the replaced
-// certificate among the previous signing certificates: the label authority
-// still publishes its key, which verifies the bindings it signed, as long as
-// that setting holds it and no configured list revokes it.
-test('after a change of signing key, a portion sealed before opens without a warning while its certificate is kept, and with one once it is not', async ({
+// A change of the key that signs bound labels made as the hosting guide says
+// keeps the replaced certificate among the previous certificates: the label
+// authority still publishes its key, which verifies the bindings it signed,
+// as long as that setting holds it and no configured list revokes it.
+test('after a change of the key that signs bound labels, a portion sealed before opens without a warning while its certificate is kept, and with one once it is not', async ({
   page,
 }) => {
   const secret = markedText('Fictional paragraph sealed before a change of key');
   const sealed = await documentWithPortion(page, { marking: SPECIAL_FRANCE, text: secret });
-  const previous = signingCertificate();
-  const kept = await newSigningKey();
+  const previous = boundLabelCertificate();
+  const kept = await newBoundLabelKey();
   const left = { ...kept, BINDING_PREVIOUS_CERTIFICATES: '' };
   const revoked = { ...kept, BINDING_REVOCATION_LISTS: await demoRevocationList(previous) };
 
@@ -285,17 +285,17 @@ test('after a change of signing key, a portion sealed before opens without a war
 });
 
 // A panel holds the keys the label authority published when it opened: none
-// of them verifies a binding signed after a change of key that keeps the
-// previous certificate, and the panel asks for them again before taking the
-// binding as unverified.
-test('a portion sealed after a change of signing key opens without a warning in a panel opened before it', async ({ page }) => {
+// of them verifies a binding signed after a change of the key that signs
+// bound labels that keeps the previous certificate, and the panel asks for
+// them again before taking the binding as unverified.
+test('a portion sealed after a change of the key that signs bound labels opens without a warning in a panel opened before it', async ({ page }) => {
   const before = markedText('Fictional paragraph sealed before a change of key');
   const after = markedText('Fictional paragraph sealed after a change of key');
   await openNewDocument(page, 'exercise-northwind.docx');
   await insertPortion(page, { marking: DIFFUSION_RESTREINTE, text: before });
   await expect.poll(() => shownPortions(page)).toEqual([{ marking: DIFFUSION_RESTREINTE, text: before, notice: null }]);
 
-  await withPolicySettings(await newSigningKey(), async () => {
+  await withPolicySettings(await newBoundLabelKey(), async () => {
     await insertPortion(page, { marking: SPECIAL_FRANCE, text: after });
 
     await expect.poll(() => shownPortions(page)).toEqual([
@@ -344,7 +344,7 @@ test('a lower label that the label authority bound to an envelope refuses the po
   const envelope = await envelopeWithLabelBoundByAuthority(sealed.envelope, labelXml, async (assertion, signingInput) =>
     labelAuthoritySignature(frame, assertion, signingInput),
   );
-  expect(await labelBindingOf(envelope, signingCertificate())).toEqual({
+  expect(await labelBindingOf(envelope, boundLabelCertificate())).toEqual({
     header: { alg: 'ES256' },
     signedWith: true,
     coversAssertion: true,
