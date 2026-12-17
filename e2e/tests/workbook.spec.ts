@@ -240,7 +240,7 @@ test('a stored workbook changed outside the portal is logged when it is served, 
 });
 
 // Microsoft Excel shows threaded comments rather than the legacy ones, which
-// ADatP-4778.2 Table 5-2 leaves out.
+// ADatP-4778.2 Table 12 leaves out.
 const THREADED_COMMENT_PART = /^xl\/threadedComments\/threadedComment\d+\.xml$/;
 
 test('a stored workbook whose comment changed outside the portal is logged when it is served', async ({ page }) => {

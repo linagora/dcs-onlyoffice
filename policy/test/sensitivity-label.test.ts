@@ -24,7 +24,7 @@ const VARIANT_TYPES_NAMESPACE = 'http://schemas.openxmlformats.org/officeDocumen
 // The format identifier of user-defined properties, which Office requires of
 // the sensitivity label properties ([MS-OI29500] §2.1.1724, §3.11.2).
 const USER_DEFINED_PROPERTIES = '{D5CDD505-2E9C-101B-9397-08002B2CF9AE}';
-// Parts ADatP-4778.2 Tables 5-2 and 5-3 require a whole-document binding to
+// Parts ADatP-4778.2 Tables 12 and 13 require a whole-document binding to
 // reference, when the package holds them; the relationship parts and the
 // content types; and the Custom XML parts, of which the demo templates hold
 // none but those the tests write. The binding references them all but its

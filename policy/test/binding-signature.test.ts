@@ -31,7 +31,7 @@ const SHA384 = 'http://www.w3.org/2001/04/xmldsig-more#sha384';
 const ECDSA_SHA384 = 'http://www.w3.org/2001/04/xmldsig-more#ecdsa-sha384';
 const XSD_NAMESPACE = 'http://www.w3.org/2001/XMLSchema';
 const NOW = new Date('2026-09-28T09:00:00.000Z');
-// Parts ADatP-4778.2 Tables 5-2 and 5-3 require a whole-document binding to
+// Parts ADatP-4778.2 Tables 12 and 13 require a whole-document binding to
 // reference, when the package holds them; the relationship parts and the
 // content types; and the Custom XML parts, of which the demo templates hold
 // none but those the tests write. The binding references them all but its
@@ -356,7 +356,7 @@ describe('the signature of the document label binding', () => {
   }
 
   // A text document that holds, besides its template's parts, every part that
-  // can hold its content: those of ADatP-4778.2 Tables 5-2 and 5-3 and those
+  // can hold its content: those of ADatP-4778.2 Tables 12 and 13 and those
   // the tables leave out; a SPECIAL FRANCE portion's part; and the properties
   // of its Custom XML parts. Its theme and web settings hold no content, as
   // the font table, the settings and the numbering definitions of the
@@ -516,7 +516,7 @@ describe('the signature of the document label binding', () => {
   });
 
   // A workbook that holds, besides its template's parts, every part that can
-  // hold its content: those of ADatP-4778.2 Tables 5-2 and 5-3, chart styles
+  // hold its content: those of ADatP-4778.2 Tables 12 and 13, chart styles
   // under both their names, and those the tables leave out; with its theme,
   // calculation chain and printer settings, which hold none.
   async function workbookWithEveryPart(): Promise<Uint8Array> {

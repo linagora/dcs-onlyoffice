@@ -10,7 +10,7 @@ const PACK_PREFIX = 'pack:///';
 export const DOCUMENT_BINDING_ID = 'mb-document';
 
 // Parts a DOCX or an XLSX saved by ONLYOFFICE always contains among those of
-// ADatP-4778.2 Tables 5-2 and 5-3, which the binding the panel writes
+// ADatP-4778.2 Tables 12 and 13, which the binding the panel writes
 // references. Signing a binding references the parts the package holds
 // instead; a binding that could not be signed keeps these.
 export const DEFAULT_DOCUMENT_PARTS: Readonly<Record<PackageKind, readonly string[]>> = {
@@ -18,7 +18,7 @@ export const DEFAULT_DOCUMENT_PARTS: Readonly<Record<PackageKind, readonly strin
   workbook: ['xl/workbook.xml', 'xl/styles.xml', 'xl/sharedStrings.xml', 'xl/worksheets/sheet1.xml', 'docProps/core.xml', 'docProps/app.xml'],
 };
 
-// ADatP-4778.2 Tables 5-2 and 5-3 for WordprocessingML, in reference order,
+// ADatP-4778.2 Tables 12 and 13 for WordprocessingML, in reference order,
 // then the parts that can hold a text document's content that the tables
 // leave out.
 const WORDPROCESSING_BINDABLE_PARTS: readonly RegExp[] = [
@@ -55,7 +55,7 @@ const WORDPROCESSING_BINDABLE_PARTS: readonly RegExp[] = [
   /^docProps\/thumbnail\.[^/]+$/,
 ];
 
-// ADatP-4778.2 Tables 5-2 and 5-3 for SpreadsheetML, in reference order,
+// ADatP-4778.2 Tables 12 and 13 for SpreadsheetML, in reference order,
 // then the parts that can hold a workbook's content that the tables leave
 // out. The table names chart styles styles<N>; Microsoft Excel and ONLYOFFICE
 // write style<N>: both names count.
@@ -115,7 +115,7 @@ const BINDABLE_PARTS: Readonly<Record<PackageKind, readonly RegExp[]>> = {
 const CUSTOM_XML_FOLDER = /^customXml\/[^/]+$/;
 
 // The parts of a package that its whole-document binding references: those
-// of ADatP-4778.2 Tables 5-2 and 5-3 and the others that can hold content, by
+// of ADatP-4778.2 Tables 12 and 13 and the others that can hold content, by
 // the package's format; its Custom XML parts, which hold the base label and
 // the portions, wherever they are; and its plumbing, the relationship parts
 // and the content types, which a part added or re-targeted changes. The
