@@ -8,6 +8,7 @@ import { DOMParser } from '@xmldom/xmldom';
 import type { FastifyInstance } from 'fastify';
 import JSZip from 'jszip';
 import { buildPolicyServer } from '../src/server.ts';
+import { bindingSigner } from './certificates.ts';
 import { verifyWithXmlsec } from './xmlsec.ts';
 
 const DEMO_SPIFS = path.join(import.meta.dirname, '..', '..', 'deploy', 'spif');
@@ -71,8 +72,8 @@ describe('the signature of the document label binding', () => {
   let keys = '';
   let certificate = '';
 
-  // A demo key and its self-signed certificate, as init-env.sh makes them;
-  // the other one belongs to another signer.
+  // A key and its self-signed certificate, which a token would keep; the
+  // others belong to other signers.
   before(async () => {
     keys = await mkdtemp(path.join(tmpdir(), 'binding-keys-'));
     // The unnamed signer's certificate has an empty subject, as one that names
@@ -99,7 +100,7 @@ describe('the signature of the document label binding', () => {
       spifDirectory: DEMO_SPIFS,
       bindingSignature: {
         secret: SECRET,
-        signer: { privateKey: await readFile(path.join(keys, `${name}.key`), 'utf8'), certificate: await readFile(path.join(keys, `${name}.pem`), 'utf8') },
+        signer: bindingSigner({ privateKey: await readFile(path.join(keys, `${name}.key`), 'utf8'), certificate: await readFile(path.join(keys, `${name}.pem`), 'utf8') }),
       },
       now: () => signingTime,
     });

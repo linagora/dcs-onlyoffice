@@ -5,7 +5,7 @@ import { before, describe, it } from 'node:test';
 import type { FastifyInstance } from 'fastify';
 import JSZip from 'jszip';
 import { buildPolicyServer } from '../src/server.ts';
-import { type Authority, authority, DAY_MS, issued, NOW, revocationList, type Signer } from './certificates.ts';
+import { type Authority, authority, bindingSigner, DAY_MS, issued, NOW, revocationList, type Signer } from './certificates.ts';
 
 const DEMO_SPIFS = path.join(import.meta.dirname, '..', '..', 'deploy', 'spif');
 const TEMPLATE = path.join(import.meta.dirname, '..', '..', 'deploy', 'demo', 'documents', 'exercise-northwind.docx');
@@ -30,7 +30,7 @@ describe('the trust in a binding signature', () => {
       spifDirectory: DEMO_SPIFS,
       bindingSignature: {
         secret: SECRET,
-        signer: { privateKey: signer.privateKey, certificate: signer.certificate },
+        signer: bindingSigner(signer),
         trustAnchors: trust.anchors ?? demo.pem,
         revocationLists: trust.revocationLists ?? '',
       },

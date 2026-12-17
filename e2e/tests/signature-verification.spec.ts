@@ -2,7 +2,7 @@ import { randomBytes } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
 import type { Page } from '@playwright/test';
 import JSZip from 'jszip';
-import { deploymentSetting, documentLogEntries, newSigningKey, storeDocument, withPolicySettings } from './support/deployment.ts';
+import { documentLogEntries, newSigningKey, signingCertificate, storeDocument, withPolicySettings } from './support/deployment.ts';
 import { openDocument, openNewDocument } from './support/documents.ts';
 import { BINDING_NAMESPACE, DOCX_TYPE, inspectDocx } from './support/docx.ts';
 import { expect, test } from './support/fixtures.ts';
@@ -191,11 +191,11 @@ test('after a change of signing key, a file signed with the previous one is not 
       .poll(() => documentLogEntries(since, 'Stored file no longer matches its signature', changedId))
       .toContainEqual(changedSinceSigning('download', ['docProps/app.xml']));
     expect(documentLogEntries(since, 'Stored file no longer matches its signature', documentId)).toEqual([]);
-    expect((await storedDocx(page, documentId)).bindings[0]?.signingCertificate).toBe(certificateBody(deploymentSetting('BINDING_SIGNING_CERTIFICATE')));
+    expect((await storedDocx(page, documentId)).bindings[0]?.signingCertificate).toBe(certificateBody(signingCertificate()));
 
     await pluginPanel(page).getByLabel('Base label').selectOption({ label: SPECIAL_FRANCE });
     const saved = await forceSavedDocx(page, documentId, (docx) => docx.baseLabel === SPECIAL_FRANCE_CODE && docx.bindings[0]?.signed === true);
-    expect(saved.bindings[0]?.signingCertificate).toBe(certificateBody(newKey.BINDING_SIGNING_CERTIFICATE));
+    expect(saved.bindings[0]?.signingCertificate).toBe(certificateBody(signingCertificate(newKey.BINDING_SIGNING_KEY_LABEL)));
   });
 });
 
@@ -203,7 +203,7 @@ test('a file signed with a certificate that its authority revoked is logged, whe
   const documentId = await uploadedSignedDocument(page);
   // The key changes, and the demo authority revokes the previous one's
   // certificate, as it would after a leak.
-  const settings = { ...(await newSigningKey()), BINDING_REVOCATION_LISTS: await demoRevocationList(deploymentSetting('BINDING_SIGNING_CERTIFICATE')) };
+  const settings = { ...(await newSigningKey()), BINDING_REVOCATION_LISTS: await demoRevocationList(signingCertificate()) };
 
   await withPolicySettings(settings, async () => {
     const since = new Date();

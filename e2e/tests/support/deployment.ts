@@ -1,6 +1,7 @@
 import { execFileSync } from 'node:child_process';
+import { randomUUID } from 'node:crypto';
 import { readFileSync } from 'node:fs';
-import { copyFile, mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -9,7 +10,6 @@ import { field } from './json.ts';
 
 const COMPOSE_DIRECTORY = fileURLToPath(new URL('../../../deploy/', import.meta.url));
 const SETTINGS_FILE = new URL('../../../deploy/.env', import.meta.url);
-const INIT_ENV_SCRIPT = fileURLToPath(new URL('../../../deploy/scripts/init-env.sh', import.meta.url));
 
 // The stack's public domain: that of the stack under test, else the
 // standalone profile's default.
@@ -138,35 +138,46 @@ function startPortal(settings: Record<string, string>): void {
   composeWith(settings, 'up', '-d', '--wait', '--no-deps', 'portal');
 }
 
-// A signing key, its certificate and the previous signing certificates, as
-// deploy/.env sets them.
-export type SigningKeySettings = { BINDING_SIGNING_KEY: string; BINDING_SIGNING_CERTIFICATE: string; BINDING_PREVIOUS_CERTIFICATES: string };
+// The certificates of the keys in the label authority's token, by key label,
+// the stack's own under null: the token keeps each key's for good.
+const signingCertificates = new Map<string | null, string>();
+
+// The certificate of a key in the label authority's token, as base64-encoded
+// PEM, as the stack's settings hold certificates: that of the key deploy/.env
+// has the stack sign with, unless another key's label is given. The job that
+// readies the token writes it: run again, it changes nothing, and under a new
+// label, it readies a new key, which the demo authority certifies.
+export function signingCertificate(keyLabel: string | null = null): string {
+  const known = signingCertificates.get(keyLabel);
+  if (known !== undefined) {
+    return known;
+  }
+  const settings: Record<string, string> = keyLabel === null ? {} : { BINDING_SIGNING_KEY_LABEL: keyLabel };
+  const certificate = Buffer.from(composeWith(settings, 'run', '--rm', '--no-deps', '-T', 'label-authority-token')).toString('base64');
+  signingCertificates.set(keyLabel, certificate);
+  return certificate;
+}
+
+// The key label and the previous signing certificates that a change of key
+// gives, as deploy/.env sets them.
+export type SigningKeySettings = { BINDING_SIGNING_KEY_LABEL: string; BINDING_PREVIOUS_CERTIFICATES: string };
 
 // The settings that a change of key gives, as the hosting guide has one
-// made: init-env.sh, run again on deploy/.env with the signing key emptied,
-// has the demo authority certify a new key, and adds the replaced
-// certificate to the previous signing certificates. It runs on a copy, which
-// leaves deploy/.env as it is.
+// made: the token readies a new key under a new label, which the demo
+// authority certifies, and the certificate of the key replaced joins the
+// previous signing certificates. deploy/.env stays as it is.
 export async function newSigningKey(): Promise<SigningKeySettings> {
-  if (settingInFile('BINDING_AUTHORITY_KEY') === null) {
-    throw new Error('deploy/.env has no demo authority to certify a new key: empty BINDING_SIGNING_KEY and BINDING_SIGNING_CERTIFICATE, then run deploy/scripts/init-env.sh again');
+  if (settingOf('BINDING_AUTHORITY_KEY') === null) {
+    throw new Error('deploy/.env has no demo authority, BINDING_AUTHORITY_KEY, to certify a new key in the label authority\'s token');
   }
-  const directory = await mkdtemp(path.join(tmpdir(), 'new-signing-key-'));
-  try {
-    await mkdir(path.join(directory, 'scripts'));
-    await copyFile(INIT_ENV_SCRIPT, path.join(directory, 'scripts', 'init-env.sh'));
-    const settings = readFileSync(SETTINGS_FILE, 'utf8').replace(/^BINDING_SIGNING_KEY=.*$/m, 'BINDING_SIGNING_KEY=');
-    await writeFile(path.join(directory, '.env'), settings, { mode: 0o600 });
-    execFileSync('sh', [path.join(directory, 'scripts', 'init-env.sh')], { stdio: 'pipe' });
-    const changed = parseEnv(await readFile(path.join(directory, '.env'), 'utf8'));
-    return {
-      BINDING_SIGNING_KEY: changed.BINDING_SIGNING_KEY ?? '',
-      BINDING_SIGNING_CERTIFICATE: changed.BINDING_SIGNING_CERTIFICATE ?? '',
-      BINDING_PREVIOUS_CERTIFICATES: changed.BINDING_PREVIOUS_CERTIFICATES ?? '',
-    };
-  } finally {
-    await rm(directory, { recursive: true, force: true });
-  }
+  const keyLabel = `binding-signer-${randomUUID()}`;
+  // The token holds the new key, certified, before the policy service
+  // restarts with its label; the tests ask its certificate later.
+  signingCertificate(keyLabel);
+  const previous = [settingOf('BINDING_PREVIOUS_CERTIFICATES') ?? '', signingCertificate()]
+    .map((certificates) => Buffer.from(certificates, 'base64').toString('utf8').trim())
+    .filter((certificates) => certificates !== '');
+  return { BINDING_SIGNING_KEY_LABEL: keyLabel, BINDING_PREVIOUS_CERTIFICATES: Buffer.from(`${previous.join('\n')}\n`).toString('base64') };
 }
 
 // What running `sql` on the stack's database as the role with which the

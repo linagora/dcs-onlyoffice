@@ -5,7 +5,9 @@
 # the folders, the startup probe and the memory of the one it names, and for
 # ElixirOffice its amd64 nodes and the fonts its image ships. The folders are
 # those of deploy/docker-compose*.yml, written out here; their volumes start
-# with what the image holds there, as Docker's do.
+# with what the image holds there, as Docker's do. The policy service's
+# manifest readies SoftHSM's token in a volume of its own, or reaches the
+# module the values name, and gives the service no private key.
 #
 # Requires helm.
 #
@@ -27,10 +29,10 @@ REQUIRED=(
 render() {
   local setting
   values=("${REQUIRED[@]}")
-  label="the default values"
+  label="the Document Server of the default values"
   if [ $# -gt 0 ]; then
     values+=(--set "documentServer.engine=$1")
-    label=$1
+    label="the Document Server of $1"
     shift
     for setting in "$@"; do
       values+=(--set "$setting")
@@ -41,12 +43,26 @@ render() {
   manifest=$(helm template dcs dcs "${values[@]}" --show-only templates/onlyoffice.yaml)
 }
 
+# render_policy [<setting>=<value>...]: lints the chart with the settings
+# given, then keeps the policy service's manifest for holds and lacks.
+render_policy() {
+  local setting
+  values=("${REQUIRED[@]}")
+  label="the policy service"
+  for setting in "$@"; do
+    values+=(--set "$setting")
+    label+=" with $setting"
+  done
+  helm lint --strict dcs "${values[@]}"
+  manifest=$(helm template dcs dcs "${values[@]}" --show-only templates/policy.yaml)
+}
+
 # holds <line>...: the manifest holds each line.
 holds() {
   local line
   for line in "$@"; do
     if ! grep -qF -- "$line" <<< "$manifest"; then
-      echo "the Document Server of $label lacks: $line" >&2
+      echo "$label lacks: $line" >&2
       exit 1
     fi
   done
@@ -57,7 +73,7 @@ lacks() {
   local text
   for text in "$@"; do
     if grep -qF -- "$text" <<< "$manifest"; then
-      echo "the Document Server of $label holds: $text" >&2
+      echo "$label holds: $text" >&2
       exit 1
     fi
   done
@@ -68,7 +84,7 @@ starts() {
   local command
   command=$(grep -A 2 'startupProbe:' <<< "$manifest" | sed -n 's/^ *command: \["sh", "-c", "\(.*\)"]$/\1/p')
   if [ "$command" != "$1" ]; then
-    echo "the Document Server of $label starts on: ${command:-no command}, not: $1" >&2
+    echo "$label starts on: ${command:-no command}, not: $1" >&2
     exit 1
   fi
 }
@@ -79,7 +95,7 @@ sets() {
   local value
   value=$(grep -A 1 -- "- name: $1\$" <<< "$manifest" | sed -n 's/^ *value: \(.*\)$/\1/p' || true)
   if [ "$value" != "$2" ]; then
-    echo "the Document Server of $label sets $1 to: ${value:-nothing}, not: $2" >&2
+    echo "$label sets $1 to: ${value:-nothing}, not: $2" >&2
     exit 1
   fi
 }
@@ -142,4 +158,27 @@ if ! grep -qF documentServer.engine <<< "$error"; then
   exit 1
 fi
 
-echo "The chart renders each Document Server."
+# The policy service signs with the key of SoftHSM's token, in a volume of its
+# own that an init container readies, which the node user may write to; no
+# setting gives it a private key (ADR 0012).
+render_policy
+holds "claimName: label-authority-token" \
+  'command: ["node", "src/provision-token.ts"]' \
+  "mountPath: /var/lib/softhsm/tokens" \
+  'value: "/usr/lib/softhsm/libsofthsm2.so"' \
+  "key: PKCS11_PIN" \
+  "key: PKCS11_SO_PIN" \
+  "fsGroup: 1000"
+lacks "key: BINDING_SIGNING_KEY"
+
+# With clearance seeds, the pod mounts both volumes.
+render_policy 'policy.seeds.demo\.json=[]'
+holds "claimName: label-authority-token" "mountPath: /var/lib/softhsm/tokens" "configMap:" "mountPath: /directory/seeds"
+
+# A hardware token's module, which the image holds: no volume, no init
+# container, no security officer's PIN.
+render_policy policy.labelAuthorityToken.module=/opt/hsm/libvendor.so
+holds 'value: "/opt/hsm/libvendor.so"' "key: PKCS11_PIN"
+lacks label-authority-token provision-token PKCS11_SO_PIN softhsm
+
+echo "The chart renders each Document Server, and the label authority's token."

@@ -3,7 +3,7 @@ import { readFile } from 'node:fs/promises';
 import type { Page } from '@playwright/test';
 import JSZip from 'jszip';
 import { DEMO_ACCOUNTS, signedInPage } from './support/accounts.ts';
-import { deploymentSetting, newSigningKey, storeDocument, withPolicySettings, withPortalSettings } from './support/deployment.ts';
+import { newSigningKey, signingCertificate, storeDocument, withPolicySettings, withPortalSettings } from './support/deployment.ts';
 import { browserFetch, openNewDocument } from './support/documents.ts';
 import { BINDING_NAMESPACE, DOCX_TYPE, inspectDocx, labelOfXml } from './support/docx.ts';
 import { DOCUMENT_LABEL_ASSERTION_ID, envelopeManifestOf, labelBindingOf, sealedContentOf, sealedPayloadLength } from './support/envelopes.ts';
@@ -77,7 +77,7 @@ async function expectSealedCopy(page: Page, copy: Buffer, expected: { attributes
     { id: DOCUMENT_LABEL_ASSERTION_ID, type: 'handling', statementFormat: 'xml-structured' },
   ]);
   expect(labelOfXml(manifest.assertions[0]?.statementValue ?? '')).toEqual(expected.label);
-  expect(await labelBindingOf(base64, deploymentSetting('BINDING_SIGNING_CERTIFICATE'), DOCUMENT_LABEL_ASSERTION_ID)).toEqual({
+  expect(await labelBindingOf(base64, signingCertificate(), DOCUMENT_LABEL_ASSERTION_ID)).toEqual({
     header: { alg: 'ES256' },
     signedWith: true,
     coversAssertion: true,
@@ -228,7 +228,7 @@ test('the export is refused for a file signed with a certificate that its author
   const documentId = await uploadedReport(page, SPECIAL_FRANCE_CODE);
   // The key changes, and the demo authority revokes the previous one's
   // certificate, as it would after a leak.
-  const settings = { ...(await newSigningKey()), BINDING_REVOCATION_LISTS: await demoRevocationList(deploymentSetting('BINDING_SIGNING_CERTIFICATE')) };
+  const settings = { ...(await newSigningKey()), BINDING_REVOCATION_LISTS: await demoRevocationList(signingCertificate()) };
 
   await withPolicySettings(settings, async () => {
     await expectRefusedExport(page, documentId, { reason: 'The signing certificate was revoked', changedParts: [] });
