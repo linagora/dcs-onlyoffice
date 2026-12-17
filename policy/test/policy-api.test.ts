@@ -346,6 +346,45 @@ describe('ADatP-4774 reading', () => {
     assert.equal(labelOf(body).marking.text, 'DIFFUSION RESTREINTE – SPÉCIAL FRANCE');
   });
 
+  // ADatP-4774 Appendix 1 lets a label carry more than the service writes: a
+  // privacy mark, an originator named otherwise than by an e-mail address, a
+  // succession, and elements and attributes of other namespaces, which other
+  // systems MAY ignore.
+  const extension = 'xmlns:nat="urn:example:fictional-national-extension"';
+  const additions: [string, string, string][] = [
+    ['a privacy mark', '<slab:Classification>RESTRICTED</slab:Classification>', '<slab:Classification>RESTRICTED</slab:Classification><slab:PrivacyMark>CLEAR</slab:PrivacyMark>'],
+    [
+      'an element of another namespace in its confidentiality information',
+      '</slab:ConfidentialityInformation>',
+      `<nat:Handling ${extension}>Fictional national handling</nat:Handling></slab:ConfidentialityInformation>`,
+    ],
+    [
+      'an originator named by a distinguished name',
+      '<slab:OriginatorID IDType="rfc822Name">author@example.org</slab:OriginatorID>',
+      '<slab:OriginatorID IDType="directoryName">CN=Fictional author, O=Fictional ministry</slab:OriginatorID>',
+    ],
+    [
+      'a succession',
+      '</slab:originatorConfidentialityLabel>',
+      '<slab:SuccessionHandling><slab:SuccessionDateTime>2030-01-01T00:00:00Z</slab:SuccessionDateTime><slab:SuccessorConfidentialityLabel>' +
+        '<slab:ConfidentialityInformation><slab:PolicyIdentifier>EXAMPLE</slab:PolicyIdentifier><slab:Classification>UNCLASSIFIED</slab:Classification></slab:ConfidentialityInformation>' +
+        '<slab:CreationDateTime>2026-09-26T12:00:00Z</slab:CreationDateTime></slab:SuccessorConfidentialityLabel></slab:SuccessionHandling></slab:originatorConfidentialityLabel>',
+    ],
+    ['an element of another namespace after its creation time', '</slab:originatorConfidentialityLabel>', `<nat:Origin ${extension}>Fictional system</nat:Origin></slab:originatorConfidentialityLabel>`],
+    ['an identifier and an attribute of another namespace', 'ReviewDateTime=', `Id="fictional-label" ${extension} nat:origin="Fictional system" ReviewDateTime=`],
+  ];
+  for (const [addition, before, after] of additions) {
+    it(`reads a label that carries ${addition}`, async () => {
+      const xml = REFERENCE_LABEL.replace(before, after);
+      assert.notEqual(xml, REFERENCE_LABEL);
+
+      const { statusCode, body } = await read(exampleServer, { xml });
+
+      assert.equal(statusCode, 200);
+      assert.equal(labelOf(body).code, 'EXAMPLE:2/1.1/2.1+2');
+    });
+  }
+
   it('refuses a label of a policy it does not hold, or that the policy does not allow', async () => {
     assert.equal((await read(demoServer, { xml: REFERENCE_LABEL })).statusCode, 422);
     assert.equal((await read(exampleServer, { xml: REFERENCE_LABEL.replace('XBB', 'XZZ') })).statusCode, 422);
@@ -357,9 +396,13 @@ describe('ADatP-4774 reading', () => {
   it('refuses what is not an originator label in the form the service writes', async () => {
     const twoClassifications = REFERENCE_LABEL.replace(/(<slab:Classification>[^<]*<\/slab:Classification>)/, '$1<slab:Classification>UNCLASSIFIED</slab:Classification>');
     const lacvValue = REFERENCE_LABEL.replace('<slab:GenericValue>XBB</slab:GenericValue>', '<slab:LACV>2</slab:LACV>');
+    // The schema lets confidentiality information carry elements of other
+    // namespaces (xs:any ##other), never elements of no namespace.
+    const unqualified = REFERENCE_LABEL.replace('</slab:ConfidentialityInformation>', '<Handling>Fictional handling</Handling></slab:ConfidentialityInformation>');
     assert.notEqual(twoClassifications, REFERENCE_LABEL);
     assert.notEqual(lacvValue, REFERENCE_LABEL);
-    for (const xml of [twoClassifications, lacvValue, '<!DOCTYPE label [<!ENTITY a "a">]><label/>', '<label/>', 'not xml']) {
+    assert.notEqual(unqualified, REFERENCE_LABEL);
+    for (const xml of [twoClassifications, lacvValue, unqualified, '<!DOCTYPE label [<!ENTITY a "a">]><label/>', '<label/>', 'not xml']) {
       assert.equal((await read(exampleServer, { xml })).statusCode, 400, xml.slice(0, 60));
     }
     assert.equal((await read(exampleServer, {})).statusCode, 400);

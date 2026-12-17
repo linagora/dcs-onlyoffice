@@ -540,7 +540,8 @@ export async function buildPolicyServer(options: PolicyServerOptions): Promise<F
       app.log.warn({ position, subject: certificate?.subject ?? null, serialNumber: certificate?.serialNumber ?? null, reason }, 'A previous signing certificate is set aside');
     }
     // A portion's label is bound to its envelope for an originator who names
-    // themselves in it and whose clearance lets them read it.
+    // themselves in it and whose clearance lets them read it. The label
+    // authority binds nothing in it that it does not read.
     registerLabelAssertions(app, {
       signer: bindingSignature.signer,
       previousCertificates: previous.kept,
@@ -549,6 +550,9 @@ export async function buildPolicyServer(options: PolicyServerOptions): Promise<F
         const found = designated === null ? null : designatedLabel(designated);
         if (designated === null || found === null || !found.ok) {
           return { status: 422, error: 'The statement must be an ADatP-4774 originator label of a valid label' };
+        }
+        if (designated.ignoredInformation) {
+          return { status: 422, error: 'The label must hold no privacy mark, and no element of another namespace in its confidentiality information' };
         }
         const email = callerEmail(request);
         if (email === null || designated.originatorEmail !== email) {

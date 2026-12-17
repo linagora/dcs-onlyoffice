@@ -194,6 +194,23 @@ describe('the signature of portion label assertions', () => {
     assert.equal(response.statusCode, 422);
   });
 
+  // ADatP-4774 lets a label carry them, and the policy service reads a label
+  // that does, but the label authority does not bind what it does not read.
+  it('refuses a label that carries a privacy mark, or an element of another namespace in its confidentiality information', async () => {
+    const labelXml = await labelXmlFor(ALICE, DIFFUSION_RESTREINTE);
+    const additions: [string, string][] = [
+      ['</slab:Classification>', '</slab:Classification><slab:PrivacyMark>FICTIONAL PRIVACY MARK</slab:PrivacyMark>'],
+      ['</slab:ConfidentialityInformation>', '<nat:Handling xmlns:nat="urn:example:fictional-national-extension">Fictional handling</nat:Handling></slab:ConfidentialityInformation>'],
+    ];
+
+    for (const [before, after] of additions) {
+      const assertion = labelAssertion(labelXml.replace(before, after));
+      assert.notEqual(assertion.statement.value, labelXml);
+      const response = await askSignature(ALICE, { assertion, signingInput: signingInputOf(assertion) });
+      assert.equal(response.statusCode, 422, after);
+    }
+  });
+
   it('refuses a label that names someone else as its originator, or a caller without a name', async () => {
     const assertion = labelAssertion(await labelXmlFor(BOB, DIFFUSION_RESTREINTE));
 
