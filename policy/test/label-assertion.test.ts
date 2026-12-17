@@ -8,7 +8,7 @@ import { after, before, describe, it } from 'node:test';
 import type { FastifyInstance } from 'fastify';
 import { buildPolicyServer } from '../src/server.ts';
 import { type Assertion, LABEL_SCHEMA, signingInputOf } from './assertion-signing-input.ts';
-import { type Authority, authority, bindingSigner, DAY_MS, intermediate, issued, NOW, type PemSigner, revocationList, type Signer, selfSigned } from './certificates.ts';
+import { type Authority, authority, bindingSigner, DAY_MS, freshLists, intermediate, issued, NOW, type PemSigner, revocationList, STALE, type Signer, selfSigned } from './certificates.ts';
 import { MemoryClearanceStore } from './clearance-store.ts';
 
 const DEMO_SPIFS = path.join(import.meta.dirname, '..', '..', 'deploy', 'spif');
@@ -251,21 +251,25 @@ describe('the signature of portion label assertions', () => {
     // The P-384 key that signs document label bindings, which the demo
     // authority issued too.
     let binding: Signer;
+    // The demo authority's revocation list, which revokes nothing and is
+    // fresh on the tests' clock.
+    let demoList: string;
 
     before(async () => {
       demo = await authority('Fictional demo signing authority');
       other = await authority('Fictional other authority');
       current = await issued(demo, '10');
       binding = await issued(demo, '0f', { namedCurve: 'P-384' });
+      demoList = await freshLists(demo);
     });
 
     // What a policy service that signs bound labels with the current
     // certificate, which the demo authority issued unless another is given,
-    // and that trusts the demo authority unless told otherwise, publishes and
-    // logs when it starts with these settings.
-    async function startedWith(settings: BindingSettings, signer: Signer = current): Promise<Started> {
-      const logLines: string[] = [];
-      const service = await policyService(signer, { bindingKey: binding, trustAnchors: demo.pem, ...settings }, logLines);
+    // and that trusts the demo authority, whose fresh list gives certificate
+    // status, unless told otherwise, publishes and logs when it starts with
+    // these settings.
+    async function startedWith(settings: BindingSettings, signer: Signer = current, logLines: string[] = []): Promise<Started> {
+      const service = await policyService(signer, { bindingKey: binding, trustAnchors: demo.pem, revocationLists: demoList, ...settings }, logLines);
       try {
         const response = await service.inject({ method: 'GET', url: '/labels/assertion-keys' });
         assert.equal(response.statusCode, 200);
@@ -306,7 +310,10 @@ describe('the signature of portion label assertions', () => {
       const [onChain, offChain, foreign] = [await issued(issuing, '85'), await issued(former, '86'), await issued(elsewhere, '87')];
 
       assert.deepEqual(
-        await startedWith({ previousCertificates: `${onChain.certificate}${offChain.certificate}${foreign.certificate}`, tokenCertificates: [former.pem] }, throughChain),
+        await startedWith(
+          { previousCertificates: `${onChain.certificate}${offChain.certificate}${foreign.certificate}`, tokenCertificates: [former.pem], revocationLists: await freshLists(demo, issuing, former) },
+          throughChain,
+        ),
         {
           keys: keysOf(throughChain, onChain, offChain),
           setAside: [{ position: 3, subject: 'CN=Fictional binding signer 87', serialNumber: '87', reason: 'No certification path leads from it to a trust anchor' }],
@@ -327,7 +334,7 @@ describe('the signature of portion label assertions', () => {
     it('sets every previous signing certificate aside without trust anchors, with a log line each', async () => {
       const [first, second] = [await issued(demo, '41'), await issued(demo, '42')];
 
-      assert.deepEqual(await startedWith({ previousCertificates: `${first.certificate}${second.certificate}`, trustAnchors: '' }), {
+      assert.deepEqual(await startedWith({ previousCertificates: `${first.certificate}${second.certificate}`, trustAnchors: '', revocationLists: '' }), {
         keys: keysOf(current),
         setAside: [
           { position: 1, subject: 'CN=Fictional binding signer 41', serialNumber: '41', reason: 'No certificate authority is trusted to have issued it' },
@@ -359,9 +366,32 @@ describe('the signature of portion label assertions', () => {
       });
     });
 
+    it('publishes no key whose certificate status no fresh list gives, which leaves none once the list of their authority is past its next update, and logs it of its own keys', async () => {
+      const issuing = await intermediate(demo, '91');
+      const [listed, unlisted] = [await issued(demo, '92'), await issued(issuing, '93')];
+      const stale = await revocationList(demo, [], STALE);
+      const logLines: string[] = [];
+
+      assert.deepEqual(
+        [
+          await startedWith({ previousCertificates: `${unlisted.certificate}${listed.certificate}`, tokenCertificates: [issuing.pem] }),
+          await startedWith({ previousCertificates: listed.certificate, revocationLists: stale }, current, logLines),
+          entriesIn(logLines, 'The certificate status of a label authority key is unknown', ['key', 'subject', 'serialNumber', 'reason']),
+        ],
+        [
+          { keys: keysOf(current, listed), setAside: [] },
+          { keys: keysOf(), setAside: [] },
+          [
+            { key: 'binding signing certificate', subject: 'CN=Fictional binding signer 0f', serialNumber: '0F', reason: 'The revocation list that gives the certificate status is past its next update' },
+            { key: 'bound label signing certificate', subject: 'CN=Fictional binding signer 10', serialNumber: '10', reason: 'The revocation list that gives the certificate status is past its next update' },
+          ],
+        ],
+      );
+    });
+
     it('signs bound labels with the current key alone', async () => {
       const previous = await issued(demo, '71');
-      const service = await policyService(current, { bindingKey: binding, trustAnchors: demo.pem, previousCertificates: previous.certificate });
+      const service = await policyService(current, { bindingKey: binding, trustAnchors: demo.pem, revocationLists: demoList, previousCertificates: previous.certificate });
       const assertion = labelAssertion(await labelXmlFor(ALICE, SPECIAL_FRANCE));
       const signingInput = signingInputOf(assertion);
 
@@ -386,11 +416,16 @@ function publicKeyOf(certificate: string): string {
 
 // What JSON log lines say of each previous signing certificate set aside.
 function setAsideIn(logLines: readonly string[]): unknown[] {
+  return entriesIn(logLines, 'A previous signing certificate is set aside', SET_ASIDE_FIELDS);
+}
+
+// The log entries with this message, by these fields.
+function entriesIn(logLines: readonly string[], message: string, fields: readonly string[]): unknown[] {
   return logLines.flatMap((line) => {
     const entry: unknown = JSON.parse(line);
-    if (typeof entry !== 'object' || entry === null || !('msg' in entry) || entry.msg !== 'A previous signing certificate is set aside') {
+    if (typeof entry !== 'object' || entry === null || !('msg' in entry) || entry.msg !== message) {
       return [];
     }
-    return [Object.fromEntries(Object.entries(entry).filter(([name]) => SET_ASIDE_FIELDS.includes(name)))];
+    return [Object.fromEntries(Object.entries(entry).filter(([name]) => fields.includes(name)))];
   });
 }

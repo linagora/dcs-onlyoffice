@@ -13,7 +13,7 @@ import { markedText } from './support/marker.ts';
 import { PLATFORM, platformBaseKey } from './support/opentdf.ts';
 import { pluginPanel } from './support/plugin.ts';
 import { forceSavedDocx, insertPortion, storedFile } from './support/portions.ts';
-import { demoRevocationList } from './support/signature.ts';
+import { demoRevocationList, serialNumberOf, staleDemoRevocationList } from './support/signature.ts';
 import { uploadedDocumentId } from './support/uploads.ts';
 import { inspectXlsx, XLSX_TYPE } from './support/xlsx.ts';
 
@@ -233,6 +233,17 @@ test('the export is refused for a file signed with a certificate that its author
 
   await withPolicySettings(settings, async () => {
     await expectRefusedExport(page, documentId, { reason: 'The signing certificate was revoked', changedParts: [] });
+  });
+});
+
+test('the export is refused, naming the certificate, for a file whose certificate status no fresh revocation list gives', async ({ page }) => {
+  const documentId = await uploadedReport(page, SPECIAL_FRANCE_CODE);
+
+  await withPolicySettings({ BINDING_REVOCATION_LISTS: await staleDemoRevocationList() }, async () => {
+    await expectRefusedExport(page, documentId, {
+      reason: `The revocation list that gives the certificate status is past its next update, for CN=DCS ONLYOFFICE demo binding signer (serial number ${serialNumberOf(bindingCertificate())})`,
+      changedParts: [],
+    });
   });
 });
 

@@ -3,25 +3,31 @@ import {
   type CertificationPath,
   CertificationPaths,
   chainAmong,
-  type DistrustReason,
+  distinguishedName,
   isSelfSigned,
   mayIssueRevocationLists,
+  NO_PATH,
+  type RevokedReason,
   type SignatureTrust,
+  type StatusUnknownReason,
   sameCertificate,
   signatureTrust,
+  type UntrustedReason,
 } from './certification-paths.ts';
 import { expectedPemBlocks, pemBlocks } from './pem.ts';
-import { revocationsFrom } from './revocation-lists.ts';
+import { revocationListsFrom } from './revocation-lists.ts';
 
 // What a deployment configures its trust with: the certificates of its trust
 // anchors, the revocation lists of the anchors and of the authorities whose
 // certificates the token keeps, and the previous certificates of the key
 // that signs bound labels, all as PEM, several one after the other, empty
-// for none.
+// for none; and how long after it was issued a revocation list is trusted,
+// null for as long as its next update allows.
 export interface TrustSettings {
   trustAnchors: string;
   revocationLists: string;
   previousCertificates: string;
+  statusMaxAgeMs: number | null;
 }
 
 // The label authority's keys, as its token keeps them: the certificate of
@@ -36,61 +42,106 @@ export interface LabelAuthorityKeys {
 
 // The label authority's trust: what binding signatures are trusted by; the
 // chain that the key information of the bindings it signs carries after its
-// certificate, as PEM; and its previous certificates for bound labels.
+// certificate, as PEM; its previous certificates for bound labels; the
+// certificates of the keys that sign bound labels which readers may check
+// bindings with now; and its own certificates whose status was unknown when
+// it started.
 export interface LabelAuthorityTrust {
   trust: SignatureTrust;
   bindingChain: string[];
   previous: PreviousCertificates;
+  // The current certificate first, then the previous ones kept, each only
+  // while its certification path holds, its status known: a reader then
+  // warns about the bound labels that the others signed, as about any the
+  // label authority did not sign.
+  vouchedBoundLabelCertificates: () => X509Certificate[];
+  unknownStatuses: UnknownOwnStatus[];
 }
 
-// The trust a deployment configures, for the label authority's keys.
-// Certification paths go through the certificates a signature carries and
-// those the token keeps. It throws rather than trust signatures that the
-// service would make and then report: a certificate of either key from which
-// no certification path that holds `now` leads to a trust anchor. It throws
-// on a revocation list that no trust anchor, and no authority whose
-// certificate the token keeps, signed, which would revoke nothing. Without
-// trust anchors, the binding signing certificate alone is trusted.
-export function labelAuthorityTrust(keys: LabelAuthorityKeys, settings: TrustSettings, now: Date): LabelAuthorityTrust {
+// One of the label authority's own certificates whose certificate status was
+// unknown when the service started, the certificate on its path concerned,
+// and why: the service starts all the same, and its signatures read as not
+// verified until a fresh status comes.
+export interface UnknownOwnStatus {
+  key: 'binding signing certificate' | 'bound label signing certificate';
+  certificate: X509Certificate;
+  reason: StatusUnknownReason;
+}
+
+// The trust a deployment configures, for the label authority's keys, with
+// certificate status taken at the time the clock gives. Certification paths
+// go through the certificates a signature carries and those the token keeps.
+// It throws rather than trust signatures that the service would make and
+// then report: a certificate of either key from which no certification path
+// that holds `now` leads to a trust anchor, or that a list revokes. A
+// certificate status unknown is no such reason: it may come back, and the
+// service, which does more than sign, starts. It throws on a revocation list
+// that no trust anchor, and no authority whose certificate the token keeps,
+// signed, which would revoke nothing. Without trust anchors, the binding
+// signing certificate alone is trusted, and no status is asked.
+export function labelAuthorityTrust(keys: LabelAuthorityKeys, settings: TrustSettings, now: () => Date): LabelAuthorityTrust {
   const binding = new X509Certificate(keys.binding);
   const boundLabel = new X509Certificate(keys.boundLabel);
   const kept = keys.tokenCertificates.map((pem) => new X509Certificate(pem));
   const anchors = expectedPemBlocks(settings.trustAnchors, 'CERTIFICATE', 'The binding trust anchors hold no certificate').map((der) => new X509Certificate(der));
   if (anchors.length === 0) {
     // Without trust anchors, no list can revoke anything.
-    revocationsFrom(settings.revocationLists, []);
+    revocationListsFrom(settings.revocationLists, [], settings.statusMaxAgeMs);
     return {
-      trust: { distrustOf: (certificate) => (sameCertificate(certificate, binding) ? null : 'The signing certificate is not trusted') },
+      trust: { distrustOf: (certificate) => (sameCertificate(certificate, binding) ? null : NO_PATH) },
       bindingChain: pemOf(withoutRoots(chainAmong(kept, binding))),
       previous: previousCertificatesFrom(settings.previousCertificates, () => 'No certificate authority is trusted to have issued it'),
+      vouchedBoundLabelCertificates: () => [boundLabel],
+      unknownStatuses: [],
     };
   }
-  const paths = new CertificationPaths(anchors, revocationsFrom(settings.revocationLists, [...anchors, ...kept.filter(mayIssueRevocationLists)]));
-  const bindingPath = ownPath(paths, binding, kept, 'binding signing certificate', now);
-  ownPath(paths, boundLabel, kept, 'bound label signing certificate', now);
+  const issuers = [...anchors, ...kept.filter(mayIssueRevocationLists)];
+  const paths = new CertificationPaths(anchors, revocationListsFrom(settings.revocationLists, issuers, settings.statusMaxAgeMs), now);
+  const unknownStatuses: UnknownOwnStatus[] = [];
+  const bindingPath = ownPath(paths, binding, kept, 'binding signing certificate', now(), unknownStatuses);
+  ownPath(paths, boundLabel, kept, 'bound label signing certificate', now(), unknownStatuses);
+  const previous = previousCertificatesFrom(settings.previousCertificates, (certificate) => {
+    const validated = paths.validated(certificate, kept, null);
+    // A status unknown now may come back: the certificate is kept, and
+    // published only while its status is known.
+    return validated.ok || validated.distrust.status === 'certificate-status-unknown' ? null : SET_ASIDE_REASONS[validated.distrust.reason];
+  });
   return {
     trust: signatureTrust(paths, kept),
     bindingChain: pemOf(carriedChain(bindingPath, [...kept, ...anchors])),
-    previous: previousCertificatesFrom(settings.previousCertificates, (certificate) => {
-      const validated = paths.validated(certificate, kept, null);
-      return validated.ok ? null : SET_ASIDE_REASONS[validated.reason];
-    }),
+    previous,
+    // Bound labels carry no signing time: validity is not checked.
+    vouchedBoundLabelCertificates: () => [boundLabel, ...previous.kept].filter((certificate) => paths.validated(certificate, kept, null).ok),
+    unknownStatuses,
   };
 }
 
 // The certification path of a key's certificate `now`, through the
-// certificates its token keeps. It throws when none holds, saying why.
-function ownPath(paths: CertificationPaths, certificate: X509Certificate, kept: readonly X509Certificate[], name: string, now: Date): CertificationPath {
+// certificates its token keeps. It throws when none holds, saying why,
+// unless what fails is a certificate status unknown, which it adds to
+// `unknown`.
+function ownPath(
+  paths: CertificationPaths,
+  certificate: X509Certificate,
+  kept: readonly X509Certificate[],
+  key: UnknownOwnStatus['key'],
+  now: Date,
+  unknown: UnknownOwnStatus[],
+): CertificationPath {
   const validated = paths.validated(certificate, kept, now);
-  if (!validated.ok) {
-    throw new Error(OWN_CERTIFICATE_ERRORS[validated.reason](name));
+  if (validated.ok) {
+    return validated.path;
   }
-  return validated.path;
+  if (!('statusUnknownOn' in validated)) {
+    throw new Error(OWN_CERTIFICATE_ERRORS[validated.distrust.reason](key));
+  }
+  unknown.push({ key, certificate: validated.distrust.certificate, reason: validated.distrust.reason });
+  return validated.statusUnknownOn;
 }
 
 // What the policy service says when it will not start with one of its own
 // certificates, by what fails on its certification path.
-const OWN_CERTIFICATE_ERRORS: Readonly<Record<DistrustReason, (name: string) => string>> = {
+const OWN_CERTIFICATE_ERRORS: Readonly<Record<UntrustedReason | RevokedReason, (name: string) => string>> = {
   'The signing certificate is not trusted': (name) => `No certification path leads from the ${name} to a trust anchor, through the certificates its token keeps`,
   'The signing certificate was revoked': (name) => `A binding revocation list revokes the ${name}`,
   "The signature was made outside its certificate's validity": (name) => `The ${name} is outside its validity`,
@@ -124,10 +175,9 @@ function pemOf(certificates: readonly X509Certificate[]): string[] {
 }
 
 // The subject of a certificate, given as PEM, as a distinguished name in a
-// string, its most specific part first (ADatP-4774 Appendix 1, Table 9). Node
-// gives the parts one a line, most general first, escaped as RFC 2253 asks.
+// string, its most specific part first.
 export function distinguishedNameOf(certificatePem: string): string {
-  return new X509Certificate(certificatePem).subject.split('\n').reverse().join(', ');
+  return distinguishedName(new X509Certificate(certificatePem).subject);
 }
 
 // Why the policy service sets a previous signing certificate aside: readers
@@ -146,7 +196,7 @@ export type SetAsideReason =
 // Why a previous signing certificate is set aside, by what fails on its
 // certification path. Validity is not checked, since a label binding
 // carries no signing time: the two reasons of validity never come.
-const SET_ASIDE_REASONS: Readonly<Record<DistrustReason, SetAsideReason>> = {
+const SET_ASIDE_REASONS: Readonly<Record<UntrustedReason | RevokedReason, SetAsideReason>> = {
   'The signing certificate is not trusted': 'No certification path leads from it to a trust anchor',
   'The signing certificate was revoked': 'A binding revocation list revokes it',
   "The signature was made outside its certificate's validity": 'No certification path leads from it to a trust anchor',

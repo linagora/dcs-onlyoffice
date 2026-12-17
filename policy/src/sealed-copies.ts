@@ -125,8 +125,20 @@ async function verifiedLabel(zip: JSZip, served: ServedDocument, options: Sealed
   const verdict = await bindingVerdict(zip, labels, options.trust, served);
   // Anything but a valid signature stops the export, a status added later
   // included.
-  if (verdict.status !== 'valid') {
-    return verdict.status === 'altered' ? refused(verdict.reason, verdict.changedParts) : refused(UNVERIFIED_REASONS[verdict.status]);
+  switch (verdict.status) {
+    case 'valid':
+      break;
+    case 'altered':
+      return refused(verdict.reason, verdict.changedParts);
+    case 'untrusted':
+    case 'revoked':
+      return refused(verdict.reason);
+    case 'certificate-status-unknown': {
+      const { subject, serialNumber } = verdict.certificate;
+      return refused(`${verdict.reason}, for ${subject} (serial number ${serialNumber})`);
+    }
+    default:
+      return refused(UNVERIFIED_REASONS[verdict.status]);
   }
   if ((await labelInformationPartOf(zip)) !== null) {
     return refused('The package holds a Sensitivity Label Information part, which no signature covers');

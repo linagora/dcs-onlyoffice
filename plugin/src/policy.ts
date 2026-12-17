@@ -166,16 +166,18 @@ export async function signLabelAssertion(assertion: LabelAssertionFields, signin
 
 // The public keys, as PEM, with which the panel checks the label assertions
 // the policy service signs: its current signing key's first, then those of
-// the previous signing certificates it keeps. Keys of another algorithm,
-// which the panel could not check a binding with, are left out.
+// the previous signing certificates it keeps, of those whose certificates it
+// vouches for now. Keys of another algorithm, which the panel could not check
+// a binding with, are left out.
 export async function fetchLabelAssertionKeys(): Promise<string[]> {
   const body = await getJson(`${RELAY}/labels/assertion-keys`);
   const keys: unknown = typeof body === 'object' && body !== null && 'keys' in body ? body.keys : null;
-  const publicKeys = Array.isArray(keys) ? keys.map(es256PublicKeyOf).filter((publicKey) => publicKey !== null) : [];
-  if (publicKeys.length === 0) {
+  // None is an answer: the policy service publishes no key whose certificate
+  // status it does not know.
+  if (!Array.isArray(keys)) {
     throw new Error('Unexpected label assertion keys answer');
   }
-  return publicKeys;
+  return keys.map(es256PublicKeyOf).filter((publicKey) => publicKey !== null);
 }
 
 // The public key of an ES256 key the policy service publishes, null for

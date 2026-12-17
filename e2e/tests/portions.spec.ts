@@ -33,7 +33,7 @@ import {
   savedPortion,
   shownPortions,
 } from './support/portions.ts';
-import { demoRevocationList } from './support/signature.ts';
+import { demoRevocationList, staleDemoRevocationList } from './support/signature.ts';
 
 const DIFFUSION_RESTREINTE = 'DIFFUSION RESTREINTE';
 const SPECIAL_FRANCE = 'DIFFUSION RESTREINTE – SPÉCIAL FRANCE';
@@ -282,6 +282,20 @@ test('after a change of the key that signs bound labels, a portion sealed before
       await expect.poll(() => shownPortions(page)).toEqual([{ marking: SPECIAL_FRANCE, text: secret, notice }]);
     });
   }
+});
+
+// The label authority publishes no key whose certificate status no fresh
+// revocation list gives: the reader sees the warning of a binding it did not
+// sign, and the check against the envelope attributes still decides.
+test('a portion opens with a warning while no fresh revocation list gives the status of the certificate that signs bound labels', async ({ page }) => {
+  const secret = markedText('Fictional paragraph read while the list is past its next update');
+  const sealed = await documentWithPortion(page, { marking: SPECIAL_FRANCE, text: secret });
+
+  await withPolicySettings({ BINDING_REVOCATION_LISTS: await staleDemoRevocationList() }, async () => {
+    await openDocument(page, sealed.documentId);
+
+    await expect.poll(() => shownPortions(page)).toEqual([{ marking: SPECIAL_FRANCE, text: secret, notice: UNSIGNED }]);
+  });
 });
 
 // A panel holds the keys the label authority published when it opened: none

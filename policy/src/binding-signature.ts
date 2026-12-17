@@ -3,7 +3,7 @@ import type { Element } from '@xmldom/xmldom';
 import { type HashAlgorithm, type SignatureAlgorithm, SignedXml } from 'xml-crypto';
 import { escapeXml } from './adatp4774.ts';
 import { BINDING_NAMESPACE, DOCUMENT_BINDING_ID, packPartName, packUri, serializeDocumentBinding } from './adatp4778.ts';
-import { type DistrustReason, MAX_PATH_CERTIFICATES, type SignatureTrust } from './certification-paths.ts';
+import { type Distrust, distinguishedName, MAX_PATH_CERTIFICATES, type RevokedReason, type SignatureTrust, type StatusUnknownReason, type UntrustedReason } from './certification-paths.ts';
 import { childElements, childrenNamed, parseXml } from './xml.ts';
 
 const SIGNATURE_NAMESPACE = 'http://www.w3.org/2000/09/xmldsig#';
@@ -34,7 +34,6 @@ export type AlterationReason =
   | 'The binding is not well-formed XML'
   | 'The binding holds what its signature does not cover'
   | 'The signature does not hold'
-  | DistrustReason
   | 'Parts changed since signing'
   | 'Signed for another document'
   | 'The signature names no document'
@@ -42,11 +41,28 @@ export type AlterationReason =
   | 'The package has a base label but no document label binding'
   | 'The package holds several document label bindings, where ADatP-4778.2 allows one';
 
+// A certificate as the journal names it: its subject and its issuer, as
+// distinguished names, their most specific part first, and its serial
+// number in hexadecimal.
+export interface CertificateName {
+  subject: string;
+  issuer: string;
+  serialNumber: string;
+}
+
 // What verifying a document label binding finds: a signature that holds,
-// over parts unchanged since; one that no longer does, and why; or none.
+// over parts unchanged since, with a certificate the platform trusts; one
+// that no longer does, and why; one that holds with a certificate from which
+// no certification path that holds leads to a trust anchor, or that its
+// authority, or one above it, revoked; one whose certificate status is
+// unknown, which counts as not verified, with the certificate concerned; or
+// none.
 export type BindingVerification =
   | { status: 'valid' }
   | { status: 'altered'; reason: AlterationReason; changedParts: string[] }
+  | { status: 'untrusted'; reason: UntrustedReason }
+  | { status: 'revoked'; reason: RevokedReason }
+  | { status: 'certificate-status-unknown'; reason: StatusUnknownReason; certificate: CertificateName }
   | { status: 'unsigned' };
 
 // A key the label authority signs with, wherever it is kept, and the
@@ -255,12 +271,14 @@ export function signedDocumentBinding(
 // the certificates its KeyInfo holds, and that certificate be trusted at the
 // signing time its properties give, the others serving to build its
 // certification path. The package parts the signed Manifest
-// names are then digested again. A part among `bindable`, those the binding
+// names are digested again. A part among `bindable`, those the binding
 // would reference now, that the Manifest does not name counts as changed too:
 // it was added since signing, or an earlier signature left it out. A package
 // whose parts are unchanged is then checked against the document it is
 // served as: the one its signature names, and the latest signature the
-// portal stored for it.
+// portal stored for it. Only a package that matches its signature is then
+// checked for trust in the signing certificate: a package that no longer
+// matches reads as altered, whoever signed it.
 export function verifyDocumentBinding(
   bindingXml: string,
   parts: ReadonlyMap<string, Uint8Array>,
@@ -291,14 +309,6 @@ export function verifyDocumentBinding(
     return bindingAltered('The signature does not hold');
   }
   const properties = signedElement(verifier.getSignedReferences(), 'SignatureProperties');
-  const distrust = trust.distrustOf(
-    certificate,
-    carried.filter((other) => other !== certificate),
-    signingTimeOf(properties),
-  );
-  if (distrust !== null) {
-    return bindingAltered(distrust);
-  }
   const references = childrenNamed(manifest, SIGNATURE_NAMESPACE, 'Reference').map((reference) => {
     const uri = reference.getAttribute('URI') ?? '';
     return { reference, uri, name: packPartName(uri) };
@@ -325,11 +335,27 @@ export function verifyDocumentBinding(
   if (served.latestSignature !== null && signatureValueOf(signature) !== served.latestSignature) {
     return bindingAltered('Not the latest signed version');
   }
-  return { status: 'valid' };
+  const distrust = trust.distrustOf(
+    certificate,
+    carried.filter((other) => other !== certificate),
+    signingTimeOf(properties),
+  );
+  return distrust === null ? { status: 'valid' } : verificationOf(distrust);
 }
 
 export function bindingAltered(reason: AlterationReason): BindingVerification {
   return { status: 'altered', reason, changedParts: [] };
+}
+
+// What verifying a binding finds when its signature holds with a certificate
+// the platform does not trust.
+function verificationOf(distrust: Distrust): BindingVerification {
+  return distrust.status === 'certificate-status-unknown' ? { ...distrust, certificate: certificateNameOf(distrust.certificate) } : distrust;
+}
+
+// A certificate as the journal names it.
+export function certificateNameOf(certificate: X509Certificate): CertificateName {
+  return { subject: distinguishedName(certificate.subject), issuer: distinguishedName(certificate.issuer), serialNumber: certificate.serialNumber };
 }
 
 // Whether a signed binding holds the elements signedDocumentBinding writes and

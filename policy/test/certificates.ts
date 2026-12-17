@@ -234,10 +234,28 @@ export async function issuedFor(by: Authority, publicKey: string): Promise<strin
   return certificate.toString('pem');
 }
 
+// When a revocation list was issued and when the next is due.
+export interface ListDates {
+  thisUpdate?: Date;
+  nextUpdate?: Date;
+}
+
+// The dates of a list fresh at a time: issued the day before, its next
+// update four weeks after.
+export function freshAround(at: Date): Required<ListDates> {
+  return { thisUpdate: new Date(at.getTime() - DAY_MS), nextUpdate: new Date(at.getTime() + 28 * DAY_MS) };
+}
+
+// The dates of a list ten days past its next update on the tests' clock.
+export const STALE: Required<ListDates> = { thisUpdate: new Date(NOW.getTime() - 40 * DAY_MS), nextUpdate: new Date(NOW.getTime() - 10 * DAY_MS) };
+
+// A time the day after the lists fresh on the tests' clock are due again.
+export const PAST_NEXT_UPDATE = new Date(freshAround(NOW).nextUpdate.getTime() + DAY_MS);
+
 // A certificate revocation list the authority signs, made by OpenSSL's
 // certificate authority rather than by the library that the service reads
-// lists with.
-export async function revocationList(by: Authority, serialNumbers: string[]): Promise<string> {
+// lists with, fresh on the tests' clock unless the dates say otherwise.
+export async function revocationList(by: Authority, serialNumbers: string[], dates: ListDates = {}): Promise<string> {
   const directory = await mkdtemp(path.join(tmpdir(), 'revocation-list-'));
   try {
     await writeFile(path.join(directory, 'authority.key'), by.privateKey);
@@ -246,13 +264,46 @@ export async function revocationList(by: Authority, serialNumbers: string[]): Pr
     // expiry and the tests' clock as their revocation time.
     await writeFile(path.join(directory, 'index.txt'), serialNumbers.map((serialNumber) => `R\t491231235959Z\t260928090000Z\t${serialNumber}\tunknown\t/CN=Revoked\n`).join(''));
     await writeFile(path.join(directory, 'crlnumber'), '01\n');
-    await writeFile(path.join(directory, 'ca.cnf'), '[ ca ]\ndefault_ca = test\n[ test ]\ndatabase = index.txt\ncrlnumber = crlnumber\ndefault_md = sha256\ndefault_crl_days = 30\n');
-    execFileSync('openssl', ['ca', '-config', 'ca.cnf', '-gencrl', '-keyfile', 'authority.key', '-cert', 'authority.pem', '-out', 'list.pem'], {
-      cwd: directory,
-      stdio: 'pipe',
-    });
+    await writeFile(path.join(directory, 'ca.cnf'), '[ ca ]\ndefault_ca = test\n[ test ]\ndatabase = index.txt\ncrlnumber = crlnumber\ndefault_md = sha256\n');
+    const fresh = freshAround(NOW);
+    const thisUpdate = dates.thisUpdate ?? fresh.thisUpdate;
+    const nextUpdate = dates.nextUpdate ?? fresh.nextUpdate;
+    execFileSync(
+      'openssl',
+      ['ca', '-config', 'ca.cnf', '-gencrl', '-keyfile', 'authority.key', '-cert', 'authority.pem', '-crl_lastupdate', generalizedTime(thisUpdate), '-crl_nextupdate', generalizedTime(nextUpdate), '-out', 'list.pem'],
+      { cwd: directory, stdio: 'pipe' },
+    );
     return await readFile(path.join(directory, 'list.pem'), 'utf8');
   } finally {
     await rm(directory, { recursive: true, force: true });
   }
+}
+
+// A revocation list that OpenSSL would not write, revoking nothing: one
+// without a next update, or one whose issuing distribution point, marked
+// critical as RFC 5280 requires, says it covers only end-entity certificates.
+export async function unusualRevocationList(by: Authority, kind: 'without next update' | 'end entities only'): Promise<string> {
+  const { thisUpdate, nextUpdate } = freshAround(NOW);
+  const list = await x509.X509CrlGenerator.create({
+    issuer: by.certificate.subject,
+    thisUpdate,
+    ...(kind === 'without next update' ? {} : { nextUpdate }),
+    // IssuingDistributionPoint ::= SEQUENCE { onlyContainsUserCerts [1] BOOLEAN TRUE }
+    extensions: kind === 'end entities only' ? [new x509.Extension('2.5.29.28', true, Buffer.from('30038101ff', 'hex'))] : [],
+    signingAlgorithm: by.signingAlgorithm,
+    signingKey: by.keys.privateKey,
+  });
+  // The label that RFC 7468 gives a revocation list, as OpenSSL writes it.
+  return x509.PemConverter.encode(list.rawData, 'X509 CRL');
+}
+
+// The revocation lists of each authority, revoking nothing, fresh on the
+// tests' clock.
+export async function freshLists(...authorities: Authority[]): Promise<string> {
+  return (await Promise.all(authorities.map((by) => revocationList(by, [])))).join('');
+}
+
+// A time as OpenSSL reads it: YYYYMMDDHHMMSSZ.
+function generalizedTime(time: Date): string {
+  return time.toISOString().replace(/[-:T]|\.\d+/g, '');
 }

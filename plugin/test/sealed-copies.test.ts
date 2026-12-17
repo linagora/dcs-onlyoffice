@@ -333,4 +333,22 @@ describe('the reading of a sealed copy by the platform client, before it asks fo
     assert.deepEqual(await client.openCopy(sealedCopy()), { status: 'failed', reason: 'Nothing answers in a test', retry: true });
     assert.deepEqual(requests, ['/api/policy/labels/assertion-keys']);
   });
+
+  it('goes on to the key service when the policy service publishes no key of the label authority, as when it knows the status of none of their certificates', async () => {
+    globalThis.fetch = async (input) => {
+      const url = String(input instanceof Request ? input.url : input);
+      requests.push(url);
+      if (url === '/api/policy/labels/assertion-keys') {
+        return Response.json({ keys: [] });
+      }
+      throw new Error('Nothing answers in a test');
+    };
+    const client = new EnvelopeClient(PLATFORM);
+
+    // The binding stands unverified, so the copy is read on, and fails at the
+    // key service, which the tests do not reach.
+    const opening = await client.openCopy(sealedCopy());
+    assert.deepEqual(requests, ['/api/policy/labels/assertion-keys']);
+    assert.ok(opening.status === 'failed' && /rewrap/.test(opening.reason), `the copy is read on to the key service: ${JSON.stringify(opening)}`);
+  });
 });

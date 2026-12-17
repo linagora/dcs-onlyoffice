@@ -14,7 +14,9 @@ import {
   changedSinceSigning,
   demoAuthorityCertificate,
   demoRevocationList,
+  serialNumberOf,
   signatureMismatch,
+  staleDemoRevocationList,
   verifyBindingSignature,
 } from './support/signature.ts';
 import { uploadedDocumentId } from './support/uploads.ts';
@@ -212,7 +214,46 @@ test('a file signed with a certificate that its authority revoked is logged, whe
 
     await expect(pluginPanel(page).getByTestId('document-label-marking')).toHaveText(DIFFUSION_RESTREINTE);
     await expect
-      .poll(() => documentLogEntries(since, 'Stored file no longer matches its signature', documentId))
-      .toContainEqual(signatureMismatch('document-server', 'The signing certificate was revoked'));
+      .poll(() => documentLogEntries(since, 'Stored file signed with a revoked certificate', documentId))
+      .toContainEqual(expect.objectContaining({ servedTo: 'document-server', reason: 'The signing certificate was revoked' }));
+    expect(documentLogEntries(since, 'Stored file no longer matches its signature', documentId)).toEqual([]);
+  });
+});
+
+test('a file signed with a certificate the platform does not trust is logged, when it is served, with that reason, and still opens', async ({ page }) => {
+  const documentId = await uploadedSignedDocument(page);
+  // The key that signs document label bindings changes, on a deployment that
+  // configures no trust anchor and trusts the new key's certificate alone.
+  const settings = { ...(await newBindingKey()), BINDING_TRUST_ANCHORS: '', BINDING_REVOCATION_LISTS: '' };
+
+  await withPolicySettings(settings, async () => {
+    const since = new Date();
+    await openDocument(page, documentId);
+
+    await expect(pluginPanel(page).getByTestId('document-label-marking')).toHaveText(DIFFUSION_RESTREINTE);
+    await expect
+      .poll(() => documentLogEntries(since, 'Stored file signature not trusted', documentId))
+      .toContainEqual(expect.objectContaining({ servedTo: 'document-server', reason: 'The signing certificate is not trusted' }));
+    expect(documentLogEntries(since, 'Stored file no longer matches its signature', documentId)).toEqual([]);
+  });
+});
+
+test('a file whose certificate status no fresh revocation list gives is logged, when it is served, with the certificate and the reason, and still opens', async ({ page }) => {
+  const documentId = await uploadedSignedDocument(page);
+
+  // The demo authority's list is past its next update: the policy service
+  // starts all the same, and verifies no signature through that authority.
+  await withPolicySettings({ BINDING_REVOCATION_LISTS: await staleDemoRevocationList() }, async () => {
+    const since = new Date();
+    await openDocument(page, documentId);
+
+    await expect(pluginPanel(page).getByTestId('document-label-marking')).toHaveText(DIFFUSION_RESTREINTE);
+    await expect.poll(() => documentLogEntries(since, 'Stored file signature not verified for lack of certificate status', documentId)).toContainEqual(
+      expect.objectContaining({
+        servedTo: 'document-server',
+        reason: 'The revocation list that gives the certificate status is past its next update',
+        certificate: expect.objectContaining({ serialNumber: serialNumberOf(bindingCertificate()) }),
+      }),
+    );
   });
 });
