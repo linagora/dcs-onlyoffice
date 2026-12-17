@@ -1,5 +1,5 @@
 import { DEMO_ACCOUNTS, signedInPage } from './support/accounts.ts';
-import { deploymentSetting, newSigningKey, withPolicySettings, withUnreadableDirectory } from './support/deployment.ts';
+import { newSigningKey, signingCertificate, withPolicySettings, withUnreadableDirectory } from './support/deployment.ts';
 import { openDocument, openNewDocument } from './support/documents.ts';
 import { labelOfXml } from './support/docx.ts';
 import {
@@ -97,7 +97,7 @@ test('an inserted portion is stored as an envelope and read back in the panel', 
   // The label statement's format is one the OpenTDF manifest schema lists.
   expect(manifest.assertions.map(({ type, statementFormat }) => ({ type, statementFormat }))).toEqual([{ type: 'handling', statementFormat: 'xml-structured' }]);
   expect(labelOfXml(manifest.assertions[0]?.statementValue ?? '')).toEqual(portionLabel);
-  expect(await labelBindingOf(part.content, deploymentSetting('BINDING_SIGNING_CERTIFICATE'))).toEqual({
+  expect(await labelBindingOf(part.content, signingCertificate())).toEqual({
     header: { alg: 'ES256' },
     signedWith: true,
     coversAssertion: true,
@@ -220,7 +220,7 @@ test('an envelope whose label was bound again with a key it names does not open'
   const labelXml = await labelXmlOf(frame, 'DEMO-FR', 'DEMO-FR:2');
   const envelope = await envelopeWithLabelBoundByOwnKey(part.content, labelXml, 'naming the key');
   // Only the key is wrong: the binding covers the relabelled assertion.
-  expect(await labelBindingOf(envelope, deploymentSetting('BINDING_SIGNING_CERTIFICATE'))).toEqual({
+  expect(await labelBindingOf(envelope, signingCertificate())).toEqual({
     header: { alg: 'ES256', jwk: expect.any(Object) },
     signedWith: false,
     coversAssertion: true,
@@ -243,7 +243,7 @@ test('an envelope whose label was bound again with a key the label authority doe
   const frame = await pluginFrame(page);
   const labelXml = await labelXmlOf(frame, 'DEMO-FR', 'DEMO-FR:2/1.1');
   const envelope = await envelopeWithLabelBoundByOwnKey(sealed.envelope, labelXml, 'naming no key');
-  expect(await labelBindingOf(envelope, deploymentSetting('BINDING_SIGNING_CERTIFICATE'))).toEqual({
+  expect(await labelBindingOf(envelope, signingCertificate())).toEqual({
     header: { alg: 'ES256' },
     signedWith: false,
     coversAssertion: true,
@@ -266,7 +266,7 @@ test('after a change of signing key, a portion sealed before opens without a war
 }) => {
   const secret = markedText('Fictional paragraph sealed before a change of key');
   const sealed = await documentWithPortion(page, { marking: SPECIAL_FRANCE, text: secret });
-  const previous = deploymentSetting('BINDING_SIGNING_CERTIFICATE');
+  const previous = signingCertificate();
   const kept = await newSigningKey();
   const left = { ...kept, BINDING_PREVIOUS_CERTIFICATES: '' };
   const revoked = { ...kept, BINDING_REVOCATION_LISTS: await demoRevocationList(previous) };
@@ -344,7 +344,7 @@ test('a lower label that the label authority bound to an envelope refuses the po
   const envelope = await envelopeWithLabelBoundByAuthority(sealed.envelope, labelXml, async (assertion, signingInput) =>
     labelAuthoritySignature(frame, assertion, signingInput),
   );
-  expect(await labelBindingOf(envelope, deploymentSetting('BINDING_SIGNING_CERTIFICATE'))).toEqual({
+  expect(await labelBindingOf(envelope, signingCertificate())).toEqual({
     header: { alg: 'ES256' },
     signedWith: true,
     coversAssertion: true,
