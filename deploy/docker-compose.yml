@@ -59,6 +59,7 @@ services:
       ONLYOFFICE_JWT_SECRET: ${ONLYOFFICE_JWT_SECRET:?set ONLYOFFICE_JWT_SECRET in .env}
       DIRECTORY_ADMINISTRATION_SECRET: ${DIRECTORY_ADMINISTRATION_SECRET:?set DIRECTORY_ADMINISTRATION_SECRET in .env}
       BINDING_SIGNATURE_SECRET: ${BINDING_SIGNATURE_SECRET:?set BINDING_SIGNATURE_SECRET in .env}
+      POLICY_CLIENT_SECRET: ${POLICY_CLIENT_SECRET:?set POLICY_CLIENT_SECRET in .env}
       ONLYOFFICE_INTERNAL_URL: http://onlyoffice
       PORTAL_INTERNAL_URL: http://portal:3000
       DOCUMENTS_DIR: /data/documents
@@ -124,9 +125,11 @@ services:
       DIRECTORY_DB_USER: dcs_directory
       DIRECTORY_DB_PASSWORD: ${DIRECTORY_DB_PASSWORD:?set DIRECTORY_DB_PASSWORD in .env}
       DIRECTORY_SEED_DIR: /directory/seeds
-      # Every container of the stack reaches this service: only the portal,
-      # which holds these secrets, may change the clearance directory and have
-      # bindings signed.
+      # Every container of the stack reaches this service, which answers its
+      # clients only, the portal and the provisioning job: only the portal,
+      # which holds the other two secrets, may change the clearance directory
+      # and have bindings signed.
+      POLICY_CLIENT_SECRET: ${POLICY_CLIENT_SECRET:?set POLICY_CLIENT_SECRET in .env}
       DIRECTORY_ADMINISTRATION_SECRET: ${DIRECTORY_ADMINISTRATION_SECRET:?set DIRECTORY_ADMINISTRATION_SECRET in .env}
       BINDING_SIGNATURE_SECRET: ${BINDING_SIGNATURE_SECRET:?set BINDING_SIGNATURE_SECRET in .env}
       <<: *label-authority-token
@@ -189,6 +192,7 @@ services:
     command: ["node", "src/provision.ts"]
     environment:
       POLICY_URL: http://policy:3001
+      POLICY_CLIENT_SECRET: ${POLICY_CLIENT_SECRET:?set POLICY_CLIENT_SECRET in .env}
       OPENTDF_URL: http://opentdf:8080
       OIDC_ISSUER: ${OIDC_ISSUER:?set OIDC_ISSUER in .env}
       # OpenTDF makes this client an administrator (deploy/opentdf/start.sh).

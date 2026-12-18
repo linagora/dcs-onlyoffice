@@ -92,6 +92,7 @@ spec:
             {{- include "dcs.secretEnv" (dict "root" $root "env" "ONLYOFFICE_JWT_SECRET") | nindent 12 }}
             {{- include "dcs.secretEnv" (dict "root" $root "env" "DIRECTORY_ADMINISTRATION_SECRET") | nindent 12 }}
             {{- include "dcs.secretEnv" (dict "root" $root "env" "BINDING_SIGNATURE_SECRET") | nindent 12 }}
+            {{- include "dcs.secretEnv" (dict "root" $root "env" "POLICY_CLIENT_SECRET") | nindent 12 }}
             - name: ONLYOFFICE_INTERNAL_URL
               value: http://onlyoffice
             - name: PORTAL_INTERNAL_URL
