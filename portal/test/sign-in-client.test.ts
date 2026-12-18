@@ -8,8 +8,12 @@ import { after, before, describe, it } from 'node:test';
 import { promisify } from 'node:util';
 import type { TokenSettings } from '@dcs/pkcs11';
 import { fictionalAuthority, softHsmConfiguration, softHsmModule } from '@dcs/pkcs11/testing';
+import { fastifyCookie } from '@fastify/cookie';
+import { fastify } from 'fastify';
 import { calculateJwkThumbprint, jwtVerify } from 'jose';
 import { type ClientCredentials, OidcClient, type OidcSettings, type SignInResult } from '../src/auth/oidc.ts';
+import { registerAuth } from '../src/auth/routes.ts';
+import { SessionStore } from '../src/auth/sessions.ts';
 import { FakeProvider } from './fake-provider.ts';
 
 const run = promisify(execFile);
@@ -149,6 +153,48 @@ describe("The portal's sign-in client", () => {
       [[certificate.raw.toString('base64')], [nextCertificate.raw.toString('base64')]],
     );
     assert.deepEqual(certificateNamedBy(provider.tokenRequests[0]?.parameters.get('client_assertion') ?? '', client), [certificate.raw.toString('base64')]);
+  });
+
+  it("refuses an ID token that the provider's published keys do not verify", async () => {
+    const provider = await FakeProvider.forClient(CLIENT_ID);
+    provider.claims = STANDARD_CLAIMS;
+    provider.signsWithUnpublishedKey = true;
+
+    await assert.rejects(signIn(clientFacing(provider), provider));
+  });
+
+  // The portal's sign-in routes, before its own handling of errors: the
+  // callback answers a sign-in that the client refuses.
+  it('asks the person to sign in again when the ID token does not verify', async () => {
+    const provider = await FakeProvider.forClient(CLIENT_ID);
+    provider.claims = STANDARD_CLAIMS;
+    provider.signsWithUnpublishedKey = true;
+    const app = fastify();
+    try {
+      await app.register(fastifyCookie);
+      registerAuth(app, { oidc: clientFacing(provider), sessions: new SessionStore(60_000), portalPublicUrl: 'https://portail.fictional.test' });
+
+      const login = await app.inject({ method: 'GET', url: '/auth/login' });
+      const callback = provider.authorize(new URL(String(login.headers.location)));
+      const answer = await app.inject({ method: 'GET', url: `${callback.pathname}${callback.search}` });
+
+      assert.equal(answer.statusCode, 400);
+      assert.match(String(answer.headers['content-type']), /^text\/html/);
+      assert.match(answer.body, /Sign-in failed/);
+      assert.match(answer.body, /Please sign in again\./);
+    } finally {
+      await app.close();
+    }
+  });
+
+  it('takes the person from the ID token, without asking for UserInfo', async () => {
+    const provider = await FakeProvider.forClient(CLIENT_ID);
+    provider.claims = STANDARD_CLAIMS;
+
+    const { user } = await signIn(clientFacing(provider), provider);
+
+    assert.deepEqual(user, ALICE);
+    assert.equal(provider.userInfoRequests, 0);
   });
 
   it('signs in with a shared secret when its settings give one, and publishes no key then', async () => {

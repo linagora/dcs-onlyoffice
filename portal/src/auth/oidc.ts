@@ -53,6 +53,9 @@ export interface SignInResult {
   tokens: SessionTokens;
 }
 
+// The portal's sign-in client. It checks the signature of every ID token
+// against the keys the provider publishes, rather than trusting TLS alone,
+// and takes the person from the ID token, never from UserInfo.
 export class OidcClient {
   readonly #settings: OidcSettings;
   readonly #clientAuth: client.ClientAuth;
@@ -104,10 +107,8 @@ export class OidcClient {
     if (idClaims === undefined) {
       throw new Error('The IdP returned no ID token');
     }
-    const userInfo = await client.fetchUserInfo(configuration, tokens.access_token, idClaims.sub);
-    const claims: Record<string, unknown> = { ...idClaims, ...userInfo };
     return {
-      user: toUserIdentity(idClaims.sub, claims, this.#settings.administratorsGroup),
+      user: toUserIdentity(idClaims.sub, idClaims, this.#settings.administratorsGroup),
       tokens: {
         accessToken: tokens.access_token,
         refreshToken: tokens.refresh_token ?? null,
@@ -143,13 +144,10 @@ export class OidcClient {
   // portal can start before the IdP is reachable.
   async #getConfiguration(): Promise<client.Configuration> {
     if (this.#configuration === null) {
-      const discovery = client.discovery(
-        new URL(this.#settings.issuer),
-        this.#settings.clientId,
-        undefined,
-        this.#clientAuth,
-        this.#fetch === null ? undefined : { [client.customFetch]: this.#fetch },
-      );
+      const discovery = client.discovery(new URL(this.#settings.issuer), this.#settings.clientId, undefined, this.#clientAuth, {
+        execute: [client.enableNonRepudiationChecks],
+        ...(this.#fetch === null ? {} : { [client.customFetch]: this.#fetch }),
+      });
       discovery.catch(() => {
         this.#configuration = null;
       });
