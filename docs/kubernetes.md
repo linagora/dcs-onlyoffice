@@ -12,11 +12,11 @@ The Helm chart [`deploy/helm/dcs`](../deploy/helm/dcs) runs the [hosted mode](ho
 
 ## Secret
 
-The chart creates no secret. `existingSecret` names a Secret of the release's namespace that holds the stack's secrets under their names in `deploy/.env`, which `deploy/scripts/init-env.sh` generates: `ONLYOFFICE_JWT_SECRET`, `OIDC_CLIENT_SECRET`, `OPENTDF_PROVISIONER_CLIENT_SECRET`, `OPENTDF_DB_PASSWORD`, `OPENTDF_PLATFORM_DB_PASSWORD`, `OPENTDF_KAS_ROOT_KEY`, `DIRECTORY_DB_PASSWORD`, `DIRECTORY_READER_PASSWORD`, `JOURNAL_DB_PASSWORD`, `DIRECTORY_ADMINISTRATION_SECRET`, `BINDING_SIGNATURE_SECRET`, `PKCS11_PIN`, `PKCS11_SO_PIN` and, optionally, `BINDING_SIGNING_CERTIFICATE`, `BOUND_LABEL_SIGNING_CERTIFICATE`, `BINDING_AUTHORITY_KEY`, `BINDING_TRUST_ANCHORS` and `BINDING_PREVIOUS_CERTIFICATES`, the previous certificates of the key that signs bound labels. For instance, on a workstation, with the provider's client secrets set in `deploy/.env`:
+The chart creates no secret. `existingSecret` names a Secret of the release's namespace that holds the stack's secrets under their names in `deploy/.env`, which `deploy/scripts/init-env.sh` generates: `ONLYOFFICE_JWT_SECRET`, `OIDC_CLIENT_SECRET`, `OPENTDF_PROVISIONER_CLIENT_SECRET`, `OPENTDF_DB_PASSWORD`, `OPENTDF_PLATFORM_DB_PASSWORD`, `OPENTDF_KAS_ROOT_KEY`, `DIRECTORY_DB_PASSWORD`, `DIRECTORY_READER_PASSWORD`, `JOURNAL_DB_PASSWORD`, `DIRECTORY_ADMINISTRATION_SECRET`, `BINDING_SIGNATURE_SECRET`, `POLICY_CLIENT_SECRET`, `PKCS11_PIN`, `PKCS11_SO_PIN` and, optionally, `BINDING_SIGNING_CERTIFICATE`, `BOUND_LABEL_SIGNING_CERTIFICATE`, `BINDING_AUTHORITY_KEY`, `BINDING_TRUST_ANCHORS` and `BINDING_PREVIOUS_CERTIFICATES`, the previous certificates of the key that signs bound labels. For instance, on a workstation, with the provider's client secrets set in `deploy/.env`:
 
 ```sh
 deploy/scripts/init-env.sh
-grep -E '^(ONLYOFFICE_JWT_SECRET|OIDC_CLIENT_SECRET|OPENTDF_PROVISIONER_CLIENT_SECRET|OPENTDF_DB_PASSWORD|OPENTDF_PLATFORM_DB_PASSWORD|OPENTDF_KAS_ROOT_KEY|DIRECTORY_DB_PASSWORD|DIRECTORY_READER_PASSWORD|JOURNAL_DB_PASSWORD|DIRECTORY_ADMINISTRATION_SECRET|BINDING_SIGNATURE_SECRET|PKCS11_PIN|PKCS11_SO_PIN|BINDING_SIGNING_CERTIFICATE|BOUND_LABEL_SIGNING_CERTIFICATE|BINDING_AUTHORITY_KEY|BINDING_TRUST_ANCHORS|BINDING_PREVIOUS_CERTIFICATES)=' deploy/.env |
+grep -E '^(ONLYOFFICE_JWT_SECRET|OIDC_CLIENT_SECRET|OPENTDF_PROVISIONER_CLIENT_SECRET|OPENTDF_DB_PASSWORD|OPENTDF_PLATFORM_DB_PASSWORD|OPENTDF_KAS_ROOT_KEY|DIRECTORY_DB_PASSWORD|DIRECTORY_READER_PASSWORD|JOURNAL_DB_PASSWORD|DIRECTORY_ADMINISTRATION_SECRET|BINDING_SIGNATURE_SECRET|POLICY_CLIENT_SECRET|PKCS11_PIN|PKCS11_SO_PIN|BINDING_SIGNING_CERTIFICATE|BOUND_LABEL_SIGNING_CERTIFICATE|BINDING_AUTHORITY_KEY|BINDING_TRUST_ANCHORS|BINDING_PREVIOUS_CERTIFICATES)=' deploy/.env |
   kubectl create secret generic dcs-stack --namespace dcs --from-env-file=/dev/stdin
 ```
 
@@ -110,6 +110,8 @@ From a version that checked no certificate status, set `policy.revocationLists` 
 From a version whose token held a single EC P-256 key, which signed document label bindings and bound labels alike, the init container stops, since the key that signs document label bindings must be an EC P-384 key, and its log gives that key's certificate. Add the certificate to `BINDING_PREVIOUS_CERTIFICATES`, set `policy.labelAuthorityToken.keyLabel` to a label the token does not hold yet, empty `BINDING_SIGNING_CERTIFICATE`, and run `helm upgrade`: the token generates the two keys, and the portions sealed before still open without a warning.
 
 From a version whose token's volume asked for 64Mi, the chart now asks for 1Gi, since a block storage driver refuses a claim below its minimum size. A storage class that cannot expand volumes refuses the larger claim, and `helm upgrade` stops: keep the volume's size with `--set policy.labelAuthorityToken.storage.size=64Mi`.
+
+From a version whose Secret holds no `POLICY_CLIENT_SECRET`, add it before running `helm upgrade`, for instance with `init-env.sh` run again on the `deploy/.env` that the Secret came from, which adds it: the policy service, the portal and the provisioning job do not start without it, and the policy service answers no call without it ([SECURITY.md](../SECURITY.md#who-may-call-the-policy-service)).
 
 ## Reset
 
