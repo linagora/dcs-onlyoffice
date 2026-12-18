@@ -14,9 +14,11 @@ export interface AssertionRefusal {
 
 export interface LabelAssertionOptions {
   signer: KeySigner;
-  // The label authority's previous signing certificates that the deployment's
-  // trust keeps, in their order.
-  previousCertificates: readonly X509Certificate[];
+  // The certificates of the keys that sign bound labels with which readers
+  // may check bindings now: the signer's first, then the previous ones that
+  // the deployment's trust keeps, in their order, each while its
+  // certification path holds and its certificate status is known.
+  vouchedCertificates: () => readonly X509Certificate[];
   // Why the caller may not have the label of that ADatP-4774 XML bound to an
   // envelope, null when they may.
   refusalOf: (request: FastifyRequest, labelXml: string) => Promise<AssertionRefusal | null>;
@@ -57,14 +59,16 @@ const HASH_BYTES = 32;
 // text, only the hash of the assertion and the aggregate hash after it.
 export function registerLabelAssertions(app: FastifyInstance, options: LabelAssertionOptions): void {
   const signer = es256Signer(options.signer);
-  const certificates = [new X509Certificate(options.signer.certificate), ...options.previousCertificates];
-  const keys = certificates.map((certificate) => ({ alg: 'ES256', publicKey: certificate.publicKey.export({ type: 'spki', format: 'pem' }).toString() }));
 
   // The keys with which a reader checks the label assertions the service
   // signs: its signing certificate's first, then those of the previous
   // signing certificates it keeps, with which it signed the bindings of
-  // portions sealed before a change of key.
-  app.get('/labels/assertion-keys', async () => ({ keys }));
+  // portions sealed before a change of key; none whose certificate status is
+  // unknown, so that readers warn about what it signed, and possibly no key
+  // at all.
+  app.get('/labels/assertion-keys', async () => ({
+    keys: options.vouchedCertificates().map((certificate) => ({ alg: 'ES256', publicKey: certificate.publicKey.export({ type: 'spki', format: 'pem' }).toString() })),
+  }));
 
   app.post('/labels/assertion-signature', async (request, reply) => {
     const body = readSignatureRequest(request.body);

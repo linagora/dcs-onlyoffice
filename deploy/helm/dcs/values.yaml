@@ -86,7 +86,13 @@ policy:
   # A label mapping file inside the image, for instance
   # /repo/deploy/spif/demo-fr.label-mapping.json; empty: none.
   labelMappingFile: ""
+  # The binding revocation lists, as base64-encoded PEM, which may hold
+  # several: every certificate on a certification path below its anchor needs
+  # the list of the authority that issued it, fresh until its next update, or
+  # the policy service verifies no signature through it. statusMaxAgeHours
+  # sets how many hours old a list may be besides; empty: none.
   revocationLists: ""
+  statusMaxAgeHours: ""
   # The label authority's token, which keeps its two keys and their
   # certificates (ADR 0012, ADR 0013): the EC P-384 key that signs document
   # label bindings, and the EC P-256 key that signs bound labels. With no

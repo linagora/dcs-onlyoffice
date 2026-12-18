@@ -48,18 +48,46 @@ const PROCESSED_EXTENSIONS: ReadonlySet<string> = new Set([
   id_pe_subjectInfoAccess,
 ]);
 
-// Why the certificate a binding signature was made with is not trusted: no
-// certification path leads from it to a trust anchor (RFC 5280, section 6),
-// or none whose certificates all hold.
-export type DistrustReason =
+// Why no certification path that holds leads from the certificate a binding
+// signature was made with to a trust anchor (RFC 5280, section 6).
+export type UntrustedReason =
   | 'The signing certificate is not trusted'
-  | 'The signing certificate was revoked'
   | "The signature was made outside its certificate's validity"
   | 'The signing certificate may not sign'
-  | 'An authority on the certification path was revoked'
   | 'The signature was made outside the validity of an authority on the certification path'
   | 'An authority on the certification path may not issue certificates'
   | 'A certificate on the certification path holds an unsupported critical extension';
+
+// Which certificate on a certification path its issuer revoked.
+export type RevokedReason = 'The signing certificate was revoked' | 'An authority on the certification path was revoked';
+
+// Why the status of a certificate on a certification path is unknown: no
+// source gives it, or none fresh enough.
+export type StatusUnknownReason =
+  | 'No revocation list gives the certificate status'
+  | 'The revocation list that gives the certificate status is not yet valid'
+  | 'The revocation list that gives the certificate status is past its next update'
+  | 'The revocation list that gives the certificate status is older than the maximum age';
+
+// Why the certificate a binding signature was made with is not trusted: no
+// certification path that holds leads from it to a trust anchor; or its
+// issuer, or that of an authority above it, revoked a certificate on the
+// path; or the status of a certificate on the path is unknown, which counts
+// as not verified.
+export type Distrust =
+  | { status: 'untrusted'; reason: UntrustedReason }
+  | { status: 'revoked'; reason: RevokedReason }
+  | { status: 'certificate-status-unknown'; reason: StatusUnknownReason; certificate: X509Certificate };
+
+// What a source of certificate status says of a certificate that `issuer`
+// issued, at a time: good, revoked, or unknown and why.
+export type CertificateStatus = { status: 'good' } | { status: 'revoked' } | { status: 'unknown'; reason: StatusUnknownReason };
+
+// The certificate status that one source gives, behind one interface
+// whatever the source: revocation lists given by hand, for one.
+export interface CertificateStatuses {
+  statusOf(certificate: X509Certificate, issuer: X509Certificate, at: Date): CertificateStatus;
+}
 
 // What binding signatures are trusted by, behind one interface whatever
 // gives the trust anchors.
@@ -68,12 +96,7 @@ export interface SignatureTrust {
   // null when it is. The signature carries the `carried` certificates
   // besides, from which a certification path is built. A signature that
   // gives no signing time is made outside every validity.
-  distrustOf(certificate: X509Certificate, carried: readonly X509Certificate[], signingTime: Date | null): DistrustReason | null;
-}
-
-// What says whether an authority revoked a certificate it issued.
-export interface Revocations {
-  revokes(certificate: X509Certificate, issuer: X509Certificate): boolean;
+  distrustOf(certificate: X509Certificate, carried: readonly X509Certificate[], signingTime: Date | null): Distrust | null;
 }
 
 // A path from a certificate up to and excluding a trust anchor, and that
@@ -84,8 +107,21 @@ export interface CertificationPath {
 }
 
 // A certification path that holds; or why none holds, as the first path
-// built says, or that none leads to a trust anchor.
-export type Validation = { ok: true; path: CertificationPath } | { ok: false; reason: DistrustReason };
+// built says, or that none leads to a trust anchor; with the path that holds
+// but for a certificate status unknown.
+export type Validation =
+  | { ok: true; path: CertificationPath }
+  | { ok: false; distrust: Exclude<Distrust, { status: 'certificate-status-unknown' }> }
+  | { ok: false; distrust: Extract<Distrust, { status: 'certificate-status-unknown' }>; statusUnknownOn: CertificationPath };
+
+export const NO_PATH: Extract<Distrust, { status: 'untrusted' }> = { status: 'untrusted', reason: 'The signing certificate is not trusted' };
+
+// A name of a certificate as Node gives it, one part a line, most general
+// first, escaped as RFC 2253 asks, written in a string, its most specific
+// part first (ADatP-4774 Appendix 1, Table 9).
+export function distinguishedName(lines: string): string {
+  return lines.split('\n').reverse().join(', ');
+}
 
 // The trust that certification paths to a set of trust anchors give a
 // signature, through the certificates it carries and the `kept` ones.
@@ -94,9 +130,9 @@ export function signatureTrust(paths: CertificationPaths, kept: readonly X509Cer
     distrustOf: (certificate, carried, signingTime) => {
       const validated = paths.validated(certificate, [...carried, ...kept], signingTime);
       if (!validated.ok) {
-        return validated.reason;
+        return validated.distrust;
       }
-      return signingTime === null ? "The signature was made outside its certificate's validity" : null;
+      return signingTime === null ? { status: 'untrusted', reason: "The signature was made outside its certificate's validity" } : null;
     },
   };
 }
@@ -104,36 +140,45 @@ export function signatureTrust(paths: CertificationPaths, kept: readonly X509Cer
 // RFC 5280 path validation from a set of trust anchors: each certificate of
 // a path, up to and excluding the anchor, is issued by the next, as its
 // issuer's name and the signature over it say, the last by the anchor; it
-// marks critical only extensions the validation processes, is valid at the
-// time asked, and no revocation list its issuer signed revokes it. Each
-// certificate above the signing certificate has basic constraints that make
-// it an authority, a key usage that lets it sign certificates if it has one,
-// and a path length constraint, if any, that the certificates below it keep
-// to. The signing certificate's key usage, if it has one, lets it sign. A
-// trust anchor is trusted as configured: its own validity and extensions are
-// not checked (RFC 5280, section 6.1.1). Name constraints are not applied,
-// nor certificate policies and extended key usage checked.
+// marks critical only extensions the validation processes, and is valid at
+// the time asked. Each certificate above the signing certificate has basic
+// constraints that make it an authority, a key usage that lets it sign
+// certificates if it has one, and a path length constraint, if any, that the
+// certificates below it keep to. The signing certificate's key usage, if it
+// has one, lets it sign. The status of each certificate below the anchor is
+// then asked of the statuses, as the clock gives the time: one that its
+// issuer revoked fails the path; so does one whose status is unknown, since
+// certificate status fails closed. A trust anchor is trusted as configured:
+// its own validity, extensions and status are not checked (RFC 5280,
+// section 6.1.1). Name constraints are not applied, nor certificate policies
+// and extended key usage checked.
 export class CertificationPaths {
   readonly #anchors: readonly X509Certificate[];
-  readonly #revocations: Revocations;
+  readonly #statuses: CertificateStatuses;
+  readonly #now: () => Date;
 
-  constructor(anchors: readonly X509Certificate[], revocations: Revocations) {
+  constructor(anchors: readonly X509Certificate[], statuses: CertificateStatuses, now: () => Date) {
     this.#anchors = anchors;
-    this.#revocations = revocations;
+    this.#statuses = statuses;
+    this.#now = now;
   }
 
   // The certification path of `certificate` through the `pool` of other
   // certificates, at `at`, whatever their validity when null.
   validated(certificate: X509Certificate, pool: readonly X509Certificate[], at: Date | null): Validation {
-    let failure: DistrustReason | null = null;
+    let failure: { distrust: Distrust; path: CertificationPath } | null = null;
     for (const path of this.#pathsFrom(certificate, pool)) {
-      const reason = this.#flawOf(path, at);
-      if (reason === null) {
+      const distrust = this.#flawOf(path, at);
+      if (distrust === null) {
         return { ok: true, path };
       }
-      failure ??= reason;
+      failure ??= { distrust, path };
     }
-    return { ok: false, reason: failure ?? 'The signing certificate is not trusted' };
+    if (failure === null) {
+      return { ok: false, distrust: NO_PATH };
+    }
+    const { distrust, path } = failure;
+    return distrust.status === 'certificate-status-unknown' ? { ok: false, distrust, statusUnknownOn: path } : { ok: false, distrust };
   }
 
   // Each path from `certificate` to a trust anchor through the `pool`, as
@@ -172,33 +217,40 @@ export class CertificationPaths {
 
   // What fails on a path, null when nothing does: an extension it does not
   // process, the authorities' right to issue certificates, the signing
-  // certificate's to sign, revocation, then validity.
-  #flawOf({ certificates, anchor }: CertificationPath, at: Date | null): DistrustReason | null {
+  // certificate's to sign, revocation, validity, then a status unknown, the
+  // signing certificate's before those of the authorities.
+  #flawOf({ certificates, anchor }: CertificationPath, at: Date | null): Distrust | null {
     const [signer, ...authorities] = certificates;
     if (signer === undefined) {
-      return 'The signing certificate is not trusted';
+      return NO_PATH;
     }
     if (certificates.some(holdsUnprocessedCriticalExtension)) {
-      return 'A certificate on the certification path holds an unsupported critical extension';
+      return { status: 'untrusted', reason: 'A certificate on the certification path holds an unsupported critical extension' };
     }
     if (authorities.some((authority, index) => !mayIssueCertificates(authority, authorities.slice(0, index)))) {
-      return 'An authority on the certification path may not issue certificates';
+      return { status: 'untrusted', reason: 'An authority on the certification path may not issue certificates' };
     }
     if (!maySign(signer)) {
-      return 'The signing certificate may not sign';
+      return { status: 'untrusted', reason: 'The signing certificate may not sign' };
     }
-    const issuers = [...authorities, anchor];
-    if (this.#revocations.revokes(signer, issuers[0] ?? anchor)) {
-      return 'The signing certificate was revoked';
+    const now = this.#now();
+    const statuses = certificates.map((certificate, index) => ({ certificate, said: this.#statuses.statusOf(certificate, certificates[index + 1] ?? anchor, now) }));
+    if (statuses[0]?.said.status === 'revoked') {
+      return { status: 'revoked', reason: 'The signing certificate was revoked' };
     }
-    if (authorities.some((authority, index) => this.#revocations.revokes(authority, issuers[index + 1] ?? anchor))) {
-      return 'An authority on the certification path was revoked';
+    if (statuses.some(({ said }) => said.status === 'revoked')) {
+      return { status: 'revoked', reason: 'An authority on the certification path was revoked' };
     }
     if (at !== null && isOutsideValidity(signer, at)) {
-      return "The signature was made outside its certificate's validity";
+      return { status: 'untrusted', reason: "The signature was made outside its certificate's validity" };
     }
     if (at !== null && authorities.some((authority) => isOutsideValidity(authority, at))) {
-      return 'The signature was made outside the validity of an authority on the certification path';
+      return { status: 'untrusted', reason: 'The signature was made outside the validity of an authority on the certification path' };
+    }
+    for (const { certificate, said } of statuses) {
+      if (said.status === 'unknown') {
+        return { status: 'certificate-status-unknown', reason: said.reason, certificate };
+      }
     }
     return null;
   }

@@ -34,23 +34,40 @@ export function demoAuthorityCertificate(): string {
   return Buffer.from(deploymentSetting('BINDING_TRUST_ANCHORS'), 'base64').toString('utf8');
 }
 
+const DAY_MS = 24 * 60 * 60 * 1000;
+
 // A certificate revocation list of the demo authority that revokes a
 // certificate given as base64-encoded PEM, as deploy/.env would hold it:
-// made with OpenSSL's certificate authority, as an operator could.
+// made with OpenSSL's certificate authority, as an operator could, and fresh
+// thirty days.
 export async function demoRevocationList(revokedCertificate: string): Promise<string> {
+  return demoAuthorityList([serialNumberOf(revokedCertificate)], ['-crldays', '30']);
+}
+
+// A revocation list of the demo authority that revokes nothing and is past
+// its next update, as one is when the authority stops issuing them: issued
+// forty days ago, due ten days ago.
+export async function staleDemoRevocationList(): Promise<string> {
+  const now = Date.now();
+  return demoAuthorityList([], ['-crl_lastupdate', generalizedTime(new Date(now - 40 * DAY_MS)), '-crl_nextupdate', generalizedTime(new Date(now - 10 * DAY_MS))]);
+}
+
+// A list of the demo authority that revokes the certificates of these serial
+// numbers, dated by the options of OpenSSL's certificate authority given, as
+// base64-encoded PEM.
+async function demoAuthorityList(serialNumbers: string[], dateOptions: string[]): Promise<string> {
   const directory = await mkdtemp(path.join(tmpdir(), 'revocation-list-'));
   try {
     const file = (name: string): string => path.join(directory, name);
     await writeFile(file('authority.key'), Buffer.from(deploymentSetting('BINDING_AUTHORITY_KEY'), 'base64'), { mode: 0o600 });
     await writeFile(file('authority.pem'), demoAuthorityCertificate());
-    await writeFile(file('revoked.pem'), Buffer.from(revokedCertificate, 'base64'));
-    const serialNumber = execFileSync('openssl', ['x509', '-in', file('revoked.pem'), '-noout', '-serial'], { encoding: 'utf8' }).trim().replace(/^serial=/, '');
-    // The authority's database holds the revoked certificate alone, with a
+    // The authority's database holds the revoked certificates alone, with a
     // far expiry.
-    await writeFile(file('index.txt'), `R\t491231235959Z\t${databaseTime(new Date())}\t${serialNumber}\tunknown\t/CN=Revoked\n`);
+    const revokedAt = databaseTime(new Date());
+    await writeFile(file('index.txt'), serialNumbers.map((serialNumber) => `R\t491231235959Z\t${revokedAt}\t${serialNumber}\tunknown\t/CN=Revoked\n`).join(''));
     await writeFile(file('crlnumber'), '01\n');
-    await writeFile(file('ca.cnf'), '[ ca ]\ndefault_ca = demo\n[ demo ]\ndatabase = index.txt\ncrlnumber = crlnumber\ndefault_md = sha256\ndefault_crl_days = 30\n');
-    execFileSync('openssl', ['ca', '-config', 'ca.cnf', '-gencrl', '-keyfile', 'authority.key', '-cert', 'authority.pem', '-out', 'list.pem'], {
+    await writeFile(file('ca.cnf'), '[ ca ]\ndefault_ca = demo\n[ demo ]\ndatabase = index.txt\ncrlnumber = crlnumber\ndefault_md = sha256\n');
+    execFileSync('openssl', ['ca', '-config', 'ca.cnf', '-gencrl', '-keyfile', 'authority.key', '-cert', 'authority.pem', ...dateOptions, '-out', 'list.pem'], {
       cwd: directory,
       stdio: 'pipe',
     });
@@ -63,6 +80,20 @@ export async function demoRevocationList(revokedCertificate: string): Promise<st
 // A time as OpenSSL's certificate database writes it: YYMMDDHHMMSSZ.
 function databaseTime(time: Date): string {
   return time.toISOString().replace(/^\d\d|[-:T]|\.\d+/g, '');
+}
+
+// A time as OpenSSL's certificate authority reads a list's dates:
+// YYYYMMDDHHMMSSZ.
+function generalizedTime(time: Date): string {
+  return time.toISOString().replace(/[-:T]|\.\d+/g, '');
+}
+
+// The serial number of a certificate given as base64-encoded PEM, as OpenSSL
+// reads it, in upper-case hexadecimal.
+export function serialNumberOf(certificate: string): string {
+  return execFileSync('openssl', ['x509', '-noout', '-serial'], { input: Buffer.from(certificate, 'base64'), encoding: 'utf8' })
+    .trim()
+    .replace(/^serial=/, '');
 }
 
 // The body of a certificate given as base64-encoded PEM, as a signature's

@@ -51,6 +51,14 @@ if (directoryHost !== '') {
   }
 }
 
+// A revocation list is trusted up to its next update and, when
+// BINDING_STATUS_MAX_AGE_HOURS is set, no longer than that after it was
+// issued.
+const statusMaxAgeHours = process.env.BINDING_STATUS_MAX_AGE_HOURS ?? '';
+if (statusMaxAgeHours !== '' && !(Number(statusMaxAgeHours) > 0)) {
+  throw new Error('BINDING_STATUS_MAX_AGE_HOURS must be a positive number of hours, or empty for no maximum age');
+}
+
 // The service signs document label bindings and bound labels with the label
 // authority's two keys, which a PKCS#11 token keeps with their certificates,
 // never a setting (ADR 0012, ADR 0013). Without the token's library, or the
@@ -74,6 +82,7 @@ if (pkcs11Module !== '' && signatureSecret !== '') {
     trustAnchors: decodedPem(process.env.BINDING_TRUST_ANCHORS ?? ''),
     revocationLists: decodedPem(process.env.BINDING_REVOCATION_LISTS ?? ''),
     previousCertificates: decodedPem(process.env.BINDING_PREVIOUS_CERTIFICATES ?? ''),
+    statusMaxAgeMs: statusMaxAgeHours === '' ? null : Number(statusMaxAgeHours) * 60 * 60 * 1000,
   };
 }
 

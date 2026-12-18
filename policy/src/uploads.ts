@@ -212,8 +212,13 @@ async function signatureStatus(zip: JSZip, labels: PackageLabels, options: Uploa
     return 'absent';
   }
   const verdict = await bindingVerdict(zip, labels, options.trust);
+  if (verdict.status === 'unsigned' || verdict.status === 'unlabelled') {
+    return 'absent';
+  }
+  // A signature that holds with a certificate the platform does not trust,
+  // or whose status is unknown, does not match the platform's either.
   if (verdict.status !== 'valid') {
-    return verdict.status === 'altered' ? 'not-matched' : 'absent';
+    return 'not-matched';
   }
   const signed = boundLabelOf(labels, options);
   const computed = options.documentLabelOf(labels.baseCode, labels.portionCodes, null);

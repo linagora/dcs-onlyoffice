@@ -6,7 +6,22 @@ import { DOMParser } from '@xmldom/xmldom';
 import type { FastifyInstance } from 'fastify';
 import JSZip from 'jszip';
 import { buildPolicyServer } from '../src/server.ts';
-import { type Authority, authority, bindingSigner, DAY_MS, type Issuance, intermediate, issued, NOW, revocationList, type Signer } from './certificates.ts';
+import {
+  type Authority,
+  authority,
+  bindingSigner,
+  DAY_MS,
+  freshLists,
+  type Issuance,
+  intermediate,
+  issued,
+  NOW,
+  PAST_NEXT_UPDATE,
+  revocationList,
+  STALE,
+  type Signer,
+  unusualRevocationList,
+} from './certificates.ts';
 
 const DEMO_SPIFS = path.join(import.meta.dirname, '..', '..', 'deploy', 'spif');
 const TEMPLATE = path.join(import.meta.dirname, '..', '..', 'deploy', 'demo', 'documents', 'exercise-northwind.docx');
@@ -17,6 +32,25 @@ const DIFFUSION_RESTREINTE = 'DEMO-FR:2';
 const SIGNATURE_NAMESPACE = 'http://www.w3.org/2000/09/xmldsig#';
 const ECDSA_SHA256 = 'http://www.w3.org/2001/04/xmldsig-more#ecdsa-sha256';
 const ECDSA_SHA384 = 'http://www.w3.org/2001/04/xmldsig-more#ecdsa-sha384';
+const DEMO_AUTHORITY = 'CN=Fictional demo signing authority';
+
+// A certificate as the journal names it.
+interface CertificateName {
+  subject: string;
+  issuer: string;
+  serialNumber: string;
+}
+
+// The certificate of a binding signer or of an intermediate authority that
+// the tests issue, under the serial number its name ends with.
+function signerNamed(serialNumber: string, issuer: string): CertificateName {
+  return { subject: `CN=Fictional binding signer ${serialNumber}`, issuer, serialNumber };
+}
+
+function intermediateNamed(serialNumber: string, issuer: string): CertificateName {
+  return { subject: `CN=Fictional intermediate authority ${serialNumber}`, issuer, serialNumber };
+}
+
 // The template labelled DIFFUSION RESTREINTE, as the policy service signed
 // and stored it with an EC P-256 key before it signed with ecdsa-sha384, and
 // the certificate of the authority that certified that key.
@@ -28,21 +62,25 @@ describe('the trust in a binding signature', () => {
   let other: Authority;
   // The P-256 key that signs bound labels, which the demo authority issued.
   let boundLabelSigner: Signer;
+  // The demo authority's revocation list, which revokes nothing and is fresh
+  // on the tests' clock.
+  let demoList: string;
 
   before(async () => {
     demo = await authority('Fictional demo signing authority');
     other = await authority('Fictional other authority');
     boundLabelSigner = await issued(demo, '0b01');
+    demoList = await freshLists(demo);
   });
 
   // A policy service that signs bindings with `signer`, a P-384 key unless
-  // the test says otherwise, and trusts the demo authority unless told
-  // otherwise, on the tests' clock unless given another. Its token keeps the
-  // certificates of its keys and their chains, and the other certificates
-  // given.
+  // the test says otherwise, and trusts the demo authority, whose fresh list
+  // gives certificate status, unless told otherwise, on the tests' clock
+  // unless given another. Its token keeps the certificates of its keys and
+  // their chains, and the other certificates given.
   async function policyService(
     signer: Signer,
-    trust: { anchors?: string; revocationLists?: string; boundLabelSigner?: Signer; tokenCertificates?: string[] } = {},
+    trust: { anchors?: string; revocationLists?: string; boundLabelSigner?: Signer; tokenCertificates?: string[]; statusMaxAgeMs?: number } = {},
     now: () => Date = () => NOW,
   ): Promise<FastifyInstance> {
     const boundLabel = trust.boundLabelSigner ?? boundLabelSigner;
@@ -54,7 +92,8 @@ describe('the trust in a binding signature', () => {
         boundLabelSigner: bindingSigner(boundLabel),
         tokenCertificates: [signer.certificate, ...signer.chain, boundLabel.certificate, ...boundLabel.chain, ...(trust.tokenCertificates ?? [])],
         trustAnchors: trust.anchors ?? demo.pem,
-        revocationLists: trust.revocationLists ?? '',
+        revocationLists: trust.revocationLists ?? demoList,
+        statusMaxAgeMs: trust.statusMaxAgeMs ?? null,
       },
       now,
     });
@@ -89,8 +128,9 @@ describe('the trust in a binding signature', () => {
   }
 
   // The template labelled DIFFUSION RESTREINTE, with the binding the panel
-  // writes, signed by `server` as the portal stores it.
-  async function signedDocument(server: FastifyInstance): Promise<Uint8Array> {
+  // writes, signed by `server` as the portal stores it, for the document
+  // given if any.
+  async function signedDocument(server: FastifyInstance, documentId: string | null = null): Promise<Uint8Array> {
     const zip = await JSZip.loadAsync(await readFile(TEMPLATE));
     const computed = await server.inject({ method: 'POST', url: '/policies/DEMO-FR/document-label', payload: { base: DIFFUSION_RESTREINTE, portions: [] } });
     assert.equal(computed.statusCode, 200);
@@ -100,7 +140,7 @@ describe('the trust in a binding signature', () => {
     const response = await server.inject({
       method: 'POST',
       url: '/bindings/sign',
-      headers: { 'content-type': DOCX_TYPE, authorization: `Bearer ${SECRET}` },
+      headers: { 'content-type': DOCX_TYPE, authorization: `Bearer ${SECRET}`, ...(documentId === null ? {} : { 'x-document-id': documentId }) },
       payload: Buffer.from(docx),
     });
     assert.equal(response.statusCode, 200);
@@ -121,9 +161,21 @@ describe('the trust in a binding signature', () => {
     return response.json();
   }
 
-  function altered(reason: string): unknown {
-    return { status: 'altered', reason, changedParts: [], labelInformationPart: null };
+  function untrusted(reason: string): unknown {
+    return { status: 'untrusted', reason, labelInformationPart: null };
   }
+
+  function revoked(reason: string): unknown {
+    return { status: 'revoked', reason, labelInformationPart: null };
+  }
+
+  // The answer for a signature whose certificate status is unknown, with the
+  // certificate concerned, by the names and serial number it was issued with.
+  function statusUnknown(reason: string, certificate: CertificateName): unknown {
+    return { status: 'certificate-status-unknown', reason, certificate, labelInformationPart: null };
+  }
+
+  const VALID = { status: 'valid', labelInformationPart: null };
 
   it('finds a file signed before the signing key was rotated valid, since the same authority issued both certificates', async () => {
     const previous = await policyService(await bindingKey(demo, '1001'));
@@ -135,48 +187,54 @@ describe('the trust in a binding signature', () => {
     await after.close();
   });
 
-  it('finds a file that the policy service signed with ecdsa-sha256, before it signed with ecdsa-sha384, valid when it trusts the authority that certified that key', async () => {
+  it('gets past the signature of a file that the policy service signed with ecdsa-sha256, before it signed with ecdsa-sha384, to the status of its certificate, which no list of the authority that certified that key gives', async () => {
     const docx = await readFile(SIGNED_WITH_ECDSA_SHA256);
     const server = await policyService(await bindingKey(demo, '1101'), { anchors: `${demo.pem}${await readFile(SIGNED_WITH_ECDSA_SHA256_AUTHORITY, 'utf8')}` });
+    // The fixture's signing certificate, as OpenSSL reads it.
+    const signing = {
+      subject: 'CN=Fictional binding signer before Version 2',
+      issuer: 'CN=Fictional authority of a binding signed before Version 2',
+      serialNumber: '0256',
+    };
 
     assert.deepEqual(
       [await signatureMethodOf(docx), await signatureMethodOf(await signedDocument(server)), await verdictOf(server, docx)],
-      [ECDSA_SHA256, ECDSA_SHA384, { status: 'valid', labelInformationPart: null }],
+      [ECDSA_SHA256, ECDSA_SHA384, statusUnknown('No revocation list gives the certificate status', signing)],
     );
     await server.close();
   });
 
-  it('finds a file signed with a certificate issued through intermediate authorities valid, as its key information carries their certificates, up to and excluding the trust anchor', async () => {
+  it('builds the certification path of a file signed through intermediate authorities, which its key information carries, up to and excluding the trust anchor, and asks the status of its signing certificate of the authority that issued it', async () => {
     const first = await intermediate(demo, '6001');
     const second = await intermediate(first, '6002');
     const signer = await bindingKey(second, '6003');
-    const signing = await policyService(signer);
+    const signing = await policyService(signer, { revocationLists: await freshLists(demo, first, second) });
     const docx = await signedDocument(signing);
     await signing.close();
 
     // A service whose own keys the demo authority certified directly knows
-    // the intermediate authorities from the binding alone.
+    // the intermediate authorities from the binding alone, and no list of
+    // theirs; one whose token keeps them takes their lists.
     const server = await policyService(await bindingKey(demo, '6004'));
+    const keeping = await policyService(await bindingKey(demo, '6005'), { tokenCertificates: [first.pem, second.pem], revocationLists: await freshLists(demo, first, second) });
     assert.deepEqual(
-      [await certificatesOf(docx), await verdictOf(server, docx)],
-      [[signer.certificate, second.pem, first.pem].map(base64Of), { status: 'valid', labelInformationPart: null }],
+      [await certificatesOf(docx), await verdictOf(server, docx), await verdictOf(keeping, docx)],
+      [[signer.certificate, second.pem, first.pem].map(base64Of), statusUnknown('No revocation list gives the certificate status', signerNamed('6003', 'CN=Fictional intermediate authority 6002')), VALID],
     );
-    await server.close();
+    await Promise.all([server.close(), keeping.close()]);
   });
 
-  it('finds a file valid whose certification path goes through authorities that sign with RSA and with EC P-521 keys', async () => {
+  it('finds a file valid whose certification path goes through authorities that sign with RSA and with EC P-521 keys, and sign their lists with them', async () => {
     const rsa = await authority('Fictional RSA authority', 'RSA');
     const p521 = await intermediate(rsa, '6201', { key: 'P-521' });
     const signer = await bindingKey(p521, '6202');
-    const signing = await policyService(signer, { anchors: `${rsa.pem}${demo.pem}` });
+    const lists = await freshLists(demo, rsa, p521);
+    const signing = await policyService(signer, { anchors: `${rsa.pem}${demo.pem}`, revocationLists: lists });
     const docx = await signedDocument(signing);
     await signing.close();
 
-    const server = await policyService(await bindingKey(demo, '6203'), { anchors: `${demo.pem}${rsa.pem}` });
-    assert.deepEqual(
-      [await certificatesOf(docx), await verdictOf(server, docx)],
-      [[signer.certificate, p521.pem].map(base64Of), { status: 'valid', labelInformationPart: null }],
-    );
+    const server = await policyService(await bindingKey(demo, '6203'), { anchors: `${demo.pem}${rsa.pem}`, tokenCertificates: [p521.pem], revocationLists: lists });
+    assert.deepEqual([await certificatesOf(docx), await verdictOf(server, docx)], [[signer.certificate, p521.pem].map(base64Of), VALID]);
     await server.close();
   });
 
@@ -192,21 +250,23 @@ describe('the trust in a binding signature', () => {
     const longest = await signedWithoutAnchors(await bindingKey(seventh, '6311'));
     const tooLong = await signedWithoutAnchors(await bindingKey(eighth, '6312'));
 
-    const server = await policyService(await bindingKey(demo, '6310'));
+    // Its token keeps the authorities, whose lists give certificate status.
+    const kept = authorities.slice(0, 7);
+    const server = await policyService(await bindingKey(demo, '6310'), { tokenCertificates: kept.map(({ pem }) => pem), revocationLists: await freshLists(demo, ...kept) });
     assert.deepEqual(
       [(await certificatesOf(tooLong)).length, await verdictOf(server, longest), await verdictOf(server, tooLong)],
-      [9, { status: 'valid', labelInformationPart: null }, altered('The signing certificate is not trusted')],
+      [9, VALID, untrusted('The signing certificate is not trusted')],
     );
     await server.close();
   });
 
   it('finds a file valid whichever of its trust anchors a certification path leads to', async () => {
-    const elsewhere = await policyService(await bindingKey(other, '6101'), { anchors: other.pem, boundLabelSigner: await issued(other, '6102') });
+    const elsewhere = await policyService(await bindingKey(other, '6101'), { anchors: other.pem, revocationLists: await freshLists(other), boundLabelSigner: await issued(other, '6102') });
     const docx = await signedDocument(elsewhere);
     await elsewhere.close();
 
-    const server = await policyService(await bindingKey(demo, '6103'), { anchors: `${demo.pem}${other.pem}` });
-    assert.deepEqual(await verdictOf(server, docx), { status: 'valid', labelInformationPart: null });
+    const server = await policyService(await bindingKey(demo, '6103'), { anchors: `${demo.pem}${other.pem}`, revocationLists: await freshLists(demo, other) });
+    assert.deepEqual(await verdictOf(server, docx), VALID);
     await server.close();
   });
 
@@ -214,7 +274,7 @@ describe('the trust in a binding signature', () => {
   // signs whatever its chain, which the binding then carries without its
   // root.
   async function signedWithoutAnchors(signer: Signer): Promise<Uint8Array> {
-    const signing = await policyService(signer, { anchors: '' });
+    const signing = await policyService(signer, { anchors: '', revocationLists: '' });
     try {
       return await signedDocument(signing);
     } finally {
@@ -227,7 +287,7 @@ describe('the trust in a binding signature', () => {
     const noCertificateSigning = await intermediate(demo, '7002', { keyUsage: ['cRLSign'] });
     const limited = await intermediate(demo, '7003', { pathLength: 0 });
     const belowLimited = await intermediate(limited, '7004');
-    const revoked = await intermediate(demo, '7005');
+    const revokedAuthority = await intermediate(demo, '7005');
     const expired = await intermediate(demo, '7006', { notBefore: new Date(NOW.getTime() - 400 * DAY_MS), notAfter: new Date(NOW.getTime() - DAY_MS) });
     const issuing = await intermediate(demo, '7007');
     const withoutBasicConstraints = await intermediate(demo, '7009', { withoutBasicConstraints: true });
@@ -237,56 +297,57 @@ describe('the trust in a binding signature', () => {
       await signedWithoutAnchors(await bindingKey(noCertificateSigning, '7102')),
       await signedWithoutAnchors(await bindingKey(belowLimited, '7103')),
       await signedWithoutAnchors(await bindingKey(issuing, '7104', { keyUsage: ['keyAgreement'] })),
-      await signedWithoutAnchors(await bindingKey(revoked, '7105')),
+      await signedWithoutAnchors(await bindingKey(revokedAuthority, '7105')),
       await signedWithoutAnchors(await bindingKey(expired, '7106')),
       await signedWithoutAnchors(await bindingKey(await intermediate(other, '7008'), '7107')),
     ];
 
-    const server = await policyService(await bindingKey(demo, '7100'), { revocationLists: await revocationList(demo, [revoked.certificate.serialNumber]) });
+    const server = await policyService(await bindingKey(demo, '7100'), { revocationLists: await revocationList(demo, [revokedAuthority.certificate.serialNumber]) });
     const verdicts = [];
     for (const docx of files) {
       verdicts.push(await verdictOf(server, docx));
     }
     assert.deepEqual(verdicts, [
-      altered('An authority on the certification path may not issue certificates'),
-      altered('An authority on the certification path may not issue certificates'),
-      altered('An authority on the certification path may not issue certificates'),
-      altered('An authority on the certification path may not issue certificates'),
-      altered('The signing certificate may not sign'),
-      altered('An authority on the certification path was revoked'),
-      altered('The signature was made outside the validity of an authority on the certification path'),
-      altered('The signing certificate is not trusted'),
+      untrusted('An authority on the certification path may not issue certificates'),
+      untrusted('An authority on the certification path may not issue certificates'),
+      untrusted('An authority on the certification path may not issue certificates'),
+      untrusted('An authority on the certification path may not issue certificates'),
+      untrusted('The signing certificate may not sign'),
+      revoked('An authority on the certification path was revoked'),
+      untrusted('The signature was made outside the validity of an authority on the certification path'),
+      untrusted('The signing certificate is not trusted'),
     ]);
     await server.close();
   });
 
   it('reports a file whose certification path holds a certificate with a critical extension that the policy service does not support, and finds valid one whose critical extensions restrict nothing it checks', async () => {
+    const restricting = await intermediate(demo, '7204', { critical: ['certificatePolicies'] });
     const files = [
       await signedWithoutAnchors(await bindingKey(await intermediate(demo, '7201', { critical: ['nameConstraints'] }), '7202')),
       await signedWithoutAnchors(await bindingKey(demo, '7203', { critical: ['privateType'] })),
-      await signedWithoutAnchors(await bindingKey(await intermediate(demo, '7204', { critical: ['certificatePolicies'] }), '7205', { critical: ['certificatePolicies'] })),
+      await signedWithoutAnchors(await bindingKey(restricting, '7205', { critical: ['certificatePolicies'] })),
     ];
 
-    const server = await policyService(await bindingKey(demo, '7200'));
+    const server = await policyService(await bindingKey(demo, '7200'), { tokenCertificates: [restricting.pem], revocationLists: await freshLists(demo, restricting) });
     const verdicts = [];
     for (const docx of files) {
       verdicts.push(await verdictOf(server, docx));
     }
     assert.deepEqual(verdicts, [
-      altered('A certificate on the certification path holds an unsupported critical extension'),
-      altered('A certificate on the certification path holds an unsupported critical extension'),
-      { status: 'valid', labelInformationPart: null },
+      untrusted('A certificate on the certification path holds an unsupported critical extension'),
+      untrusted('A certificate on the certification path holds an unsupported critical extension'),
+      VALID,
     ]);
     await server.close();
   });
 
   it('reports a file whose signing certificate an authority it does not trust issued', async () => {
-    const elsewhere = await policyService(await bindingKey(other, '2001'), { anchors: other.pem, boundLabelSigner: await issued(other, '2003') });
+    const elsewhere = await policyService(await bindingKey(other, '2001'), { anchors: other.pem, revocationLists: await freshLists(other), boundLabelSigner: await issued(other, '2003') });
     const docx = await signedDocument(elsewhere);
     await elsewhere.close();
 
     const server = await policyService(await bindingKey(demo, '2002'));
-    assert.deepEqual(await verdictOf(server, docx), altered('The signing certificate is not trusted'));
+    assert.deepEqual(await verdictOf(server, docx), untrusted('The signing certificate is not trusted'));
     await server.close();
   });
 
@@ -297,7 +358,7 @@ describe('the trust in a binding signature', () => {
     await previous.close();
 
     const server = await policyService(await bindingKey(demo, '3002'), { revocationLists: await revocationList(demo, [compromised.serialNumber]) });
-    assert.deepEqual(await verdictOf(server, docx), altered('The signing certificate was revoked'));
+    assert.deepEqual(await verdictOf(server, docx), revoked('The signing certificate was revoked'));
     await server.close();
   });
 
@@ -308,45 +369,47 @@ describe('the trust in a binding signature', () => {
     // issued its key signs bindings that carry no chain.
     const formerKey = await bindingKey(former, '8103');
     const docx = await signedWithoutAnchors({ ...formerKey, chain: [] });
-    const sameAuthority = await policyService(await bindingKey(former, '8104'));
+    const sameAuthority = await policyService(await bindingKey(former, '8104'), { revocationLists: await freshLists(demo, former) });
     const laterAuthority = await bindingKey(later, '8105');
-    const keepingFormer = await policyService(laterAuthority, { tokenCertificates: [former.pem] });
-    const notKeepingFormer = await policyService(laterAuthority);
+    const keepingFormer = await policyService(laterAuthority, { tokenCertificates: [former.pem], revocationLists: await freshLists(demo, former, later) });
+    const notKeepingFormer = await policyService(laterAuthority, { revocationLists: await freshLists(demo, later) });
 
     assert.deepEqual(
       [await certificatesOf(docx), await verdictOf(sameAuthority, docx), await verdictOf(keepingFormer, docx), await verdictOf(notKeepingFormer, docx)],
-      [[base64Of(formerKey.certificate)], { status: 'valid', labelInformationPart: null }, { status: 'valid', labelInformationPart: null }, altered('The signing certificate is not trusted')],
+      [[base64Of(formerKey.certificate)], VALID, VALID, untrusted('The signing certificate is not trusted')],
     );
     await Promise.all([sameAuthority.close(), keepingFormer.close(), notKeepingFormer.close()]);
   });
 
-  it('carries a trust anchor that is no self-signed root in the key information, so that a service that trusts only the authority above it finds the file valid', async () => {
+  it('carries a trust anchor that is no self-signed root in the key information, so that a service that trusts only the authority above it builds the certification path through it', async () => {
     const issuing = await intermediate(demo, '8201');
     const signer = await bindingKey(issuing, '8202');
     // A deployment that trusts the intermediate authority itself, beside the
     // demo authority that certifies the key for bound labels, and whose token
     // keeps no certificate of the intermediate authority.
-    const signing = await policyService({ ...signer, chain: [] }, { anchors: `${issuing.pem}${demo.pem}` });
+    const signing = await policyService({ ...signer, chain: [] }, { anchors: `${issuing.pem}${demo.pem}`, revocationLists: await freshLists(demo, issuing) });
     const docx = await signedDocument(signing);
     await signing.close();
 
+    // The path holds up to the status of the signing certificate, which only
+    // a list of the intermediate authority gives.
     const server = await policyService(await bindingKey(demo, '8203'));
     assert.deepEqual(
       [await certificatesOf(docx), await verdictOf(server, docx)],
-      [[signer.certificate, issuing.pem].map(base64Of), { status: 'valid', labelInformationPart: null }],
+      [[signer.certificate, issuing.pem].map(base64Of), statusUnknown('No revocation list gives the certificate status', signerNamed('8202', 'CN=Fictional intermediate authority 8201'))],
     );
     await server.close();
   });
 
   it('takes a revocation list that an authority on the chain its token keeps signed, which revokes the certificates that authority issued', async () => {
     const issuing = await intermediate(demo, '8001');
-    const revoked = await bindingKey(issuing, '8002');
-    const signing = await policyService(revoked);
+    const revokedKey = await bindingKey(issuing, '8002');
+    const signing = await policyService(revokedKey);
     const docx = await signedDocument(signing);
     await signing.close();
 
-    const server = await policyService(await bindingKey(issuing, '8003'), { revocationLists: await revocationList(issuing, [revoked.serialNumber]) });
-    assert.deepEqual(await verdictOf(server, docx), altered('The signing certificate was revoked'));
+    const server = await policyService(await bindingKey(issuing, '8003'), { revocationLists: `${demoList}${await revocationList(issuing, [revokedKey.serialNumber])}` });
+    assert.deepEqual(await verdictOf(server, docx), revoked('The signing certificate was revoked'));
     await server.close();
   });
 
@@ -360,7 +423,7 @@ describe('the trust in a binding signature', () => {
     await expired.close();
 
     const server = await policyService(await bindingKey(demo, '4002'));
-    assert.deepEqual(await verdictOf(server, docx), altered("The signature was made outside its certificate's validity"));
+    assert.deepEqual(await verdictOf(server, docx), untrusted("The signature was made outside its certificate's validity"));
     await server.close();
   });
 
@@ -401,6 +464,103 @@ describe('the trust in a binding signature', () => {
 
   it('refuses to start with a binding signing key that ecdsa-sha384 cannot use', async () => {
     await assert.rejects(policyService(await issued(demo, '5201')), /Signing document label bindings with ecdsa-sha384 needs an EC P-384 key/);
+  });
+
+  it('takes the status of a signing certificate from a list fresh when the file is verified: unknown, with the certificate and why, when no list gives it, or none is fresh', async () => {
+    const key = await bindingKey(demo, '9001');
+    const signing = await policyService(key);
+    const docx = await signedDocument(signing);
+    await signing.close();
+
+    // The same service, past the next update of the list it started with.
+    let clock = NOW;
+    const server = await policyService(await bindingKey(demo, '9002'), {}, () => clock);
+    const whileFresh = await verdictOf(server, docx);
+    clock = PAST_NEXT_UPDATE;
+    const pastNextUpdate = await verdictOf(server, docx);
+    await server.close();
+
+    const services = [
+      await policyService(await bindingKey(demo, '9003'), { revocationLists: await revocationList(demo, [], { thisUpdate: new Date(NOW.getTime() + DAY_MS) }) }),
+      await policyService(await bindingKey(demo, '9004'), { statusMaxAgeMs: DAY_MS / 2 }),
+      await policyService(await bindingKey(demo, '9005'), { statusMaxAgeMs: 2 * DAY_MS }),
+      await policyService(await bindingKey(demo, '9006'), { revocationLists: '' }),
+    ];
+    const verdicts = [];
+    for (const service of services) {
+      verdicts.push(await verdictOf(service, docx));
+      await service.close();
+    }
+    const signer = signerNamed('9001', DEMO_AUTHORITY);
+    assert.deepEqual(
+      [whileFresh, pastNextUpdate, ...verdicts],
+      [
+        VALID,
+        statusUnknown('The revocation list that gives the certificate status is past its next update', signer),
+        statusUnknown('The revocation list that gives the certificate status is not yet valid', signer),
+        statusUnknown('The revocation list that gives the certificate status is older than the maximum age', signer),
+        VALID,
+        statusUnknown('No revocation list gives the certificate status', signer),
+      ],
+    );
+  });
+
+  it('names the authority whose status is unknown on the certification path, and takes a list past its next update for no status, even one that revokes the certificate', async () => {
+    const issuing = await intermediate(demo, '9101');
+    const key = await bindingKey(issuing, '9102');
+    const server = await policyService(key, { revocationLists: `${await revocationList(demo, [], STALE)}${await revocationList(issuing, [])}` });
+    const docx = await signedDocument(server);
+    const staleRevoking = await policyService(await bindingKey(demo, '9103'), {
+      tokenCertificates: [issuing.pem],
+      revocationLists: `${demoList}${await revocationList(issuing, ['9102'], STALE)}`,
+    });
+
+    const pastItsNextUpdate = 'The revocation list that gives the certificate status is past its next update';
+    assert.deepEqual(
+      [await verdictOf(server, docx), await verdictOf(staleRevoking, docx)],
+      [statusUnknown(pastItsNextUpdate, intermediateNamed('9101', DEMO_AUTHORITY)), statusUnknown(pastItsNextUpdate, signerNamed('9102', 'CN=Fictional intermediate authority 9101'))],
+    );
+    await Promise.all([server.close(), staleRevoking.close()]);
+  });
+
+  it('refuses the export of a sealed copy, and reads an uploaded file as not matched, when the certificate status is unknown', async () => {
+    const key = await bindingKey(demo, '9201');
+    let clock = NOW;
+    const server = await policyService(key, {}, () => clock);
+    const docx = await signedDocument(server, 'fictional-document-9201');
+    clock = PAST_NEXT_UPDATE;
+    const headers = { 'content-type': DOCX_TYPE, authorization: `Bearer ${SECRET}` };
+
+    const sealing = await server.inject({ method: 'POST', url: '/sealed-copies/label', headers: { ...headers, 'x-document-id': 'fictional-document-9201' }, payload: Buffer.from(docx) });
+    const upload = await server.inject({ method: 'POST', url: '/uploads/read', headers, payload: Buffer.from(docx) });
+
+    assert.deepEqual(
+      [sealing.statusCode, sealing.json(), upload.statusCode, (upload.json() as { signature: unknown }).signature], // SAFETY: the status code is asserted in the same comparison
+      [
+        422,
+        {
+          error: 'The revocation list that gives the certificate status is past its next update, for CN=Fictional binding signer 9201 (serial number 9201)',
+          changedParts: [],
+        },
+        200,
+        'not-matched',
+      ],
+    );
+    await server.close();
+  });
+
+  it('starts with a certificate of its own whose status is unknown, and refuses to start with a revocation list it could not take as complete', async () => {
+    const started = await policyService(await bindingKey(demo, '9301'), { revocationLists: await revocationList(demo, [], STALE) });
+    await started.close();
+
+    await assert.rejects(
+      policyService(await bindingKey(demo, '9302'), { revocationLists: await unusualRevocationList(demo, 'without next update') }),
+      /A binding revocation list gives no next update, which RFC 5280 requires/,
+    );
+    await assert.rejects(
+      policyService(await bindingKey(demo, '9303'), { revocationLists: await unusualRevocationList(demo, 'end entities only') }),
+      /A binding revocation list marks critical an extension that the policy service does not process: 2\.5\.29\.28/,
+    );
   });
 
   it('refuses to start with a bound label signing certificate from which no certification path leads to a trust anchor, that a list revokes or that is not valid', async () => {

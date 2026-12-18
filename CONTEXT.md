@@ -111,6 +111,10 @@ _Avoid_: trust chain
 The certificates of the authorities above a certificate, its issuer's first: as a PKI delivers them with it, as the label authority's token keeps them, or as a binding carries them after its signing certificate, without a self-signed root. Certification paths are built from chains; a chain alone proves nothing until a path through it reaches a trust anchor.
 _Avoid_: certificate bundle
 
+**Certificate status**:
+What a fresh revocation list of the authority that issued a certificate says of it: good, or revoked. A list is fresh from its issue to its next update, and within the maximum age a deployment may set. Every certificate on a certification path below its trust anchor needs a known status; without one, the signature counts as not verified. A list past its next update gives no status, even for a certificate it revokes. Not a **Revocation**, which is a change of clearance.
+_Avoid_: revocation (for a certificate), CRL check, validity (which is a certificate's own period)
+
 **Base label**:
 The label an author gives to the document's unprotected content. It decides who may open the document; anyone may raise it, but only an administrator whose clearance allows it may lower it. A document without one counts as the least restrictive label.
 
@@ -135,7 +139,7 @@ The marking of a workbook's document label, shown above and below its editor on 
 _Avoid_: banner
 
 **Journal**:
-The record of what changed labels and access, which administrators read: each change of a base label or of a protected portion, each deletion of a protected portion and each protection of existing content, made in the panel, with who made it; each copy in clear a panel finds, with whose panel found it and where, as the editor names a paragraph or as a workbook's sheet position and row number do, never as a sheet's name; each upload, with the label read from the file and the base label it got, and, for a file that came in a sealed copy, the document label bound to the copy; each export of a sealed copy, with who exported it and the document label it carries, and each export refused, with its reason; each save that lowers a label or removes a protected portion, with who took part in the editing session; each change of a clearance, with the administrator who made it; each editing session ended because someone may no longer open the document; and each stored file served that no longer matches its signature, holds none, or holds a Sensitivity Label Information part. Entries are only ever added, and never hold a portion's text.
+The record of what changed labels and access, which administrators read: each change of a base label or of a protected portion, each deletion of a protected portion and each protection of existing content, made in the panel, with who made it; each copy in clear a panel finds, with whose panel found it and where, as the editor names a paragraph or as a workbook's sheet position and row number do, never as a sheet's name; each upload, with the label read from the file and the base label it got, and, for a file that came in a sealed copy, the document label bound to the copy; each export of a sealed copy, with who exported it and the document label it carries, and each export refused, with its reason; each save that lowers a label or removes a protected portion, with who took part in the editing session; each change of a clearance, with the administrator who made it; each editing session ended because someone may no longer open the document; and each stored file served that no longer matches its signature, whose signing certificate is untrusted or revoked, whose signature could not be verified for lack of certificate status, that holds none, or that holds a Sensitivity Label Information part. Entries are only ever added, and never hold a portion's text.
 _Avoid_: audit trail, history, log (for the concept)
 
 **Envelope**:

@@ -14,7 +14,7 @@ import { certificatesInToken, type KeyLabels } from '../src/label-authority-toke
 import { buildPolicyServer } from '../src/server.ts';
 import { tokenSigner } from '../src/token-signer.ts';
 import { type Assertion, LABEL_SCHEMA, signingInputOf } from './assertion-signing-input.ts';
-import { type Authority, authority, intermediate, issuedFor } from './certificates.ts';
+import { type Authority, authority, freshAround, intermediate, issuedFor, revocationList } from './certificates.ts';
 import { MemoryClearanceStore } from './clearance-store.ts';
 import { verifyWithXmlsec } from './xmlsec.ts';
 
@@ -139,12 +139,21 @@ interface Provisioning {
 }
 
 // How the policy service started from these tests reaches its token, which
-// authority it trusts, and where it writes its log lines.
+// authority it trusts and which lists give certificate status, and where it
+// writes its log lines.
 interface Service {
   tokenLabel?: string;
   trustAnchors?: string;
+  revocationLists?: string;
   previousCertificates?: string;
   logLines?: string[] | null;
+}
+
+// The revocation lists of each authority, revoking nothing, fresh on the
+// real clock, which the policy service started from these tests keeps.
+async function listsFreshToday(...authorities: Authority[]): Promise<string> {
+  const dates = freshAround(new Date());
+  return (await Promise.all(authorities.map((by) => revocationList(by, [], dates)))).join('');
 }
 
 describe('The label authority keys in a PKCS#11 token', () => {
@@ -199,9 +208,11 @@ describe('The label authority keys in a PKCS#11 token', () => {
 
   // The policy service, in this process, signing with the keys that the
   // token holds under the labels given, the default ones otherwise, as its
-  // image starts it.
+  // image starts it: it trusts the demo authority, whose fresh list gives
+  // certificate status, unless told otherwise.
   async function signingServer(labels: Partial<KeyLabels> = {}, service: Service = {}): Promise<FastifyInstance> {
     const { tokenLabel = TOKEN_LABEL, trustAnchors = demoAuthority.pem, previousCertificates = '', logLines = null } = service;
+    const revocationLists = service.revocationLists ?? (await listsFreshToday(demoAuthority));
     const keyLabels = { ...KEY_LABELS, ...labels };
     const token = { module, tokenLabel, pin: PIN };
     return buildPolicyServer({
@@ -213,6 +224,7 @@ describe('The label authority keys in a PKCS#11 token', () => {
         boundLabelSigner: tokenSigner(token, keyLabels.boundLabel),
         tokenCertificates: certificatesInToken(token),
         trustAnchors,
+        revocationLists,
         previousCertificates,
       },
       logger: logLines === null ? false : { stream: { write: (line) => logLines.push(line) } },
@@ -222,9 +234,9 @@ describe('The label authority keys in a PKCS#11 token', () => {
   // The policy service started as its image starts it, signing with the keys
   // that the token holds under those labels: it ends only when it cannot
   // start, or once it has run too long.
-  async function startedService(keyLabels: KeyLabels): Promise<void> {
+  async function startedService(keyLabels: KeyLabels, settings: Record<string, string> = {}): Promise<void> {
     await run(process.execPath, [POLICY_SERVICE], {
-      env: { ...tokenSettings(TOKEN_LABEL, PIN), ...keyLabelSettings(keyLabels), BINDING_SIGNATURE_SECRET: SECRET, SPIF_DIR: DEMO_SPIFS, DIRECTORY_DB_HOST: '', PORT: '0' },
+      env: { ...tokenSettings(TOKEN_LABEL, PIN), ...keyLabelSettings(keyLabels), BINDING_SIGNATURE_SECRET: SECRET, SPIF_DIR: DEMO_SPIFS, DIRECTORY_DB_HOST: '', PORT: '0', ...settings },
       timeout: 30_000,
     });
   }
@@ -389,7 +401,7 @@ describe('The label authority keys in a PKCS#11 token', () => {
 
     const kept = await provisioningJob(keyLabels, { certifiedBy: null, certificates: issued });
     assert.deepEqual([certificateBody(kept.binding), certificateBody(kept.boundLabel)], [certificateBody(issued.binding), certificateBody(issued.boundLabel)]);
-    const ownServer = await signingServer(keyLabels, { trustAnchors: ownAuthority.pem });
+    const ownServer = await signingServer(keyLabels, { trustAnchors: ownAuthority.pem, revocationLists: await listsFreshToday(ownAuthority) });
     try {
       const { docx, bindingXml } = await signedDocument(ownServer);
 
@@ -413,7 +425,7 @@ describe('The label authority keys in a PKCS#11 token', () => {
     // The certificates alone, as before the token kept chains.
     const kept = await provisioningJob(keyLabels, { certifiedBy: null, certificates: issued });
     assert.deepEqual(await provisioningJob(keyLabels, { certifiedBy: null, certificates: delivered }), kept);
-    const chainServer = await signingServer(keyLabels, { trustAnchors: root.pem });
+    const chainServer = await signingServer(keyLabels, { trustAnchors: root.pem, revocationLists: await listsFreshToday(root, issuing) });
     try {
       const { docx, bindingXml } = await signedDocument(chainServer);
 
@@ -437,7 +449,9 @@ describe('The label authority keys in a PKCS#11 token', () => {
     const laterLabels = { binding: 'binding-signer-under-later', boundLabel: 'bound-label-signer-under-later' };
     const current = await provisioningJob(laterLabels, { certifiedBy: null, certificates: await certifiedBy(later, laterLabels) });
 
-    const rotated = await signingServer(laterLabels, { trustAnchors: root.pem, previousCertificates: earlier.boundLabel });
+    // The token keeps the chain of the earlier keys, so the former authority
+    // may sign a list.
+    const rotated = await signingServer(laterLabels, { trustAnchors: root.pem, previousCertificates: earlier.boundLabel, revocationLists: await listsFreshToday(root, former, later) });
     try {
       const response = await rotated.inject({ method: 'GET', url: '/labels/assertion-keys' });
 
@@ -477,6 +491,16 @@ describe('The label authority keys in a PKCS#11 token', () => {
       assert.match(stderrOf(error), /Signing document label bindings with ecdsa-sha384 needs an EC P-384 key/);
       return true;
     });
+  });
+
+  it('does not start the policy service with a maximum age of revocation lists that is no positive number of hours', async () => {
+    for (const maxAge of ['0', '-12', 'twelve']) {
+      await assert.rejects(startedService(KEY_LABELS, { BINDING_STATUS_MAX_AGE_HOURS: maxAge }), (error: unknown) => {
+        assert.equal(exitCodeOf(error), 1);
+        assert.match(stderrOf(error), /BINDING_STATUS_MAX_AGE_HOURS must be a positive number of hours, or empty for no maximum age/);
+        return true;
+      });
+    }
   });
 
   it('refuses one label for both keys', async () => {

@@ -1,8 +1,12 @@
 import { verify, type X509Certificate } from 'node:crypto';
 import { AsnConvert } from '@peculiar/asn1-schema';
-import { CertificateList } from '@peculiar/asn1-x509';
-import type { Revocations } from './certification-paths.ts';
+import { CertificateList, type Extension } from '@peculiar/asn1-x509';
+import type { CertificateStatus, CertificateStatuses, StatusUnknownReason } from './certification-paths.ts';
 import { expectedPemBlocks } from './pem.ts';
+
+// How far ahead of the clock a list may be dated and still count as issued:
+// the clocks of an authority and of the service drift apart.
+const CLOCK_SKEW_MS = 5 * 60 * 1000;
 
 // The digest of each signature algorithm a revocation list may be signed
 // with: ECDSA or RSA, with SHA-2.
@@ -15,41 +19,78 @@ const REVOCATION_LIST_DIGESTS: ReadonlyMap<string, string> = new Map([
   ['1.2.840.113549.1.1.13', 'sha512'],
 ]);
 
-// The revocations that the revocation lists a deployment configures say, as
-// PEM, each list signed by one of the `issuers`. It throws on a list that
-// none of them signed, which would revoke nothing. The lists are read once:
-// none is fetched, and no list's next update is checked.
-export function revocationsFrom(pem: string, issuers: readonly X509Certificate[]): Revocations {
-  const revocations = new RevocationLists();
+// The certificate status that the revocation lists a deployment gives by hand
+// say, as PEM, each list signed by one of the `issuers`, trusted up to
+// `maxAgeMs` after it was issued, null for no bound besides its next update.
+// It throws on a list that none of them signed, which would revoke nothing,
+// and on a list it could not take as complete for its issuer: one without a
+// next update, or one that marks critical an extension it does not process,
+// such as a delta list's indicator or the issuing distribution point of a
+// list that covers part of its issuer's certificates (RFC 5280, section 5).
+// The lists are read once: none is fetched.
+export function revocationListsFrom(pem: string, issuers: readonly X509Certificate[], maxAgeMs: number | null): CertificateStatuses {
+  const lists = new RevocationLists(maxAgeMs);
   for (const der of expectedPemBlocks(pem, 'X509 CRL', 'The binding revocation lists hold no CRL')) {
     const list = readRevocationList(der);
     const issuer = issuers.find((certificate) => list.signedBy(certificate));
     if (issuer === undefined) {
       throw new Error('No trust anchor, and no authority whose certificate the token keeps, signed a binding revocation list');
     }
-    revocations.add(issuer, list.serialNumbers);
+    lists.add(issuer, list);
   }
-  return revocations;
+  return lists;
 }
 
-// The serial numbers that the lists of each authority revoke, by the
-// authority's key: a certificate it reissued with the same key signs the
-// same lists.
-class RevocationLists implements Revocations {
-  readonly #revoked = new Map<string, Set<string>>();
+// The lists of each authority, by the authority's key: a certificate it
+// reissued with the same key signs the same lists. Only a list fresh at the
+// time asked gives a status, as in RFC 5280, section 6.3.3: a certificate
+// that one of them revokes is revoked, and one that they leave out is good.
+// Without a fresh list, its status is unknown, and the latest list says why.
+class RevocationLists implements CertificateStatuses {
+  readonly #lists = new Map<string, RevocationList[]>();
+  readonly #maxAgeMs: number | null;
 
-  add(issuer: X509Certificate, serialNumbers: readonly string[]): void {
+  constructor(maxAgeMs: number | null) {
+    this.#maxAgeMs = maxAgeMs;
+  }
+
+  add(issuer: X509Certificate, list: RevocationList): void {
     const key = keyIdOf(issuer);
-    const revoked = this.#revoked.get(key) ?? new Set<string>();
-    for (const serialNumber of serialNumbers) {
-      revoked.add(serialNumber);
-    }
-    this.#revoked.set(key, revoked);
+    this.#lists.set(key, [...(this.#lists.get(key) ?? []), list]);
   }
 
-  revokes(certificate: X509Certificate, issuer: X509Certificate): boolean {
-    return this.#revoked.get(keyIdOf(issuer))?.has(serialNumberFrom(certificate.serialNumber)) ?? false;
+  statusOf(certificate: X509Certificate, issuer: X509Certificate, at: Date): CertificateStatus {
+    const fresh: RevocationList[] = [];
+    let latest: { thisUpdate: Date; reason: StatusUnknownReason } | null = null;
+    for (const list of this.#lists.get(keyIdOf(issuer)) ?? []) {
+      const reason = whyNotFresh(list, at, this.#maxAgeMs);
+      if (reason === null) {
+        fresh.push(list);
+      } else if (latest === null || list.thisUpdate > latest.thisUpdate) {
+        latest = { thisUpdate: list.thisUpdate, reason };
+      }
+    }
+    if (fresh.length === 0) {
+      return { status: 'unknown', reason: latest?.reason ?? 'No revocation list gives the certificate status' };
+    }
+    const serialNumber = serialNumberFrom(certificate.serialNumber);
+    return fresh.some((list) => list.serialNumbers.has(serialNumber)) ? { status: 'revoked' } : { status: 'good' };
   }
+}
+
+// Why a list is not fresh at a time, null when it is: issued, give or take
+// the drift of clocks, before its next update, and within the maximum age.
+function whyNotFresh(list: RevocationList, at: Date, maxAgeMs: number | null): StatusUnknownReason | null {
+  if (at.getTime() + CLOCK_SKEW_MS < list.thisUpdate.getTime()) {
+    return 'The revocation list that gives the certificate status is not yet valid';
+  }
+  if (at > list.nextUpdate) {
+    return 'The revocation list that gives the certificate status is past its next update';
+  }
+  if (maxAgeMs !== null && at.getTime() - list.thisUpdate.getTime() > maxAgeMs) {
+    return 'The revocation list that gives the certificate status is older than the maximum age';
+  }
+  return null;
 }
 
 function keyIdOf(certificate: X509Certificate): string {
@@ -62,9 +103,12 @@ function serialNumberFrom(hex: string): string {
   return hex.toUpperCase().replace(/^0+(?=.)/, '');
 }
 
-// What a certificate revocation list says, and a check of who signed it.
+// What a certificate revocation list says: the serial numbers it revokes,
+// when it was issued and when the next is due; and a check of who signed it.
 interface RevocationList {
-  serialNumbers: string[];
+  serialNumbers: ReadonlySet<string>;
+  thisUpdate: Date;
+  nextUpdate: Date;
   signedBy: (authority: X509Certificate) => boolean;
 }
 
@@ -83,9 +127,19 @@ function readRevocationList(der: Uint8Array): RevocationList {
   if (digest === undefined) {
     throw new Error(`A binding revocation list is signed with an algorithm the policy service does not support: ${list.signatureAlgorithm.algorithm}`);
   }
+  const { nextUpdate, revokedCertificates = [], crlExtensions = [] } = list.tbsCertList;
+  if (nextUpdate === undefined) {
+    throw new Error('A binding revocation list gives no next update, which RFC 5280 requires');
+  }
+  const critical = [...crlExtensions, ...revokedCertificates.flatMap((entry) => entry.crlEntryExtensions ?? [])].find((extension: Extension) => extension.critical);
+  if (critical !== undefined) {
+    throw new Error(`A binding revocation list marks critical an extension that the policy service does not process: ${critical.extnID}`);
+  }
   const signature = new Uint8Array(list.signature);
   return {
-    serialNumbers: (list.tbsCertList.revokedCertificates ?? []).map((entry) => serialNumberFrom(Buffer.from(entry.userCertificate).toString('hex'))),
+    serialNumbers: new Set(revokedCertificates.map((entry) => serialNumberFrom(Buffer.from(entry.userCertificate).toString('hex')))),
+    thisUpdate: list.tbsCertList.thisUpdate.getTime(),
+    nextUpdate: nextUpdate.getTime(),
     signedBy: (authority) => {
       try {
         return verify(digest, signed, authority.publicKey, signature);

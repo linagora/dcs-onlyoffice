@@ -886,24 +886,22 @@ describe('the signature of the document label binding', () => {
     });
   });
 
-  it('finds a binding changed since signing altered, and one signed with another key untrusted', async () => {
+  it('finds a binding changed since signing altered, one signed with another key untrusted, and that one altered once changed, whoever signed it', async () => {
     const signed = await signedPackage(await labelledDocument(DIFFUSION_RESTREINTE, DIFFUSION_RESTREINTE));
-    const relabelled = await withChangedPart(signed, 'customXml/item1.xml', (xml) =>
-      xml.replace('<slab:Classification>DIFFUSION RESTREINTE</slab:Classification>', '<slab:Classification>NON PROTÉGÉ</slab:Classification>'),
-    );
+    const relabel = (xml: string) => xml.replace('<slab:Classification>DIFFUSION RESTREINTE</slab:Classification>', '<slab:Classification>NON PROTÉGÉ</slab:Classification>');
+    const relabelled = await withChangedPart(signed, 'customXml/item1.xml', relabel);
     const otherSigner = await signingServer('other-signer');
     const signedElsewhere = await signedPackage(await labelledDocument(DIFFUSION_RESTREINTE, DIFFUSION_RESTREINTE), otherSigner);
     await otherSigner.close();
 
-    assert.deepEqual(await verdictOf(relabelled), {
-      statusCode: 200,
-      body: { status: 'altered', reason: 'The signature does not hold', changedParts: [], labelInformationPart: null },
-    });
+    const altered = { statusCode: 200, body: { status: 'altered', reason: 'The signature does not hold', changedParts: [], labelInformationPart: null } };
+    assert.deepEqual(await verdictOf(relabelled), altered);
     // Without trust anchors, the service trusts its own certificate alone.
     assert.deepEqual(await verdictOf(signedElsewhere), {
       statusCode: 200,
-      body: { status: 'altered', reason: 'The signing certificate is not trusted', changedParts: [], labelInformationPart: null },
+      body: { status: 'untrusted', reason: 'The signing certificate is not trusted', labelInformationPart: null },
     });
+    assert.deepEqual(await verdictOf(await withChangedPart(signedElsewhere, 'customXml/item1.xml', relabel)), altered);
   });
 
   it('finds a signature whose certificate was replaced, by another one or by what is none, altered', async () => {

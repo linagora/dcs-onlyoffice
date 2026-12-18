@@ -2,7 +2,7 @@ import { fastify, type FastifyInstance, type FastifyRequest } from 'fastify';
 import { accessDecision } from './access.ts';
 import { type DesignatedLabel, type LabelDates, type Originator, readOriginatorLabel, reviewDateFor, serializeOriginatorLabel } from './adatp4774.ts';
 import { DEFAULT_DOCUMENT_PARTS, serializeDocumentBinding } from './adatp4778.ts';
-import type { BindingSigner, KeySigner } from './binding-signature.ts';
+import { type BindingSigner, certificateNameOf, type KeySigner } from './binding-signature.ts';
 import { callerEmail, callerIsAdministrator } from './caller.ts';
 import { registerDirectoryAdministration } from './directory/administration.ts';
 import { type ClearanceTerms, type ClearanceTermsRequest, clearanceChoicesOf, readClearanceTerms } from './directory/clearance.ts';
@@ -52,6 +52,8 @@ export interface PolicyServerOptions {
   // other. Without trust anchors, the binding signing certificate alone is
   // trusted. The previous certificates of the key that signs bound labels,
   // as PEM, one after the other, still check the bound labels they signed.
+  // A revocation list is trusted up to its next update, and up to
+  // `statusMaxAgeMs` after it was issued when given.
   bindingSignature?: {
     signer: KeySigner;
     boundLabelSigner: KeySigner;
@@ -60,6 +62,7 @@ export interface PolicyServerOptions {
     trustAnchors?: string;
     revocationLists?: string;
     previousCertificates?: string;
+    statusMaxAgeMs?: number | null;
   };
   markingLanguage?: string;
   reviewPeriodYears?: number;
@@ -534,7 +537,7 @@ export async function buildPolicyServer(options: PolicyServerOptions): Promise<F
       const code = labelCode(base.policy, result.label);
       return { ok: true, code, labelXml: originatorLabelXml(base.policy, result.label, labelAuthority, storedDates(storedLabelXml, code)) };
     };
-    const { trust, bindingChain, previous } = labelAuthorityTrust(
+    const { trust, bindingChain, previous, vouchedBoundLabelCertificates, unknownStatuses } = labelAuthorityTrust(
       {
         binding: bindingSignature.signer.certificate,
         boundLabel: bindingSignature.boundLabelSigner.certificate,
@@ -544,9 +547,15 @@ export async function buildPolicyServer(options: PolicyServerOptions): Promise<F
         trustAnchors: bindingSignature.trustAnchors ?? '',
         revocationLists: bindingSignature.revocationLists ?? '',
         previousCertificates: bindingSignature.previousCertificates ?? '',
+        statusMaxAgeMs: bindingSignature.statusMaxAgeMs ?? null,
       },
-      now(),
+      now,
     );
+    // The service starts without the status of its own certificates, which
+    // may come back: its signatures read as not verified meanwhile.
+    for (const { key, certificate, reason } of unknownStatuses) {
+      app.log.warn({ key, ...certificateNameOf(certificate), reason }, 'The certificate status of a label authority key is unknown');
+    }
     // The bindings it signs carry the binding signing certificate's chain up
     // to and excluding the trust anchor, as Annex B.8 recommends.
     const { signer } = bindingSignature;
@@ -595,7 +604,7 @@ export async function buildPolicyServer(options: PolicyServerOptions): Promise<F
     // authority binds nothing in it that it does not read.
     registerLabelAssertions(app, {
       signer: bindingSignature.boundLabelSigner,
-      previousCertificates: previous.kept,
+      vouchedCertificates: vouchedBoundLabelCertificates,
       refusalOf: async (request, labelXml) => {
         const designated = readOriginatorLabel(labelXml);
         const found = designated === null ? null : designatedLabel(designated);

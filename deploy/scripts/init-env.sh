@@ -4,7 +4,11 @@
 # as those an upgrade introduces, and changes nothing else: other new settings
 # have defaults in the Compose file. A deploy/.env that trusts no certificate
 # authority gets a demo one, which certifies the key the label authority's
-# token generates. The signing key that earlier versions kept in deploy/.env
+# token generates, and the demo authority's revocation list, which revokes
+# nothing and stays fresh ten years, as long as the authority: the policy
+# service verifies no signature whose certificate status no fresh list gives.
+# A deploy/.env whose demo authority has no list gets one. The signing key
+# that earlier versions kept in deploy/.env
 # goes, since the token generates and keeps the key (ADR 0012): the
 # certificate of the key that goes joins the previous signing certificates,
 # which still check what it signed.
@@ -67,6 +71,15 @@ new_authority() {
     -extfile "$KEY_DIR/extensions.cnf" -extensions authority -out "$KEY_DIR/authority.pem"
 }
 
+# The demo authority's revocation list, which revokes nothing, fresh ten
+# years, generated before deploy/.env is written.
+new_revocation_list() {
+  : > "$KEY_DIR/index.txt"
+  printf '01\n' > "$KEY_DIR/crlnumber"
+  printf '[ ca ]\ndefault_ca = demo\n[ demo ]\ndatabase = index.txt\ncrlnumber = crlnumber\ndefault_md = sha256\n' > "$KEY_DIR/ca.cnf"
+  (cd "$KEY_DIR" && quietly openssl ca -config ca.cnf -gencrl -keyfile authority.key -cert authority.pem -crldays 3650 -out authority.crl)
+}
+
 # A line of .env.example, with a fresh value when it is an empty secret.
 with_secret() {
   case "$1" in
@@ -80,6 +93,8 @@ with_secret() {
       printf '%s%s\n' "$1" "$(encoded authority.pem)" ;;
     BINDING_AUTHORITY_KEY=)
       printf '%s%s\n' "$1" "$(encoded authority.key)" ;;
+    BINDING_REVOCATION_LISTS=)
+      printf '%s%s\n' "$1" "$(encoded authority.crl)" ;;
     *)
       printf '%s\n' "$1" ;;
   esac
@@ -96,6 +111,7 @@ require_openssl() {
 if [ ! -e "$ENV_FILE" ]; then
   require_openssl
   new_authority
+  new_revocation_list
   while IFS= read -r line || [ -n "$line" ]; do
     with_secret "$line"
   done < "$EXAMPLE" > "$ENV_FILE"
@@ -150,6 +166,21 @@ fi
 if [ "$anchors_set" = false ] && [ "$issued_certificate" = false ]; then
   missing="$missing $AUTHORITY_SETTINGS"
 fi
+# The demo authority, new or not, comes with its revocation list when
+# deploy/.env gives none.
+demo_list=none
+if ! is_set BINDING_REVOCATION_LISTS; then
+  case " $missing " in
+    *" BINDING_AUTHORITY_KEY "*) demo_list=new ;;
+    *)
+      if is_set BINDING_AUTHORITY_KEY; then
+        demo_list=existing
+      fi ;;
+  esac
+fi
+if [ "$demo_list" != none ]; then
+  missing="$missing BINDING_REVOCATION_LISTS"
+fi
 
 # A line of deploy/.env: none for the key that earlier versions kept, and no
 # value for its certificate, which joins the previous signing certificates
@@ -181,6 +212,14 @@ if [ -n "$missing" ] || [ "$migrated" = true ]; then
   case " $missing " in
     *" BINDING_AUTHORITY_KEY "*) new_authority ;;
   esac
+  # The demo authority's certificate is the first of the trust anchors.
+  if [ "$demo_list" = existing ]; then
+    decoded BINDING_AUTHORITY_KEY > "$KEY_DIR/authority.key"
+    decoded BINDING_TRUST_ANCHORS | openssl x509 -out "$KEY_DIR/authority.pem"
+  fi
+  if [ "$demo_list" != none ]; then
+    new_revocation_list
+  fi
   # The previous signing certificates, then the one of the key that goes.
   if [ "$migrated" = true ] && [ "$issued_certificate" = true ]; then
     {

@@ -38,11 +38,23 @@ interface SignatureAnswer {
   replacement: { before: string | null; after: string } | null;
 }
 
+// The certificate whose status the policy service could not learn, by its
+// names.
+interface CertificateName {
+  subject: string;
+  issuer: string;
+  serialNumber: string;
+}
+
 // What the policy service finds in a stored file: a binding whose signature
-// holds, one that no longer matches it, one without a signature, or no labels.
+// holds, one that no longer matches it, one that a certificate it does not
+// trust or a revoked one signed, one it could not verify for lack of a
+// certificate's status, one without a signature, or no labels.
 type BindingVerification = (
   | { status: 'valid' }
   | { status: 'altered'; reason: string; changedParts: string[] }
+  | { status: 'untrusted' | 'revoked'; reason: string }
+  | { status: 'certificate-status-unknown'; reason: string; certificate: CertificateName }
   | { status: 'unsigned' }
   | { status: 'unlabelled' }
 ) & {
@@ -227,8 +239,10 @@ export class BindingSignatures {
   // Checks a stored file being served, aside: it is served all the same. A
   // file that no longer matches its binding's signature, or whose signature
   // is not the latest the portal stored for the document, goes into the
-  // journal, and so does one that holds none, until its next save signs it,
-  // with who downloaded it, if anyone did.
+  // journal, and so does one that a certificate the platform does not trust
+  // or a revoked one signed, one whose signature it could not verify for lack
+  // of a certificate's status, and one that holds none, until its next save
+  // signs it, with who downloaded it, if anyone did.
   checkAside(file: Uint8Array, document: CheckedDocument, servedTo: ServedTo, downloader: UserIdentity | null): void {
     this.#check(file, document, servedTo, downloader).catch((error: unknown) => {
       this.#log.error({ documentId: document.id, servedTo, err: error }, 'The signature of a stored file could not be checked');
@@ -247,11 +261,27 @@ export class BindingSignatures {
     const alert = (level: 'info' | 'warn', message: string, fields: Record<string, unknown>): void => {
       this.#journal.record({ category: 'stored-file', level, message, documentId, fields: { servedTo, ...fields }, people });
     };
-    if (verification.status === 'altered' && !superseded) {
-      const { reason, changedParts } = verification;
-      alert('warn', 'Stored file no longer matches its signature', { reason, changedParts });
-    } else if (verification.status === 'unsigned') {
-      alert('info', 'Stored file unsigned', {});
+    switch (verification.status) {
+      case 'altered':
+        if (!superseded) {
+          alert('warn', 'Stored file no longer matches its signature', { reason: verification.reason, changedParts: verification.changedParts });
+        }
+        break;
+      case 'untrusted':
+        alert('warn', 'Stored file signature not trusted', { reason: verification.reason });
+        break;
+      case 'revoked':
+        alert('warn', 'Stored file signed with a revoked certificate', { reason: verification.reason });
+        break;
+      case 'certificate-status-unknown':
+        alert('warn', 'Stored file signature not verified for lack of certificate status', { reason: verification.reason, certificate: verification.certificate });
+        break;
+      case 'unsigned':
+        alert('info', 'Stored file unsigned', {});
+        break;
+      case 'valid':
+      case 'unlabelled':
+        break;
     }
     // The platform never writes one (ADR 0005): it came from outside, and Word
     // could show its label instead of the signed one.
@@ -349,11 +379,30 @@ function readVerification(body: unknown): BindingVerification | null {
   if (body.status === 'valid' || body.status === 'unsigned' || body.status === 'unlabelled') {
     return { status: body.status, labelInformationPart };
   }
-  if (body.status !== 'altered' || !('reason' in body) || typeof body.reason !== 'string' || !('changedParts' in body) || !Array.isArray(body.changedParts)) {
+  if (!('reason' in body) || typeof body.reason !== 'string') {
+    return null;
+  }
+  const { reason } = body;
+  if (body.status === 'untrusted' || body.status === 'revoked') {
+    return { status: body.status, reason, labelInformationPart };
+  }
+  if (body.status === 'certificate-status-unknown') {
+    const certificate = 'certificate' in body ? readCertificateName(body.certificate) : null;
+    return certificate === null ? null : { status: body.status, reason, certificate, labelInformationPart };
+  }
+  if (body.status !== 'altered' || !('changedParts' in body) || !Array.isArray(body.changedParts)) {
     return null;
   }
   const changedParts: unknown[] = body.changedParts;
-  return changedParts.every((changed): changed is string => typeof changed === 'string') ? { status: 'altered', reason: body.reason, changedParts, labelInformationPart } : null;
+  return changedParts.every((changed): changed is string => typeof changed === 'string') ? { status: 'altered', reason, changedParts, labelInformationPart } : null;
+}
+
+function readCertificateName(value: unknown): CertificateName | null {
+  if (typeof value !== 'object' || value === null || !('subject' in value) || !('issuer' in value) || !('serialNumber' in value)) {
+    return null;
+  }
+  const { subject, issuer, serialNumber } = value;
+  return typeof subject === 'string' && typeof issuer === 'string' && typeof serialNumber === 'string' ? { subject, issuer, serialNumber } : null;
 }
 
 function readSignatureAnswer(body: unknown): SignatureAnswer | null {
