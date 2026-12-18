@@ -1,3 +1,4 @@
+import { SignerUnavailable } from '@dcs/pkcs11';
 import type { Element } from '@xmldom/xmldom';
 import type { FastifyInstance, FastifyRequest } from 'fastify';
 import type JSZip from 'jszip';
@@ -14,7 +15,6 @@ import {
   ensureSignsWith,
   type ServedDocument,
   signedDocumentBinding,
-  SignerUnavailable,
   verifyDocumentBinding,
 } from './binding-signature.ts';
 import { customXmlParts, declaredContentTypes, loadPackage, mainPartOf, partNamesOf } from './opc.ts';

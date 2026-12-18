@@ -1,4 +1,5 @@
 import { type BinaryLike, createPublicKey, type KeyLike, KeyObject, X509Certificate } from 'node:crypto';
+import type { KeySigner } from '@dcs/pkcs11';
 import type { Element } from '@xmldom/xmldom';
 import { type HashAlgorithm, type SignatureAlgorithm, SignedXml } from 'xml-crypto';
 import { escapeXml, LABEL_NAMESPACE } from './adatp4774.ts';
@@ -121,19 +122,13 @@ export type BindingVerification =
   | { status: 'certificate-status-unknown'; reason: StatusUnknownReason; certificate: CertificateName }
   | { status: 'unsigned' };
 
-// A key the label authority signs with, wherever it is kept, and the
-// certificate, as PEM, that says whose key it is: the key that signs
-// document label bindings, on P-384 unless the algorithm setting says
-// otherwise, or the P-256 key that signs bound labels. It signs with ECDSA
-// over the digest of what it is given that its key's curve pairs with,
-// SHA-256 for P-256, SHA-384 for P-384 and SHA-512 for P-521, and gives r
-// and s concatenated, as both XML Signature 1.1 (section 6.4.3) and JWS
-// (RFC 7518, section 3.4) carry them. It throws SignerUnavailable when its
-// key cannot sign.
-export interface KeySigner {
-  certificate: string;
-  sign(data: Uint8Array): Uint8Array;
-}
+// The label authority signs with two keys (KeySigner), wherever they are
+// kept: the key that signs document label bindings, on P-384 unless the
+// algorithm setting says otherwise, and the P-256 key that signs bound
+// labels. A key that cannot sign throws SignerUnavailable: the policy service
+// answers that it is unavailable, with the binding of a save written
+// unsigned, and the portal stores the save with it and logs the failure
+// (ADR 0012).
 
 // The key that signs document label bindings, with the chain that its
 // bindings carry after its certificate, its issuer's first, as PEM.
@@ -150,16 +145,6 @@ export function ensureSignsWith(signer: BindingSigner, algorithm: SignatureAlgor
   if (key.asymmetricKeyType !== 'ec' || key.asymmetricKeyDetails?.namedCurve !== curve.nodeName) {
     throw new Error(`Signing document label bindings with ${algorithm} needs an EC ${curve.name} key`);
   }
-}
-
-// Why a signer could not sign, as when its token is out of reach: the policy
-// service answers that it is unavailable, with the binding of a save written
-// unsigned, and the portal stores the save with it and logs the failure
-// (ADR 0012).
-export class SignerUnavailable extends Error {
-  // A request that ends with this error is answered with this status, and a
-  // generic message (errors.ts).
-  readonly statusCode = 503;
 }
 
 // Who signs a binding, with which algorithms, when, and for which document:

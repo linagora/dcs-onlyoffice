@@ -7,12 +7,12 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { after, before, describe, it } from 'node:test';
 import { promisify } from 'node:util';
+import { certificatesInToken, tokenSigner } from '@dcs/pkcs11';
 import { DOMParser } from '@xmldom/xmldom';
 import type { FastifyInstance, LightMyRequestResponse } from 'fastify';
 import JSZip from 'jszip';
 import pkcs11js from 'pkcs11js';
-import { certificatesInToken, type KeyLabels } from '../src/label-authority-token.ts';
-import { tokenSigner } from '../src/token-signer.ts';
+import type { KeyLabels } from '../src/label-authority-token.ts';
 import { type Assertion, LABEL_SCHEMA, signingInputOf } from './assertion-signing-input.ts';
 import { type Authority, authority, freshAround, intermediate, issuedFor, revocationList } from './certificates.ts';
 import { MemoryClearanceStore } from './clearance-store.ts';
@@ -214,7 +214,7 @@ describe('The label authority keys in a PKCS#11 token', () => {
     const { tokenLabel = TOKEN_LABEL, trustAnchors = demoAuthority.pem, previousCertificates = '', algorithms = '', logLines = null } = service;
     const revocationLists = service.revocationLists ?? (await listsFreshToday(demoAuthority));
     const keyLabels = { ...KEY_LABELS, ...labels };
-    const token = { module, tokenLabel, pin: PIN };
+    const token = { module, tokenLabel, pin: PIN, holder: 'label authority' };
     return policyServer({
       spifDirectory: DEMO_SPIFS,
       clearanceDirectory: { store: new MemoryClearanceStore(), seedFolder: DEMO_SEEDS },

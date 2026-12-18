@@ -4,11 +4,11 @@ import { createPrivateKey, createPublicKey, KeyObject, randomBytes, sign, webcry
 import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
+import type { KeySigner } from '@dcs/pkcs11';
 import { AsnConvert } from '@peculiar/asn1-schema';
 import { GeneralName, GeneralSubtree, GeneralSubtrees, id_ce_nameConstraints, NameConstraints } from '@peculiar/asn1-x509';
 import * as x509 from '@peculiar/x509';
 import { signingHashOf } from '../src/algorithms.ts';
-import type { KeySigner } from '../src/binding-signature.ts';
 
 x509.cryptoProvider.set(webcrypto);
 

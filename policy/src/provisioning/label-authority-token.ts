@@ -1,10 +1,10 @@
 import 'reflect-metadata';
 import { createPrivateKey, createPublicKey, type KeyObject, randomBytes, webcrypto, X509Certificate } from 'node:crypto';
+import { bufferAttribute, certificateLabelled, certificatesKept, closeSession, loaded, loggedIn, objectLabelled, slotOf, type TokenSettings } from '@dcs/pkcs11';
 import * as x509 from '@peculiar/x509';
 import pkcs11js from 'pkcs11js';
 import type { Handle, Template } from 'pkcs11js';
 import { chainAmong, sameCertificate } from '../certification-paths.ts';
-import { bufferAttribute, certificateLabelled, certificatesKept, closeSession, loaded, loggedIn, objectLabelled, slotOf, type TokenSettings } from '../label-authority-token.ts';
 import { certificatesIn } from '../pem.ts';
 import { distinguishedNameOf } from '../signature-trust.ts';
 

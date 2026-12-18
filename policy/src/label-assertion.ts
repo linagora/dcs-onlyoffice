@@ -1,7 +1,7 @@
 import { createHash, X509Certificate } from 'node:crypto';
+import type { KeySigner } from '@dcs/pkcs11';
 import type { FastifyInstance, FastifyRequest } from 'fastify';
 import { LABEL_NAMESPACE } from './adatp4774.ts';
-import type { KeySigner } from './binding-signature.ts';
 import { hasExactly, readField, readTextField } from './guards.ts';
 import { isP256Key } from './signature-trust.ts';
 

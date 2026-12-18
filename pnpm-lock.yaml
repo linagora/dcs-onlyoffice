@@ -41,6 +41,19 @@ importers:
         specifier: 7.0.2
         version: 7.0.2
 
+  pkcs11:
+    dependencies:
+      pkcs11js:
+        specifier: 2.1.7
+        version: 2.1.7
+    devDependencies:
+      '@types/node':
+        specifier: ^22.0.0
+        version: 22.20.4
+      typescript:
+        specifier: 7.0.2
+        version: 7.0.2
+
   plugin:
     dependencies:
       '@opentdf/sdk':
@@ -62,6 +75,9 @@ importers:
 
   policy:
     dependencies:
+      '@dcs/pkcs11':
+        specifier: workspace:*
+        version: link:../pkcs11
       '@noble/post-quantum':
         specifier: 0.6.1
         version: 0.6.1
