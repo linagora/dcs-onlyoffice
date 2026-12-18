@@ -52,6 +52,12 @@ test('a document beyond a clearance is listed without its name, and does not ope
     expect(refusal).not.toContain(documentId);
   }
   expect((await browserFetch(bob, `/documents/${documentId}/forcesave`, 'POST')).status).toBe(403);
+  // The policy relay answers about it as it answers about a document that
+  // does not exist, so that its answers do not tell which documents exist.
+  for (const id of [documentId, 'fictional-missing-document']) {
+    const locks = await browserFetch(bob, `/api/policy/documents/${id}/locks`);
+    expect({ status: locks.status, body: locks.body.toString('utf8') }, id).toEqual({ status: 403, body: '{"error":"Access denied"}' });
+  }
   await bob.context().close();
 });
 

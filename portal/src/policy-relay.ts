@@ -35,8 +35,10 @@ export function registerPolicyRelay(app: FastifyInstance, options: PolicyRelayOp
       if (documentId !== null) {
         const document = await findDocument(options.documentsDirectory, decodeURIComponent(documentId));
         const decision = document === null ? null : await options.documentAccess.decideOne(user, document);
+        // A document that does not exist gets the answer of one the person
+        // may not open, so that the answers tell nobody which documents exist.
         if (decision === null || !decision.open) {
-          return reply.code(document === null ? 404 : 403).send({ error: document === null ? 'Document not found' : 'Access denied' });
+          return reply.code(403).send({ error: 'Access denied' });
         }
       }
       const posted = request.method === 'POST';

@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
 import { setTimeout } from 'node:timers/promises';
 import path from 'node:path';
@@ -18,6 +19,7 @@ import { type DocumentDecision, DocumentAccessCheck } from './document-access.ts
 import { StoredLabels, storedPortionPartOf } from './document-labels.ts';
 import { registerDocumentServerRoutes } from './document-server-routes.ts';
 import { EditingSessions } from './editing-sessions.ts';
+import { registerErrorHandler } from './errors.ts';
 import {
   createDocumentFromTemplate,
   DOCUMENT_FORMATS,
@@ -71,7 +73,10 @@ const FORCE_SAVE_ATTEMPTS = 10;
 const FORCE_SAVE_RETRY_MS = 500;
 
 export function buildServer(config: PortalConfig): FastifyInstance {
-  const app = fastify({ logger: true, trustProxy: true });
+  // Each request is known by a random identifier, which an error's answer
+  // gives and the log holds.
+  const app = fastify({ logger: true, trustProxy: true, genReqId: () => randomUUID() });
+  registerErrorHandler(app);
 
   app.register(fastifyStatic, {
     root: path.join(import.meta.dirname, '..', 'public'),

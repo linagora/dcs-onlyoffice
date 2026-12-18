@@ -1,7 +1,9 @@
+import { randomUUID } from 'node:crypto';
 import { fastify, type FastifyInstance, type FastifyRequest } from 'fastify';
 import { accessDecision } from './access.ts';
 import { type DesignatedLabel, type LabelDates, type Originator, readOriginatorLabel, reviewDateFor, serializeOriginatorLabel } from './adatp4774.ts';
 import { DEFAULT_DOCUMENT_PARTS, serializeDocumentBinding } from './adatp4778.ts';
+import { registerErrorHandler } from './errors.ts';
 import { algorithmSettingFrom } from './algorithms.ts';
 import { type BindingSigner, type BindingTrust, certificateNameOf, type KeySigner } from './binding-signature.ts';
 import { callerEmail, callerIsAdministrator } from './caller.ts';
@@ -125,7 +127,10 @@ export async function buildPolicyServer(options: PolicyServerOptions): Promise<F
   const now = options.now ?? ((): Date => new Date());
   const rollupRule = options.rollupRule ?? 'clear-parts';
   const administratorsGroup = options.administratorsGroup ?? 'dcs-maquette-admin';
-  const app = fastify({ logger: options.logger ?? false });
+  // Each request is known by a random identifier, which an error's answer
+  // gives and the log holds.
+  const app = fastify({ logger: options.logger ?? false, genReqId: () => randomUUID() });
+  registerErrorHandler(app);
   registerCallerCheck(app, {
     client: options.clientSecret,
     signing: options.bindingSignature?.secret ?? null,

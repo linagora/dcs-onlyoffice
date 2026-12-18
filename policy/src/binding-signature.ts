@@ -157,7 +157,8 @@ export function ensureSignsWith(signer: BindingSigner, algorithm: SignatureAlgor
 // unsigned, and the portal stores the save with it and logs the failure
 // (ADR 0012).
 export class SignerUnavailable extends Error {
-  // Fastify answers a request that ends with this error with this status.
+  // A request that ends with this error is answered with this status, and a
+  // generic message (errors.ts).
   readonly statusCode = 503;
 }
 
