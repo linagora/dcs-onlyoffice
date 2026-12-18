@@ -112,7 +112,7 @@ The certificates of the authorities above a certificate, its issuer's first: as 
 _Avoid_: certificate bundle
 
 **Certificate status**:
-What a fresh revocation list of the authority that issued a certificate says of it: good, or revoked. A list is fresh from its issue to its next update, and within the maximum age a deployment may set. Every certificate on a certification path below its trust anchor needs a known status; without one, the signature counts as not verified. A list past its next update gives no status, even for a certificate it revokes. Not a **Revocation**, which is a change of clearance.
+What a fresh revocation list of the authority that issued a certificate, or a fresh answer of an OCSP responder, says of it: good, or revoked. The lists come from the deployment, or from the distribution points the certificate names, and the answers from the responders it names. A list or an answer is fresh from its issue to its next update, and within the maximum age a deployment may set. A certificate that one source revokes is revoked. Every certificate on a certification path below its trust anchor needs a known status; without one, the signature counts as not verified. A list past its next update gives no status, even for a certificate it revokes. Not a **Revocation**, which is a change of clearance.
 _Avoid_: revocation (for a certificate), CRL check, validity (which is a certificate's own period)
 
 **Algorithm setting**:
