@@ -1,0 +1,92 @@
+import assert from 'node:assert/strict';
+import path from 'node:path';
+import { after, before, describe, it } from 'node:test';
+import type { FastifyInstance } from 'fastify';
+import type { Clearance } from '../src/directory/clearance.ts';
+import { fieldOf } from '../src/directory/record.ts';
+import { MemoryClearanceStore } from './clearance-store.ts';
+import { asClient, policyServer } from './client.ts';
+
+const DEMO_SPIFS = path.join(import.meta.dirname, '..', '..', 'deploy', 'spif');
+// What a failing database says, which no caller may read.
+const INTERNAL_DETAIL = 'connection to fictional-database.internal:5432 refused';
+const GENERIC_ANSWER = 'The policy service could not answer';
+
+// A directory whose database fails once the service has started.
+class FailingClearanceStore extends MemoryClearanceStore {
+  override async clearanceOf(): Promise<Clearance | null> {
+    throw new Error(INTERNAL_DETAIL);
+  }
+}
+
+// A directory whose database says it is unavailable, as an error that
+// declares its status does.
+class UnavailableClearanceStore extends MemoryClearanceStore {
+  override async clearanceOf(): Promise<Clearance | null> {
+    throw Object.assign(new Error(INTERNAL_DETAIL), { statusCode: 503 });
+  }
+}
+
+describe('errors that the policy service does not handle', () => {
+  let failing: FastifyInstance;
+  let unavailable: FastifyInstance;
+  const logLines: string[] = [];
+  const logger = {
+    stream: {
+      write: (line: string) => {
+        logLines.push(line);
+      },
+    },
+  };
+  before(async () => {
+    failing = await policyServer({ spifDirectory: DEMO_SPIFS, clearanceDirectory: { store: new FailingClearanceStore(), seedFolder: null }, logger });
+    unavailable = await policyServer({ spifDirectory: DEMO_SPIFS, clearanceDirectory: { store: new UnavailableClearanceStore(), seedFolder: null }, logger });
+  });
+  after(async () => {
+    await failing.close();
+    await unavailable.close();
+  });
+
+  // The labels Alice may choose, which the directory gives.
+  async function allowedLabels(server: FastifyInstance): Promise<{ statusCode: number; body: string; json: unknown }> {
+    const response = await server.inject({
+      method: 'GET',
+      url: '/policies/DEMO-FR/labels/allowed',
+      headers: { ...asClient, 'x-user-email': encodeURIComponent('alice.martin@dcs.test') },
+    });
+    return { statusCode: response.statusCode, body: response.body, json: response.json() };
+  }
+
+  it('answers 500 with a generic message and a request identifier, which the log holds with the detail', async () => {
+    const answer = await allowedLabels(failing);
+    const requestId = fieldOf(answer.json, 'requestId');
+
+    assert.deepEqual([answer.statusCode, fieldOf(answer.json, 'error')], [500, GENERIC_ANSWER]);
+    assert.ok(typeof requestId === 'string' && requestId !== '', 'the answer names the request');
+    assert.doesNotMatch(answer.body, /fictional-database/);
+    const logged = logLines.map((line): unknown => JSON.parse(line)).filter((entry) => fieldOf(entry, 'reqId') === requestId);
+    assert.ok(
+      logged.some((entry) => fieldOf(fieldOf(entry, 'err'), 'message') === INTERNAL_DETAIL),
+      'the log holds the detail under the request identifier',
+    );
+  });
+
+  it('keeps the status that an error declares, with the generic message', async () => {
+    const answer = await allowedLabels(unavailable);
+
+    assert.deepEqual([answer.statusCode, fieldOf(answer.json, 'error')], [503, GENERIC_ANSWER]);
+    assert.doesNotMatch(answer.body, /fictional-database/);
+  });
+
+  it('keeps the message of an error that the request caused', async () => {
+    const response = await failing.inject({
+      method: 'POST',
+      url: '/labels/decisions',
+      headers: { ...asClient, 'content-type': 'application/json' },
+      payload: '{ not json',
+    });
+
+    assert.equal(response.statusCode, 400);
+    assert.match(String(fieldOf(response.json(), 'error')), /not valid JSON/);
+  });
+});
