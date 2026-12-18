@@ -1,6 +1,7 @@
-import { createHash, type KeyObject, randomBytes, verify } from 'node:crypto';
+import { createHash, randomBytes, verify } from 'node:crypto';
 import pkcs11js from 'pkcs11js';
 import type { Handle } from 'pkcs11js';
+import { type SigningHash, signingCurveOf } from './curves.ts';
 import { certificateLabelled, closeSession, loaded, loggedIn, objectLabelled, slotOf, type TokenSettings } from './token.ts';
 
 // A key, with the certificate, as PEM, that says whose key it is. It signs
@@ -20,15 +21,6 @@ export class SignerUnavailable extends Error {
   // generic message.
   readonly statusCode = 503;
 }
-
-type SigningHash = 'sha256' | 'sha384' | 'sha512';
-
-// The digest that each curve pairs with, by the name Node gives the curve.
-const HASHES_BY_CURVE: ReadonlyMap<string, SigningHash> = new Map([
-  ['prime256v1', 'sha256'],
-  ['secp384r1', 'sha384'],
-  ['secp521r1', 'sha512'],
-]);
 
 // A key in a PKCS#11 token. It signs the digest that its key's curve pairs
 // with. Some tokens drop a session they keep idle: a signature that fails
@@ -59,7 +51,11 @@ class TokenKey implements KeySigner {
         throw new Error(`The ${settings.holder}'s token holds no certificate for the key "${keyLabel}": store it in the token beside the key, under the same label`);
       }
       this.certificate = found.certificate.toString();
-      this.#hash = signingHashOf(found.certificate.publicKey, settings.holder);
+      const curve = signingCurveOf(found.certificate.publicKey);
+      if (curve === null) {
+        throw new Error(`The ${settings.holder} signs with EC P-256, P-384 or P-521 keys only`);
+      }
+      this.#hash = curve.hash;
       // A key that its certificate does not match would sign what every
       // reader takes for altered.
       const probe = randomBytes(32);
@@ -122,17 +118,6 @@ class TokenKey implements KeySigner {
       this.#opened = null;
     }
   }
-}
-
-// The digest a key signs over, as its curve pairs them. It throws for any
-// other key, which no holder signs with.
-function signingHashOf(key: KeyObject, holder: string): SigningHash {
-  const curve = key.asymmetricKeyType === 'ec' ? (key.asymmetricKeyDetails?.namedCurve ?? '') : '';
-  const hash = HASHES_BY_CURVE.get(curve) ?? null;
-  if (hash === null) {
-    throw new Error(`The ${holder} signs with EC P-256, P-384 or P-521 keys only`);
-  }
-  return hash;
 }
 
 // The signer whose key the token keeps under that label, with the

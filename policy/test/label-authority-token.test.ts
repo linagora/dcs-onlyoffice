@@ -1,13 +1,13 @@
 import assert from 'node:assert/strict';
 import { execFile, execFileSync } from 'node:child_process';
 import { verify, X509Certificate } from 'node:crypto';
-import { existsSync } from 'node:fs';
-import { mkdir, mkdtemp, readdir, readFile, rename, rm, writeFile } from 'node:fs/promises';
+import { mkdtemp, readdir, readFile, rename, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { after, before, describe, it } from 'node:test';
 import { promisify } from 'node:util';
-import { certificatesInToken, tokenSigner } from '@dcs/pkcs11';
+import { certificatesInToken, type TokenSettings, tokenSigner } from '@dcs/pkcs11';
+import { softHsmConfiguration, softHsmModule } from '@dcs/pkcs11/testing';
 import { DOMParser } from '@xmldom/xmldom';
 import type { FastifyInstance, LightMyRequestResponse } from 'fastify';
 import JSZip from 'jszip';
@@ -42,23 +42,6 @@ const PIN = 'fictional-user-pin';
 const SO_PIN = 'fictional-security-officer-pin';
 // A person of the demo seed, who may read DIFFUSION RESTREINTE.
 const ALICE = { id: 'alice', name: 'Alice Martin', email: 'alice.martin@dcs.test' };
-// SoftHSM's PKCS#11 library where Debian, Ubuntu and Alpine install it, then
-// where Homebrew does.
-const SOFTHSM_MODULES = [
-  '/usr/lib/softhsm/libsofthsm2.so',
-  '/usr/lib/x86_64-linux-gnu/softhsm/libsofthsm2.so',
-  '/usr/lib/aarch64-linux-gnu/softhsm/libsofthsm2.so',
-  '/opt/homebrew/lib/softhsm/libsofthsm2.so',
-  '/usr/local/lib/softhsm/libsofthsm2.so',
-];
-
-function softHsmModule(): string {
-  const found = [process.env.SOFTHSM2_MODULE ?? '', ...SOFTHSM_MODULES].find((candidate) => candidate !== '' && existsSync(candidate));
-  if (found === undefined) {
-    throw new Error('These tests need SoftHSM: brew install softhsm, or apt-get install softhsm2; SOFTHSM2_MODULE may name its PKCS#11 library');
-  }
-  return found;
-}
 
 function base64(text: string): string {
   return Buffer.from(text, 'utf8').toString('base64');
@@ -84,14 +67,6 @@ function exitCodeOf(error: unknown): number | null {
   return typeof error === 'object' && error !== null && 'code' in error && typeof error.code === 'number' ? error.code : null;
 }
 
-// A SoftHSM configuration that keeps its tokens in a folder of its own.
-async function softHsmConfiguration(directory: string): Promise<string> {
-  const tokens = path.join(directory, 'tokens');
-  await mkdir(tokens);
-  const configuration = path.join(directory, 'softhsm2.conf');
-  await writeFile(configuration, `directories.tokendir = ${tokens}\nobjectstore.backend = file\nlog.level = ERROR\n`);
-  return configuration;
-}
 
 // The certificates of the label authority's keys, PEM, by the use of each.
 interface Certificates {
@@ -214,7 +189,7 @@ describe('The label authority keys in a PKCS#11 token', () => {
     const { tokenLabel = TOKEN_LABEL, trustAnchors = demoAuthority.pem, previousCertificates = '', algorithms = '', logLines = null } = service;
     const revocationLists = service.revocationLists ?? (await listsFreshToday(demoAuthority));
     const keyLabels = { ...KEY_LABELS, ...labels };
-    const token = { module, tokenLabel, pin: PIN, holder: 'label authority' };
+    const token: TokenSettings = { module, tokenLabel, pin: PIN, holder: 'label authority' };
     return policyServer({
       spifDirectory: DEMO_SPIFS,
       clearanceDirectory: { store: new MemoryClearanceStore(), seedFolder: DEMO_SEEDS },

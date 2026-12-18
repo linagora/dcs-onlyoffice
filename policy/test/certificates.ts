@@ -4,11 +4,10 @@ import { createPrivateKey, createPublicKey, KeyObject, randomBytes, sign, webcry
 import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
-import type { KeySigner } from '@dcs/pkcs11';
+import { type KeySigner, signingCurveOf } from '@dcs/pkcs11';
 import { AsnConvert } from '@peculiar/asn1-schema';
 import { GeneralName, GeneralSubtree, GeneralSubtrees, id_ce_nameConstraints, NameConstraints } from '@peculiar/asn1-x509';
 import * as x509 from '@peculiar/x509';
-import { signingHashOf } from '../src/algorithms.ts';
 
 x509.cryptoProvider.set(webcrypto);
 
@@ -97,7 +96,14 @@ export interface PemSigner {
 // with the digest its key's curve pairs with, as the token's signer does.
 export function bindingSigner({ privateKey, certificate }: PemSigner): KeySigner {
   const key = createPrivateKey(privateKey);
-  return { certificate, sign: (data) => sign(signingHashOf(key), data, { key, dsaEncoding: 'ieee-p1363' }) };
+  const hashOf = (): string => {
+    const curve = signingCurveOf(key);
+    if (curve === null) {
+      throw new Error('The label authority signs with EC P-256, P-384 or P-521 keys only');
+    }
+    return curve.hash;
+  };
+  return { certificate, sign: (data) => sign(hashOf(), data, { key, dsaEncoding: 'ieee-p1363' }) };
 }
 
 // A key the tests keep in memory, on that curve, and its self-signed

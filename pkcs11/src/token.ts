@@ -5,24 +5,27 @@ import type { Handle } from 'pkcs11js';
 // The platform keeps its private keys in PKCS#11 tokens, never in a setting:
 // a hardware security module or a smart card in production, SoftHSM for the
 // demo. A token generates each key, keeps it, and signs with it; beside it,
-// under the same label, it keeps the certificate that says whose key it is
-// (ADR 0012). This module reaches a token, for the services that sign with
-// its keys, and for the jobs that ready it.
+// under the same label, it keeps the certificate that says whose key it is:
+// the label authority's token (ADR 0012) and the portal's (ADR 0015). This
+// module reaches a token, for the services that sign with its keys, and for
+// the jobs that ready it.
+
+// Who keeps their keys in a token, as messages name them.
+export type TokenHolder = 'label authority' | 'portal';
 
 // Where a token is: the PKCS#11 library that reaches it, the label of the
 // token, which designates the slot that holds it whatever number the slot
-// has, and the PIN of its user; and who keeps their keys in it, as messages
-// name them: the label authority, the portal.
+// has, and the PIN of its user; and who keeps their keys in it.
 export interface TokenSettings {
   module: string;
   tokenLabel: string;
   pin: string;
-  holder: string;
+  holder: TokenHolder;
 }
 
 // The token that the settings name: PKCS11_MODULE, PKCS11_TOKEN_LABEL and
 // PKCS11_PIN, which must all be set.
-export function tokenSettingsFrom(environment: NodeJS.ProcessEnv, holder: string): TokenSettings {
+export function tokenSettingsFrom(environment: NodeJS.ProcessEnv, holder: TokenHolder): TokenSettings {
   const required = (name: string): string => {
     const value = environment[name] ?? '';
     if (value === '') {
@@ -120,10 +123,9 @@ export function certificateLabelled(pkcs11: pkcs11js.PKCS11, session: Handle, la
   return handle === null ? null : { handle, certificate: new X509Certificate(bufferAttribute(pkcs11, session, handle, pkcs11js.CKA_VALUE)) };
 }
 
-// Every certificate the token that the settings name keeps, as PEM: those of
-// its holder's keys, and those of the authorities that certify them, now and
-// before. Certification paths go through them.
-export function certificatesInToken(settings: TokenSettings): string[] {
+// What `use` makes of a session with the token that the settings name,
+// logged in as its user, which closes afterwards.
+export function withSession<T>(settings: TokenSettings, use: (pkcs11: pkcs11js.PKCS11, session: Handle) => T): T {
   const pkcs11 = loaded(settings.module);
   const slot = slotOf(pkcs11, settings.tokenLabel);
   if (slot === null) {
@@ -131,10 +133,17 @@ export function certificatesInToken(settings: TokenSettings): string[] {
   }
   const session = loggedIn(pkcs11, slot, settings.pin, 0);
   try {
-    return certificatesKept(pkcs11, session).map((certificate) => certificate.toString());
+    return use(pkcs11, session);
   } finally {
     closeSession(pkcs11, session);
   }
+}
+
+// Every certificate the token that the settings name keeps, as PEM: those of
+// its holder's keys, and those of the authorities that certify them, now and
+// before. Certification paths go through them.
+export function certificatesInToken(settings: TokenSettings): string[] {
+  return withSession(settings, (pkcs11, session) => certificatesKept(pkcs11, session).map((certificate) => certificate.toString()));
 }
 
 // Every certificate the token keeps, whatever its label; one that does not

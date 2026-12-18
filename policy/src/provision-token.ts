@@ -1,7 +1,7 @@
 import { algorithmSettingFrom, signingCurveFor } from './algorithms.ts';
 import { labelAuthorityKeys } from './label-authority-token.ts';
-import { certificatesIn } from './pem.ts';
-import { type KeyProvisioning, provisionedCertificates } from './provisioning/label-authority-token.ts';
+import { givenCertificate, provisioningSettingsFrom, writeCertificates } from './provisioning/job-settings.ts';
+import { type KeyProvisioning, provisionedCertificates } from './provisioning/token.ts';
 
 // Readies the label authority's token for the policy service, then exits:
 // the two keys the policy service signs with, generated in the token, and
@@ -19,24 +19,13 @@ import { type KeyProvisioning, provisionedCertificates } from './provisioning/la
 // The certificates of the authorities that either setting gives after the
 // key's certificate, which certify it, go into the token as well.
 
-function decodedPem(name: string): string {
-  return Buffer.from(process.env[name] ?? '', 'base64').toString('utf8');
-}
-
-function givenCertificate(name: string): string | null {
-  const certificate = decodedPem(name);
-  return certificate === '' ? null : certificate;
-}
-
-// The first certificate of BINDING_TRUST_ANCHORS is the demo authority's.
-function firstCertificate(pem: string): string {
-  return certificatesIn(pem)[0]?.toString() ?? '';
-}
+// The one key of earlier versions, which the token may hold under either
+// label on another curve, signed bound labels too.
+const HELD_ON_ANOTHER_CURVE =
+  'If that key signed bound labels, as the one key of earlier versions did, add its certificate to BINDING_PREVIOUS_CERTIFICATES, so that the portions it sealed still open without a warning';
 
 try {
   const { token, keyLabels } = labelAuthorityKeys(process.env);
-  const soPin = process.env.PKCS11_SO_PIN ?? '';
-  const authorityKey = decodedPem('BINDING_AUTHORITY_KEY');
   const { signWith } = algorithmSettingFrom(process.env.ALGORITHMS ?? '').bindingSignatures;
   const keys: KeyProvisioning[] = [
     {
@@ -45,7 +34,8 @@ try {
       curve: signingCurveFor(signWith.signature).name,
       signs: 'document label bindings',
       demoSubject: 'CN=DCS ONLYOFFICE demo binding signer',
-      certificate: givenCertificate('BINDING_SIGNING_CERTIFICATE'),
+      certificate: givenCertificate(process.env, 'BINDING_SIGNING_CERTIFICATE'),
+      heldOnAnotherCurve: HELD_ON_ANOTHER_CURVE,
     },
     {
       label: keyLabels.boundLabel,
@@ -53,18 +43,11 @@ try {
       curve: 'P-256',
       signs: 'bound labels',
       demoSubject: 'CN=DCS ONLYOFFICE demo bound label signer',
-      certificate: givenCertificate('BOUND_LABEL_SIGNING_CERTIFICATE'),
+      certificate: givenCertificate(process.env, 'BOUND_LABEL_SIGNING_CERTIFICATE'),
+      heldOnAnotherCurve: HELD_ON_ANOTHER_CURVE,
     },
   ];
-  const provisioned = await provisionedCertificates({
-    ...token,
-    keys,
-    soPin: soPin === '' ? null : soPin,
-    authority: authorityKey === '' ? null : { privateKey: authorityKey, certificate: firstCertificate(decodedPem('BINDING_TRUST_ANCHORS')) },
-  });
-  for (const { key, certificate } of provisioned) {
-    process.stdout.write(`Key "${key.label}", which signs ${key.signs}:\n${certificate}`);
-  }
+  writeCertificates(await provisionedCertificates({ ...token, keys, ...provisioningSettingsFrom(process.env) }));
 } catch (error) {
   process.stderr.write(`${error instanceof Error ? error.message : String(error)}\n`);
   process.exitCode = 1;
