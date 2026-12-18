@@ -8,7 +8,7 @@ import { BINDING_NAMESPACE, bindablePartsOf, serializeDocumentBinding } from './
 import { type LabelMapping, labelOfSensitivityLabel } from './label-mapping.ts';
 import { appendRelationship, CONTENT_TYPES_PART, customXmlParts, declareContentType, declaredContentTypes, loadPackage, mainPartOf, type PackageKind, RELATIONSHIPS_NAMESPACE, xmlPartOf } from './opc.ts';
 import { bindingLabelXml, bindingVerdict, DOCX_TYPE, type DocumentLabelOf, type PackageLabels, packageBody, readPackageLabels, XLSX_TYPE } from './package-signing.ts';
-import type { SignatureTrust } from './certification-paths.ts';
+import type { BindingTrust } from './binding-signature.ts';
 import { removeLabelInformation } from './sensitivity-label.ts';
 import { parseXml } from './xml.ts';
 
@@ -72,8 +72,8 @@ const REFUSALS: Readonly<Record<UploadRefusal, string>> = {
 
 export interface UploadOptions {
   secret: string;
-  // What a binding signature's certificate is trusted by.
-  trust: SignatureTrust;
+  // What a binding signature is trusted by.
+  trust: BindingTrust;
   documentLabelOf: DocumentLabelOf;
   // A label code in its canonical form, or why it designates no label.
   readLabelCode: (code: string) => ReadLabel;
@@ -205,8 +205,8 @@ function boundLabelOf(labels: PackageLabels, options: UploadOptions): ReadLabel 
 }
 
 // Whether an uploaded file's binding signature holds with a certificate the
-// platform trusts, over parts unchanged since signing, for the document label
-// that its labels in clear still give.
+// platform trusts and algorithms it accepts, over parts unchanged since
+// signing, for the document label that its labels in clear still give.
 async function signatureStatus(zip: JSZip, labels: PackageLabels, options: UploadOptions): Promise<SignatureStatus> {
   if (labels.bindings.length === 0) {
     return 'absent';
@@ -215,8 +215,9 @@ async function signatureStatus(zip: JSZip, labels: PackageLabels, options: Uploa
   if (verdict.status === 'unsigned' || verdict.status === 'unlabelled') {
     return 'absent';
   }
-  // A signature that holds with a certificate the platform does not trust,
-  // or whose status is unknown, does not match the platform's either.
+  // A signature with an algorithm the platform does not accept, or that
+  // holds with a certificate it does not trust, or whose status is unknown,
+  // does not match the platform's either.
   if (verdict.status !== 'valid') {
     return 'not-matched';
   }

@@ -1,7 +1,8 @@
 import { createHash, randomBytes, verify } from 'node:crypto';
 import pkcs11js from 'pkcs11js';
 import type { Handle } from 'pkcs11js';
-import { type KeySigner, SignerUnavailable, signingHashOf } from './binding-signature.ts';
+import { type SigningHash, signingHashOf } from './algorithms.ts';
+import { type KeySigner, SignerUnavailable } from './binding-signature.ts';
 import { certificateLabelled, closeSession, loaded, loggedIn, objectLabelled, slotOf, type TokenSettings } from './label-authority-token.ts';
 
 // A key of the label authority in its token. It signs the digest that its
@@ -14,7 +15,7 @@ class TokenKey implements KeySigner {
   readonly #pkcs11: pkcs11js.PKCS11;
   readonly #settings: TokenSettings;
   readonly #keyLabel: string;
-  readonly #hash: 'sha256' | 'sha384';
+  readonly #hash: SigningHash;
   #opened: { session: Handle; key: Handle } | null = null;
 
   constructor(settings: TokenSettings, keyLabel: string) {
@@ -102,7 +103,7 @@ class TokenKey implements KeySigner {
 // The signer whose key the token keeps under that label, with the
 // certificate kept beside it. It throws when the token cannot be opened, holds
 // no such key or certificate, holds a certificate of another key, or a key
-// on a curve other than P-384 and P-256.
+// on a curve other than P-256, P-384 and P-521.
 export function tokenSigner(settings: TokenSettings, keyLabel: string): KeySigner {
   return new TokenKey(settings, keyLabel);
 }

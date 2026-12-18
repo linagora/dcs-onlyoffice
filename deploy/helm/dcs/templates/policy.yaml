@@ -97,6 +97,10 @@ spec:
             {{- include "dcs.secretEnv" (dict "root" $root "env" "BOUND_LABEL_SIGNING_CERTIFICATE" "optional" true) | nindent 12 }}
             {{- include "dcs.secretEnv" (dict "root" $root "env" "BINDING_AUTHORITY_KEY" "optional" true) | nindent 12 }}
             {{- include "dcs.secretEnv" (dict "root" $root "env" "BINDING_TRUST_ANCHORS" "optional" true) | nindent 12 }}
+            # The key that signs document label bindings is on the curve of
+            # the algorithm the setting signs with.
+            - name: ALGORITHMS
+              value: {{ .Values.policy.algorithms | quote }}
           resources:
             {{- toYaml .Values.policy.resources | nindent 12 }}
           volumeMounts:
@@ -139,6 +143,8 @@ spec:
               value: {{ .Values.policy.revocationLists | quote }}
             - name: BINDING_STATUS_MAX_AGE_HOURS
               value: {{ .Values.policy.statusMaxAgeHours | quote }}
+            - name: ALGORITHMS
+              value: {{ .Values.policy.algorithms | quote }}
             - name: ADMINISTRATORS_GROUP
               value: {{ .Values.groups.administrators | quote }}
           ports:

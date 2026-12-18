@@ -93,6 +93,11 @@ policy:
   # sets how many hours old a list may be besides; empty: none.
   revocationLists: ""
   statusMaxAgeHours: ""
+  # The algorithm setting, as JSON, which narrows by use the algorithms of
+  # ADatP-4778.2 Version 2's Tables 3 and 4 (docs/hosting.md); empty:
+  # bindings are signed with ecdsa-sha384 and SHA-384, and every algorithm of
+  # the tables is accepted.
+  algorithms: ""
   # The label authority's token, which keeps its two keys and their
   # certificates (ADR 0012, ADR 0013): the EC P-384 key that signs document
   # label bindings, and the EC P-256 key that signs bound labels. With no

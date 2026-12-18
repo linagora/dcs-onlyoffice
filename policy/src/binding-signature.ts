@@ -1,20 +1,28 @@
-import { type BinaryLike, createHash, createPublicKey, type KeyLike, KeyObject, verify, X509Certificate } from 'node:crypto';
+import { type BinaryLike, createPublicKey, type KeyLike, KeyObject, X509Certificate } from 'node:crypto';
 import type { Element } from '@xmldom/xmldom';
 import { type HashAlgorithm, type SignatureAlgorithm, SignedXml } from 'xml-crypto';
 import { escapeXml } from './adatp4774.ts';
 import { BINDING_NAMESPACE, DOCUMENT_BINDING_ID, packPartName, packUri, serializeDocumentBinding } from './adatp4778.ts';
+import {
+  type AcceptedAlgorithms,
+  DIGEST_ALGORITHMS,
+  DIGEST_NAMES,
+  type DigestAlgorithmName,
+  digestAlgorithmOf,
+  digestOf,
+  SIGNATURE_ALGORITHMS,
+  SIGNATURE_NAMES,
+  type SignatureAlgorithmName,
+  type SigningAlgorithms,
+  signatureAlgorithmOf,
+  signatureValueHolds,
+  signingCurveFor,
+} from './algorithms.ts';
 import { type Distrust, distinguishedName, MAX_PATH_CERTIFICATES, type RevokedReason, type SignatureTrust, type StatusUnknownReason, type UntrustedReason } from './certification-paths.ts';
 import { childElements, childrenNamed, parseXml } from './xml.ts';
 
 const SIGNATURE_NAMESPACE = 'http://www.w3.org/2000/09/xmldsig#';
 const EXCLUSIVE_C14N = 'http://www.w3.org/2001/10/xml-exc-c14n#';
-// ADatP-4778.2 Edition A Version 2 makes SHA-384 digests (Table 3) and ECDSA
-// with SHA-384 signatures (Table 4) mandatory, and ECDSA with SHA-256
-// optional, which Version 1 made mandatory and which bindings signed before
-// carry.
-const SHA384 = 'http://www.w3.org/2001/04/xmldsig-more#sha384';
-const ECDSA_SHA256 = 'http://www.w3.org/2001/04/xmldsig-more#ecdsa-sha256';
-const ECDSA_SHA384 = 'http://www.w3.org/2001/04/xmldsig-more#ecdsa-sha384';
 const WSU_NAMESPACE = 'http://docs.oasis-open.org/wss/2004/01/oasis-200401-wss-wssecurity-utility-1.0.xsd';
 // The namespace of the xsd prefix in the type of the signing time, which
 // ADatP-4778.2 Version 2 Annex A.4.16 sets to xsd:dateTime.
@@ -50,29 +58,42 @@ export interface CertificateName {
   serialNumber: string;
 }
 
+// Why a signature that holds is not trusted all the same: an algorithm it
+// uses is one the deployment's algorithm setting does not accept.
+export type AlgorithmReason = 'The signature algorithm is not accepted' | 'A digest algorithm is not accepted';
+
+// What a binding signature is trusted by: the certificates that may sign, and
+// the algorithms the deployment accepts.
+export interface BindingTrust {
+  certificates: SignatureTrust;
+  algorithms: AcceptedAlgorithms;
+}
+
 // What verifying a document label binding finds: a signature that holds,
 // over parts unchanged since, with a certificate the platform trusts; one
-// that no longer does, and why; one that holds with a certificate from which
-// no certification path that holds leads to a trust anchor, or that its
+// that no longer does, and why; one that holds with an algorithm the
+// deployment does not accept, or with a certificate from which no
+// certification path that holds leads to a trust anchor, or that its
 // authority, or one above it, revoked; one whose certificate status is
 // unknown, which counts as not verified, with the certificate concerned; or
 // none.
 export type BindingVerification =
   | { status: 'valid' }
   | { status: 'altered'; reason: AlterationReason; changedParts: string[] }
-  | { status: 'untrusted'; reason: UntrustedReason }
+  | { status: 'untrusted'; reason: UntrustedReason | AlgorithmReason }
   | { status: 'revoked'; reason: RevokedReason }
   | { status: 'certificate-status-unknown'; reason: StatusUnknownReason; certificate: CertificateName }
   | { status: 'unsigned' };
 
 // A key the label authority signs with, wherever it is kept, and the
-// certificate, as PEM, that says whose key it is: the P-384 key that signs
-// document label bindings, or the P-256 key that signs bound labels. It
-// signs with ECDSA over the digest of what it is given that its key's curve
-// pairs with, SHA-384 for P-384 and SHA-256 for P-256, and gives r and s
-// concatenated, as both XML Signature 1.1 (section 6.4.3) and JWS (RFC 7518,
-// section 3.4) carry them. It throws SignerUnavailable when its key cannot
-// sign.
+// certificate, as PEM, that says whose key it is: the key that signs
+// document label bindings, on P-384 unless the algorithm setting says
+// otherwise, or the P-256 key that signs bound labels. It signs with ECDSA
+// over the digest of what it is given that its key's curve pairs with,
+// SHA-256 for P-256, SHA-384 for P-384 and SHA-512 for P-521, and gives r
+// and s concatenated, as both XML Signature 1.1 (section 6.4.3) and JWS
+// (RFC 7518, section 3.4) carry them. It throws SignerUnavailable when its
+// key cannot sign.
 export interface KeySigner {
   certificate: string;
   sign(data: Uint8Array): Uint8Array;
@@ -84,28 +105,15 @@ export interface BindingSigner extends KeySigner {
   chain: readonly string[];
 }
 
-// The digest a key signs over, as its curve pairs them: SHA-384 for an EC
-// P-384 key, SHA-256 for an EC P-256 key. It throws for any other key, which
-// the label authority does not sign with.
-export function signingHashOf(key: KeyObject): 'sha256' | 'sha384' {
-  const curve = key.asymmetricKeyType === 'ec' ? key.asymmetricKeyDetails?.namedCurve : undefined;
-  if (curve === 'secp384r1') {
-    return 'sha384';
-  }
-  if (curve === 'prime256v1') {
-    return 'sha256';
-  }
-  throw new Error('The label authority signs with EC P-384 or P-256 keys only');
-}
-
-// The signer of document label bindings, which ecdsa-sha384 can use only if
-// its key is an EC P-384 key.
-export function ecdsaSha384Signer(signer: BindingSigner): BindingSigner {
+// Throws unless the signer of document label bindings can sign with the
+// algorithm: an ECDSA algorithm, with a key on the curve its digest pairs
+// with, since the label authority's token signs with EC keys alone.
+export function ensureSignsWith(signer: BindingSigner, algorithm: SignatureAlgorithmName): void {
+  const curve = signingCurveFor(algorithm);
   const key = new X509Certificate(signer.certificate).publicKey;
-  if (key.asymmetricKeyType !== 'ec' || key.asymmetricKeyDetails?.namedCurve !== 'secp384r1') {
-    throw new Error('Signing document label bindings with ecdsa-sha384 needs an EC P-384 key');
+  if (key.asymmetricKeyType !== 'ec' || key.asymmetricKeyDetails?.namedCurve !== curve.nodeName) {
+    throw new Error(`Signing document label bindings with ${algorithm} needs an EC ${curve.name} key`);
   }
-  return signer;
 }
 
 // Why a signer could not sign, as when its token is out of reach: the policy
@@ -116,10 +124,11 @@ export class SignerUnavailable extends Error {
   readonly statusCode = 503;
 }
 
-// Who signs a binding, when, and for which document: the one the portal
-// stores the package as, null when it names none.
+// Who signs a binding, with which algorithms, when, and for which document:
+// the one the portal stores the package as, null when it names none.
 export interface SigningContext {
   signer: BindingSigner;
+  signWith: SigningAlgorithms;
   now: Date;
   documentId: string | null;
 }
@@ -138,20 +147,22 @@ export interface SignedBinding {
   signatureValue: string;
 }
 
-class Sha384 implements HashAlgorithm {
-  getHash(xml: string): string {
-    return sha384(xml);
-  }
+// A digest algorithm of Version 2, as xml-crypto computes it.
+function hashAlgorithm(name: DigestAlgorithmName): new () => HashAlgorithm {
+  return class implements HashAlgorithm {
+    getHash(xml: string): string {
+      return digestOf(name, xml);
+    }
 
-  getAlgorithmName(): string {
-    return SHA384;
-  }
+    getAlgorithmName(): string {
+      return DIGEST_ALGORITHMS[name].uri;
+    }
+  };
 }
 
-// XML Signature 1.1 section 6.4.3: an ECDSA signature value is r and s
-// concatenated, not the DER structure OpenSSL gives by default. Only a
-// binding signer signs, with the algorithm ecdsaSha384With gives.
-function ecdsa(uri: string, hash: 'sha256' | 'sha384'): new () => SignatureAlgorithm {
+// A signature algorithm of Version 2, as xml-crypto verifies it. Only a
+// binding signer signs, with the algorithm signingAlgorithmWith gives.
+function signatureAlgorithm(name: SignatureAlgorithmName): new () => SignatureAlgorithm {
   return class implements SignatureAlgorithm {
     getSignature(_signedInfo: BinaryLike): string {
       throw new Error('Bindings are signed by a binding signer only');
@@ -159,32 +170,31 @@ function ecdsa(uri: string, hash: 'sha256' | 'sha384'): new () => SignatureAlgor
 
     verifySignature(material: string, key: KeyLike, signatureValue: string): boolean {
       const publicKey = key instanceof KeyObject ? key : createPublicKey(key);
-      return verify(hash, Buffer.from(material), { key: publicKey, dsaEncoding: 'ieee-p1363' }, Buffer.from(signatureValue, 'base64'));
+      return signatureValueHolds(name, Buffer.from(material), publicKey, Buffer.from(signatureValue, 'base64'));
     }
 
     getAlgorithmName(): string {
-      return uri;
+      return SIGNATURE_ALGORITHMS[name].uri;
     }
   };
 }
 
-const EcdsaSha256 = ecdsa(ECDSA_SHA256, 'sha256');
-const EcdsaSha384 = ecdsa(ECDSA_SHA384, 'sha384');
+// Every algorithm that Version 2's Tables 3 and 4 list as mandatory or
+// optional, by its URI, as xml-crypto takes them: a signature is verified
+// with whichever it names, and the algorithm setting then says whether the
+// deployment accepts it.
+const HASH_ALGORITHMS = Object.fromEntries(DIGEST_NAMES.map((name) => [DIGEST_ALGORITHMS[name].uri, hashAlgorithm(name)]));
+const VERIFYING_ALGORITHMS = Object.fromEntries(SIGNATURE_NAMES.map((name) => [SIGNATURE_ALGORITHMS[name].uri, signatureAlgorithm(name)]));
 
 // The signature algorithm with which xml-crypto has the signer sign: xml-crypto
 // creates the algorithm itself, and hands it the private key, which the
 // signer keeps instead.
-function ecdsaSha384With(signer: BindingSigner): new () => SignatureAlgorithm {
-  return class extends EcdsaSha384 {
+function signingAlgorithmWith(name: SignatureAlgorithmName, signer: BindingSigner): new () => SignatureAlgorithm {
+  return class extends signatureAlgorithm(name) {
     override getSignature(signedInfo: BinaryLike): string {
       return Buffer.from(signer.sign(signedInfoBytes(signedInfo))).toString('base64');
     }
   };
-}
-
-// The SHA-384 digest, in base64, of an XML text or of a package part.
-function sha384(data: string | Uint8Array): string {
-  return createHash('sha384').update(data).digest('base64');
 }
 
 function signedInfoBytes(signedInfo: BinaryLike): Uint8Array {
@@ -197,30 +207,33 @@ function signedInfoBytes(signedInfo: BinaryLike): Uint8Array {
 // The document label binding of a package, signed as ADatP-4778.2 Annexes A
 // and B lay out. Its DataReferences name the given package parts, with the
 // content types the package declares, and the parts go into a Manifest with
-// their SHA-384 digests: signature libraries do not read pack:/// addresses,
-// so a verifier digests those parts again itself. The signature also covers
-// the MetadataBinding, whose label it vouches for, and its properties: the
+// their digests: signature libraries do not read pack:/// addresses, so a
+// verifier digests those parts again itself. The signature also covers the
+// MetadataBinding, whose label it vouches for, and its properties: the
 // signing time and the document signed for. It goes first in the
-// BindingInformation element. Its key information carries the signing
-// certificate, then the signer's chain, each certificate in an
-// X509Certificate element of one X509Data, as Annex B.8 asks.
+// BindingInformation element, made with the signature and digest algorithms
+// given. Its key information carries the signing certificate, then the
+// signer's chain, each certificate in an X509Certificate element of one
+// X509Data, as Annex B.8 asks.
 export function signedDocumentBinding(
   labelXml: string,
   parts: ReadonlyMap<string, Uint8Array>,
   contentTypes: ReadonlyMap<string, string>,
-  { signer, now, documentId }: SigningContext,
+  { signer, signWith, now, documentId }: SigningContext,
 ): SignedBinding {
+  const digest = DIGEST_ALGORITHMS[signWith.digest].uri;
   const references = Array.from(
     parts,
-    ([name, bytes]) => `<Reference URI="${escapeXml(packUri(name))}"><DigestMethod Algorithm="${SHA384}"/><DigestValue>${sha384(bytes)}</DigestValue></Reference>`,
+    ([name, bytes]) => `<Reference URI="${escapeXml(packUri(name))}"><DigestMethod Algorithm="${digest}"/><DigestValue>${digestOf(signWith.digest, bytes)}</DigestValue></Reference>`,
   );
+  const signatureMethod = SIGNATURE_ALGORITHMS[signWith.signature].uri;
   const signature = new SignedXml({
     // xml-crypto signs only once given a private key, which it hands to the
     // signature algorithm; the signer's algorithm signs with the key the
     // signer keeps, and ignores this one.
     privateKey: Buffer.alloc(0),
     publicCert: [signer.certificate, ...signer.chain].join('\n'),
-    signatureAlgorithm: ECDSA_SHA384,
+    signatureAlgorithm: signatureMethod,
     canonicalizationAlgorithm: EXCLUSIVE_C14N,
     objects: [
       {
@@ -236,18 +249,18 @@ export function signedDocumentBinding(
       },
     ],
   });
-  signature.HashAlgorithms[SHA384] = Sha384;
-  signature.SignatureAlgorithms[ECDSA_SHA384] = ecdsaSha384With(signer);
+  signature.HashAlgorithms = HASH_ALGORITHMS;
+  signature.SignatureAlgorithms = { [signatureMethod]: signingAlgorithmWith(signWith.signature, signer) };
   signature.addReference({
     xpath: `//*[local-name(.)='MetadataBinding' and namespace-uri(.)='${BINDING_NAMESPACE}']`,
     transforms: [EXCLUSIVE_C14N],
-    digestAlgorithm: SHA384,
+    digestAlgorithm: digest,
   });
-  signature.addReference({ xpath: `//*[@Id='${MANIFEST_ID}']`, transforms: [EXCLUSIVE_C14N], digestAlgorithm: SHA384, type: `${SIGNATURE_NAMESPACE}Manifest` });
+  signature.addReference({ xpath: `//*[@Id='${MANIFEST_ID}']`, transforms: [EXCLUSIVE_C14N], digestAlgorithm: digest, type: `${SIGNATURE_NAMESPACE}Manifest` });
   signature.addReference({
     xpath: `//*[@Id='${PROPERTIES_ID}']`,
     transforms: [EXCLUSIVE_C14N],
-    digestAlgorithm: SHA384,
+    digestAlgorithm: digest,
     type: `${SIGNATURE_NAMESPACE}SignatureProperties`,
   });
   signature.computeSignature(serializeDocumentBinding(labelXml, [...parts.keys()], contentTypes), {
@@ -263,27 +276,30 @@ export function signedDocumentBinding(
   return { xml, signatureValue: signatureValueOf(signed) };
 }
 
-// Verifies a document label binding against the certificates the policy
-// service trusts. Only a binding as signedDocumentBinding writes it counts:
-// the signature and the MetadataBinding it covers, nothing beside them; the
-// signature's algorithms alone, and references to the MetadataBinding, the
-// Manifest and the signature properties. The signature must hold with one of
-// the certificates its KeyInfo holds, and that certificate be trusted at the
-// signing time its properties give, the others serving to build its
-// certification path. The package parts the signed Manifest
-// names are digested again. A part among `bindable`, those the binding
-// would reference now, that the Manifest does not name counts as changed too:
-// it was added since signing, or an earlier signature left it out. A package
+// Verifies a document label binding against what the policy service trusts.
+// Only a binding as signedDocumentBinding writes it counts: the signature and
+// the MetadataBinding it covers, nothing beside them; references to the
+// MetadataBinding, the Manifest and the signature properties, with any
+// signature and digest algorithms of Version 2's Tables 3 and 4. A binding
+// that names any other algorithm, or one the deployment's algorithm setting
+// leaves out, is not trusted, and its signature is not checked: no verifier
+// checks one with an algorithm it does not know. The signature must then
+// hold with one of the certificates its KeyInfo holds, the others serving to
+// build its certification path. The package parts the signed Manifest names
+// are digested again. A part among `bindable`, those the binding would
+// reference now, that the Manifest does not name counts as changed too: it
+// was added since signing, or an earlier signature left it out. A package
 // whose parts are unchanged is then checked against the document it is
 // served as: the one its signature names, and the latest signature the
 // portal stored for it. Only a package that matches its signature is then
-// checked for trust in the signing certificate: a package that no longer
-// matches reads as altered, whoever signed it.
+// checked for trust in its signing certificate, at the signing time its
+// properties give. A package that no longer matches reads as altered,
+// whoever signed it.
 export function verifyDocumentBinding(
   bindingXml: string,
   parts: ReadonlyMap<string, Uint8Array>,
   bindable: readonly string[],
-  trust: SignatureTrust,
+  trust: BindingTrust,
   served: ServedDocument,
 ): BindingVerification {
   const parsed = parseXml(bindingXml);
@@ -296,6 +312,10 @@ export function verifyDocumentBinding(
   }
   if (!holdsOnlySignedContent(parsed.root)) {
     return bindingAltered('The binding holds what its signature does not cover');
+  }
+  const unaccepted = unacceptedAlgorithmOf(signature, trust.algorithms);
+  if (unaccepted !== null) {
+    return { status: 'untrusted', reason: unaccepted };
   }
   const carried = carriedCertificatesOf(signature);
   const signing = carried === null ? null : signingVerifierOf(carried, signature.toString(), bindingXml);
@@ -311,13 +331,13 @@ export function verifyDocumentBinding(
   const properties = signedElement(verifier.getSignedReferences(), 'SignatureProperties');
   const references = childrenNamed(manifest, SIGNATURE_NAMESPACE, 'Reference').map((reference) => {
     const uri = reference.getAttribute('URI') ?? '';
-    return { reference, uri, name: packPartName(uri) };
+    const method = childrenNamed(reference, SIGNATURE_NAMESPACE, 'DigestMethod')[0]?.getAttribute('Algorithm') ?? '';
+    return { reference, uri, name: packPartName(uri), algorithm: digestAlgorithmOf(method) };
   });
-  const digestChanged = references.flatMap(({ reference, uri, name }) => {
+  const digestChanged = references.flatMap(({ reference, uri, name, algorithm }) => {
     const part = name === null ? null : (parts.get(name) ?? null);
-    const method = childrenNamed(reference, SIGNATURE_NAMESPACE, 'DigestMethod')[0]?.getAttribute('Algorithm');
     const digest = childrenNamed(reference, SIGNATURE_NAMESPACE, 'DigestValue')[0]?.textContent?.trim();
-    return method === SHA384 && part !== null && sha384(part) === digest ? [] : [name ?? uri];
+    return algorithm !== null && part !== null && digestOf(algorithm, part) === digest ? [] : [name ?? uri];
   });
   const named = new Set(references.map(({ name }) => name));
   const unreferenced = bindable.filter((part) => !named.has(part));
@@ -335,7 +355,7 @@ export function verifyDocumentBinding(
   if (served.latestSignature !== null && signatureValueOf(signature) !== served.latestSignature) {
     return bindingAltered('Not the latest signed version');
   }
-  const distrust = trust.distrustOf(
+  const distrust = trust.certificates.distrustOf(
     certificate,
     carried.filter((other) => other !== certificate),
     signingTimeOf(properties),
@@ -345,6 +365,32 @@ export function verifyDocumentBinding(
 
 export function bindingAltered(reason: AlterationReason): BindingVerification {
   return { status: 'altered', reason, changedParts: [] };
+}
+
+// Why a signature uses an algorithm the deployment does not accept: its
+// signature algorithm, or the digest algorithm of a reference, in its signed
+// info or in its Manifest, is one Version 2 does not list as mandatory or
+// optional, or one the algorithm setting leaves out; null when it accepts
+// them all. It reads them where xml-crypto does: the first SignatureMethod
+// in the signature, and the references of its SignedInfo, whatever their
+// namespace.
+function unacceptedAlgorithmOf(signature: Element, accepted: AcceptedAlgorithms): AlgorithmReason | null {
+  const method = Array.from(signature.getElementsByTagName('*')).find((element) => element.localName === 'SignatureMethod');
+  const signatureAlgorithm = signatureAlgorithmOf(method?.getAttribute('Algorithm') ?? '');
+  if (signatureAlgorithm === null || !accepted.signatures.has(signatureAlgorithm)) {
+    return 'The signature algorithm is not accepted';
+  }
+  const signedInfoReferences = childElements(signature)
+    .filter((element) => element.localName === 'SignedInfo')
+    .flatMap((signedInfo) => childElements(signedInfo).filter((element) => element.localName === 'Reference'));
+  const manifestReferences = childrenNamed(signature, SIGNATURE_NAMESPACE, 'Object')
+    .flatMap((object) => childrenNamed(object, SIGNATURE_NAMESPACE, 'Manifest'))
+    .flatMap((manifest) => childrenNamed(manifest, SIGNATURE_NAMESPACE, 'Reference'));
+  const digests = [
+    ...signedInfoReferences.map((reference) => childElements(reference).find((element) => element.localName === 'DigestMethod')),
+    ...manifestReferences.map((reference) => childrenNamed(reference, SIGNATURE_NAMESPACE, 'DigestMethod')[0]),
+  ].map((digestMethod) => digestAlgorithmOf(digestMethod?.getAttribute('Algorithm') ?? ''));
+  return digests.every((digest) => digest !== null && accepted.digests.has(digest)) ? null : 'A digest algorithm is not accepted';
 }
 
 // What verifying a binding finds when its signature holds with a certificate
@@ -431,9 +477,8 @@ function carriedCertificatesOf(signature: Element): X509Certificate[] | null {
 function signingVerifierOf(carried: readonly X509Certificate[], signatureXml: string, bindingXml: string): { verifier: SignedXml; certificate: X509Certificate } | null {
   for (const certificate of carried) {
     const verifier = new SignedXml({ publicCert: certificate.toString(), getCertFromKeyInfo: () => null });
-    // Bindings signed before Version 2 carry ECDSA with SHA-256.
-    verifier.SignatureAlgorithms = { [ECDSA_SHA256]: EcdsaSha256, [ECDSA_SHA384]: EcdsaSha384 };
-    verifier.HashAlgorithms = { [SHA384]: Sha384 };
+    verifier.SignatureAlgorithms = VERIFYING_ALGORITHMS;
+    verifier.HashAlgorithms = HASH_ALGORITHMS;
     if (signatureHolds(verifier, signatureXml, bindingXml)) {
       return { verifier, certificate };
     }

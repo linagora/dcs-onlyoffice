@@ -3,18 +3,19 @@ import type { FastifyInstance, FastifyRequest } from 'fastify';
 import type JSZip from 'jszip';
 import { LABEL_NAMESPACE } from './adatp4774.ts';
 import { BINDING_NAMESPACE, bindablePartsOf } from './adatp4778.ts';
+import type { SigningAlgorithms } from './algorithms.ts';
 import { holdsSecret } from './bearer.ts';
 import {
   type AlterationReason,
   bindingAltered,
   type BindingSigner,
+  type BindingTrust,
   type BindingVerification,
-  ecdsaSha384Signer,
+  ensureSignsWith,
   type ServedDocument,
   signedDocumentBinding,
   verifyDocumentBinding,
 } from './binding-signature.ts';
-import type { SignatureTrust } from './certification-paths.ts';
 import { customXmlParts, declaredContentTypes, loadPackage, mainPartOf, partNamesOf } from './opc.ts';
 import { labelInformationPartOf, type MappedSensitivityLabel, writeSensitivityLabel } from './sensitivity-label.ts';
 import { parseXml } from './xml.ts';
@@ -51,8 +52,10 @@ export type DocumentLabelOf = (
 export interface PackageSignatureOptions {
   secret: string;
   signer: BindingSigner;
-  // What a binding signature's certificate is trusted by.
-  trust: SignatureTrust;
+  // The algorithms the signer signs bindings with.
+  signWith: SigningAlgorithms;
+  // What a binding signature is trusted by.
+  trust: BindingTrust;
   documentLabelOf: DocumentLabelOf;
   // The code of the label an ADatP-4774 label element designates, null when
   // it designates no valid label.
@@ -87,7 +90,8 @@ export interface PackageLabels {
 // stored file holds instead, while it stays the same. It reports a label that
 // differed, then signs.
 export function registerPackageSignatures(app: FastifyInstance, options: PackageSignatureOptions): void {
-  const signer = ecdsaSha384Signer(options.signer);
+  const { signer, signWith } = options;
+  ensureSignsWith(signer, signWith.signature);
   app.post('/bindings/sign', async (request, reply) => {
     const received = await packageOf(request, options.secret);
     if (!received.ok) {
@@ -119,7 +123,7 @@ export function registerPackageSignatures(app: FastifyInstance, options: Package
     // The binding references the parts the package holds, those written just
     // now included: only the saved package tells which parts exist.
     const parts = await partsOf(zip, await bindablePartsOf(zip, binding.part));
-    const signing = { signer, now: options.now(), documentId: headerOf(request, DOCUMENT_ID_HEADER) };
+    const signing = { signer, signWith, now: options.now(), documentId: headerOf(request, DOCUMENT_ID_HEADER) };
     return {
       signed: { part: binding.part, ...signedDocumentBinding(computed.labelXml, parts, await declaredContentTypes(zip), signing) },
       // The other parts written, which the portal stores with the binding.
@@ -213,12 +217,12 @@ export function bindingLabelXml(binding: PackageBinding): string | null {
 }
 
 // What a package's binding signature says under the trust configured: valid,
-// altered, unsigned, or no labels at all. `served` says which document the
-// portal serves it as, if it does.
+// altered, not trusted, unsigned, or no labels at all. `served` says which
+// document the portal serves it as, if it does.
 export async function bindingVerdict(
   zip: JSZip,
   labels: PackageLabels,
-  trust: SignatureTrust,
+  trust: BindingTrust,
   served: ServedDocument = { documentId: null, latestSignature: null },
 ): Promise<BindingVerification | { status: 'unlabelled' }> {
   const sole = soleBinding(labels);

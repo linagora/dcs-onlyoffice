@@ -1,13 +1,14 @@
 import 'reflect-metadata';
 import { execFileSync } from 'node:child_process';
-import { createPrivateKey, createPublicKey, randomBytes, sign, webcrypto } from 'node:crypto';
+import { createPrivateKey, createPublicKey, KeyObject, randomBytes, sign, webcrypto } from 'node:crypto';
 import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { AsnConvert } from '@peculiar/asn1-schema';
 import { GeneralName, GeneralSubtree, GeneralSubtrees, id_ce_nameConstraints, NameConstraints } from '@peculiar/asn1-x509';
 import * as x509 from '@peculiar/x509';
-import { type KeySigner, signingHashOf } from '../src/binding-signature.ts';
+import { signingHashOf } from '../src/algorithms.ts';
+import type { KeySigner } from '../src/binding-signature.ts';
 
 x509.cryptoProvider.set(webcrypto);
 
@@ -187,7 +188,7 @@ export async function intermediate(by: Authority, serialNumber: string, issuance
 export interface Issuance {
   notBefore?: Date;
   notAfter?: Date;
-  namedCurve?: 'P-256' | 'P-384';
+  namedCurve?: 'P-256' | 'P-384' | 'P-521';
   keyUsage?: KeyUsage[];
   critical?: CriticalExtension[];
 }
@@ -197,19 +198,9 @@ export interface Issuance {
 // unless told otherwise.
 export async function issued(by: Authority, serialNumber: string, issuance: Issuance = {}): Promise<Signer> {
   const keys = await webcrypto.subtle.generateKey({ name: 'ECDSA', namedCurve: issuance.namedCurve ?? 'P-256' }, true, ['sign', 'verify']);
-  const certificate = await x509.X509CertificateGenerator.create({
-    serialNumber,
-    subject: `CN=Fictional binding signer ${serialNumber}`,
-    issuer: by.certificate.subject,
-    notBefore: issuance.notBefore ?? new Date(NOW.getTime() - 30 * DAY_MS),
-    notAfter: issuance.notAfter ?? new Date(NOW.getTime() + 365 * DAY_MS),
-    signingAlgorithm: by.signingAlgorithm,
-    publicKey: keys.publicKey,
-    signingKey: by.keys.privateKey,
-    extensions: [keyUsagesExtension(issuance.keyUsage ?? ['digitalSignature']), ...criticalExtensions(issuance.critical)],
-  });
+  const certificate = await certificateFor(by, serialNumber, KeyObject.from(keys.publicKey), issuance);
   const privateKey = x509.PemConverter.encode(await webcrypto.subtle.exportKey('pkcs8', keys.privateKey), 'PRIVATE KEY');
-  return { privateKey, certificate: certificate.toString('pem'), serialNumber, chain: [by.pem, ...by.chain] };
+  return { privateKey, certificate, serialNumber, chain: [by.pem, ...by.chain] };
 }
 
 // A signing certificate the authority issues for a public key, PEM, on P-256
@@ -230,6 +221,25 @@ export async function issuedFor(by: Authority, publicKey: string): Promise<strin
     publicKey: await webcrypto.subtle.importKey('spki', spki, { name: 'ECDSA', namedCurve }, true, ['verify']),
     signingKey: by.keys.privateKey,
     extensions: [new x509.KeyUsagesExtension(x509.KeyUsageFlags.digitalSignature, true)],
+  });
+  return certificate.toString('pem');
+}
+
+// The signing certificate, PEM, that the authority issues for a public key
+// of any type, RSA and DSA keys among them, which Web Crypto does not
+// import: valid from a month before the tests' clock to a year after it, for
+// digital signatures, unless told otherwise.
+export async function certificateFor(by: Authority, serialNumber: string, publicKey: KeyObject, issuance: Issuance = {}): Promise<string> {
+  const certificate = await x509.X509CertificateGenerator.create({
+    serialNumber,
+    subject: `CN=Fictional binding signer ${serialNumber}`,
+    issuer: by.certificate.subject,
+    notBefore: issuance.notBefore ?? new Date(NOW.getTime() - 30 * DAY_MS),
+    notAfter: issuance.notAfter ?? new Date(NOW.getTime() + 365 * DAY_MS),
+    signingAlgorithm: by.signingAlgorithm,
+    publicKey: publicKey.export({ type: 'spki', format: 'der' }),
+    signingKey: by.keys.privateKey,
+    extensions: [keyUsagesExtension(issuance.keyUsage ?? ['digitalSignature']), ...criticalExtensions(issuance.critical)],
   });
   return certificate.toString('pem');
 }

@@ -129,23 +129,27 @@ function publicKeysToCertifyIn(stderr: string): Map<string, string> {
 
 // How the job readies a token besides the keys' labels: which token, through
 // which SoftHSM configuration, with which PIN, and the demo authority, or
-// none, to certify the keys, or the certificates to keep.
+// none, to certify the keys, or the certificates to keep; and the algorithm
+// setting, whose signing algorithm sets the curve of the key that signs
+// document label bindings.
 interface Provisioning {
   tokenLabel?: string;
   configuration?: string;
   pin?: string;
   certifiedBy?: Authority | null;
   certificates?: Partial<Certificates>;
+  algorithms?: string;
 }
 
 // How the policy service started from these tests reaches its token, which
-// authority it trusts and which lists give certificate status, and where it
-// writes its log lines.
+// authority it trusts and which lists give certificate status, which
+// algorithms it signs with, and where it writes its log lines.
 interface Service {
   tokenLabel?: string;
   trustAnchors?: string;
   revocationLists?: string;
   previousCertificates?: string;
+  algorithms?: string;
   logLines?: string[] | null;
 }
 
@@ -178,13 +182,14 @@ describe('The label authority keys in a PKCS#11 token', () => {
   // the labels given, the default ones otherwise, and gives the certificates
   // it writes.
   async function provisioningJob(labels: Partial<KeyLabels> = {}, provisioning: Provisioning = {}): Promise<Certificates> {
-    const { tokenLabel = TOKEN_LABEL, configuration: softHsm = configuration, pin = PIN, certifiedBy = demoAuthority, certificates: given = {} } = provisioning;
+    const { tokenLabel = TOKEN_LABEL, configuration: softHsm = configuration, pin = PIN, certifiedBy = demoAuthority, certificates: given = {}, algorithms = '' } = provisioning;
     const keyLabels = { ...KEY_LABELS, ...labels };
     const { stdout } = await run(process.execPath, [PROVISIONING_JOB], {
       env: {
         ...tokenSettings(tokenLabel, pin, softHsm),
         ...keyLabelSettings(keyLabels),
         PKCS11_SO_PIN: SO_PIN,
+        ALGORITHMS: algorithms,
         ...(certifiedBy === null ? {} : { BINDING_AUTHORITY_KEY: base64(certifiedBy.privateKey), BINDING_TRUST_ANCHORS: base64(certifiedBy.pem) }),
         ...(given.binding === undefined ? {} : { BINDING_SIGNING_CERTIFICATE: base64(given.binding) }),
         ...(given.boundLabel === undefined ? {} : { BOUND_LABEL_SIGNING_CERTIFICATE: base64(given.boundLabel) }),
@@ -211,7 +216,7 @@ describe('The label authority keys in a PKCS#11 token', () => {
   // image starts it: it trusts the demo authority, whose fresh list gives
   // certificate status, unless told otherwise.
   async function signingServer(labels: Partial<KeyLabels> = {}, service: Service = {}): Promise<FastifyInstance> {
-    const { tokenLabel = TOKEN_LABEL, trustAnchors = demoAuthority.pem, previousCertificates = '', logLines = null } = service;
+    const { tokenLabel = TOKEN_LABEL, trustAnchors = demoAuthority.pem, previousCertificates = '', algorithms = '', logLines = null } = service;
     const revocationLists = service.revocationLists ?? (await listsFreshToday(demoAuthority));
     const keyLabels = { ...KEY_LABELS, ...labels };
     const token = { module, tokenLabel, pin: PIN };
@@ -227,6 +232,7 @@ describe('The label authority keys in a PKCS#11 token', () => {
         revocationLists,
         previousCertificates,
       },
+      algorithms,
       logger: logLines === null ? false : { stream: { write: (line) => logLines.push(line) } },
     });
   }
@@ -382,6 +388,30 @@ describe('The label authority keys in a PKCS#11 token', () => {
     }
   });
 
+  it('generates the key that signs document label bindings on the curve of the algorithm the setting signs with, and the policy service signs with it', async () => {
+    const algorithms = JSON.stringify({ bindingSignatures: { signWith: { signature: 'ecdsa-sha512', digest: 'sha512' } } });
+    const provisioned = await provisioningJob({ binding: 'binding-signer-p521' }, { algorithms });
+    const p521Server = await signingServer({ binding: 'binding-signer-p521' }, { algorithms });
+    try {
+      const { docx, bindingXml } = await signedDocument(p521Server);
+
+      assert.equal(new X509Certificate(provisioned.binding).publicKey.asymmetricKeyDetails?.namedCurve, 'secp521r1');
+      assert.ok(bindingXml.includes('<SignatureMethod Algorithm="http://www.w3.org/2001/04/xmldsig-more#ecdsa-sha512"/>'), 'the binding is signed with ecdsa-sha512');
+      const verification = await verifyWithXmlsec(docx, bindingXml, demoAuthority.pem);
+      assert.equal(verification.status, 0);
+    } finally {
+      await p521Server.close();
+    }
+  });
+
+  it('refuses to ready a key for an algorithm the label authority does not sign with', async () => {
+    const algorithms = JSON.stringify({ bindingSignatures: { signWith: { signature: 'rsa-sha384' } } });
+    await assert.rejects(provisioningJob({ binding: 'binding-signer-rsa' }, { algorithms }), (error: unknown) => {
+      assert.match(stderrOf(error), /The label authority signs document label bindings with ecdsa-sha256, ecdsa-sha384 or ecdsa-sha512, not rsa-sha384/);
+      return true;
+    });
+  });
+
   it('names the public keys to certify when no authority certifies them, and the policy service does not start with those keys', async () => {
     const uncertified = { binding: 'uncertified', boundLabel: 'uncertified-bound-label' };
     await publicKeysToCertify(uncertified);
@@ -498,6 +528,18 @@ describe('The label authority keys in a PKCS#11 token', () => {
       await assert.rejects(startedService(KEY_LABELS, { BINDING_STATUS_MAX_AGE_HOURS: maxAge }), (error: unknown) => {
         assert.equal(exitCodeOf(error), 1);
         assert.match(stderrOf(error), /BINDING_STATUS_MAX_AGE_HOURS must be a positive number of hours, or empty for no maximum age/);
+        return true;
+      });
+    }
+  });
+
+  it('does not start the policy service with an algorithm setting for a use it does not govern yet, with its token or without', async () => {
+    const setting = JSON.stringify({ identityTokenSignatures: { accept: { signatures: ['rsa-sha384'] } } });
+    const withTokenOrWithout: Record<string, string>[] = [{}, { PKCS11_MODULE: '' }];
+    for (const token of withTokenOrWithout) {
+      await assert.rejects(startedService(KEY_LABELS, { ...token, ALGORITHMS: setting }), (error: unknown) => {
+        assert.equal(exitCodeOf(error), 1);
+        assert.match(stderrOf(error), /The algorithm setting names a use the platform does not govern yet: "identityTokenSignatures"/);
         return true;
       });
     }

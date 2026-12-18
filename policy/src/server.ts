@@ -2,7 +2,8 @@ import { fastify, type FastifyInstance, type FastifyRequest } from 'fastify';
 import { accessDecision } from './access.ts';
 import { type DesignatedLabel, type LabelDates, type Originator, readOriginatorLabel, reviewDateFor, serializeOriginatorLabel } from './adatp4774.ts';
 import { DEFAULT_DOCUMENT_PARTS, serializeDocumentBinding } from './adatp4778.ts';
-import { type BindingSigner, certificateNameOf, type KeySigner } from './binding-signature.ts';
+import { algorithmSettingFrom } from './algorithms.ts';
+import { type BindingSigner, type BindingTrust, certificateNameOf, type KeySigner } from './binding-signature.ts';
 import { callerEmail, callerIsAdministrator } from './caller.ts';
 import { registerDirectoryAdministration } from './directory/administration.ts';
 import { type ClearanceTerms, type ClearanceTermsRequest, clearanceChoicesOf, readClearanceTerms } from './directory/clearance.ts';
@@ -64,6 +65,11 @@ export interface PolicyServerOptions {
     previousCertificates?: string;
     statusMaxAgeMs?: number | null;
   };
+  // The algorithm setting, as JSON, which narrows the algorithms that sign
+  // bindings and those accepted in them; without it, Version 2's tables
+  // hold. One it refuses stops the service from starting, whether it signs
+  // or not.
+  algorithms?: string;
   markingLanguage?: string;
   reviewPeriodYears?: number;
   rollupRule?: RollupRule;
@@ -102,6 +108,7 @@ interface LanguageQuery {
 }
 
 export async function buildPolicyServer(options: PolicyServerOptions): Promise<FastifyInstance> {
+  const algorithms = algorithmSettingFrom(options.algorithms ?? '').bindingSignatures;
   const policies = await loadPolicies(options.spifDirectory);
   const defaultLanguage = options.markingLanguage ?? 'en';
   const reviewPeriodYears = options.reviewPeriodYears ?? 5;
@@ -560,11 +567,13 @@ export async function buildPolicyServer(options: PolicyServerOptions): Promise<F
     // to and excluding the trust anchor, as Annex B.8 recommends.
     const { signer } = bindingSignature;
     const bindingSigner: BindingSigner = { certificate: signer.certificate, chain: bindingChain, sign: (data) => signer.sign(data) };
+    const bindingTrust: BindingTrust = { certificates: trust, algorithms: algorithms.accept };
     acceptPackages(app);
     registerPackageSignatures(app, {
       secret: bindingSignature.secret,
       signer: bindingSigner,
-      trust,
+      signWith: algorithms.signWith,
+      trust: bindingTrust,
       now,
       sensitivityLabelOf,
       codeOfLabelXml: (xml) => {
@@ -576,7 +585,7 @@ export async function buildPolicyServer(options: PolicyServerOptions): Promise<F
     // Uploads share the portal's secret, and end signed as a save.
     registerUploads(app, {
       secret: bindingSignature.secret,
-      trust,
+      trust: bindingTrust,
       documentLabelOf,
       readLabelCode: (code) => {
         const found = labelOfCode(code);
@@ -628,7 +637,7 @@ export async function buildPolicyServer(options: PolicyServerOptions): Promise<F
     registerSealedCopies(app, {
       secret: bindingSignature.secret,
       signer: bindingSignature.boundLabelSigner,
-      trust,
+      trust: bindingTrust,
       labelOf: (xml) => {
         const designated = readOriginatorLabel(xml);
         const found = designated === null ? null : designatedLabel(designated);
