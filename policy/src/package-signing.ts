@@ -2,7 +2,7 @@ import type { Element } from '@xmldom/xmldom';
 import type { FastifyInstance, FastifyRequest } from 'fastify';
 import type JSZip from 'jszip';
 import { LABEL_NAMESPACE } from './adatp4774.ts';
-import { BINDING_NAMESPACE, bindablePartsOf } from './adatp4778.ts';
+import { BINDING_NAMESPACE, bindablePartsOf, serializeDocumentBinding } from './adatp4778.ts';
 import type { SigningAlgorithms } from './algorithms.ts';
 import { holdsSecret } from './bearer.ts';
 import {
@@ -14,6 +14,7 @@ import {
   ensureSignsWith,
   type ServedDocument,
   signedDocumentBinding,
+  SignerUnavailable,
   verifyDocumentBinding,
 } from './binding-signature.ts';
 import { customXmlParts, declaredContentTypes, loadPackage, mainPartOf, partNamesOf } from './opc.ts';
@@ -88,7 +89,9 @@ export interface PackageLabels {
 // referenced, so that nothing written in it by hand gets signed. The panel
 // dates each binding it writes, so the label keeps the dates of the label the
 // stored file holds instead, while it stays the same. It reports a label that
-// differed, then signs.
+// differed, then signs. When its token cannot sign, it answers so, with the
+// binding written again all the same, unsigned, which the portal stores the
+// save with.
 export function registerPackageSignatures(app: FastifyInstance, options: PackageSignatureOptions): void {
   const { signer, signWith } = options;
   ensureSignsWith(signer, signWith.signature);
@@ -123,13 +126,24 @@ export function registerPackageSignatures(app: FastifyInstance, options: Package
     // The binding references the parts the package holds, those written just
     // now included: only the saved package tells which parts exist.
     const parts = await partsOf(zip, await bindablePartsOf(zip, binding.part));
+    const contentTypes = await declaredContentTypes(zip);
+    // The other parts written, which the portal stores with the binding.
+    const written = await partsWritten(zip, writtenParts);
+    const replacement = before === computed.code ? null : { before, after: computed.code };
     const signing = { signer, signWith, now: options.now(), documentId: headerOf(request, DOCUMENT_ID_HEADER) };
-    return {
-      signed: { part: binding.part, ...signedDocumentBinding(computed.labelXml, parts, await declaredContentTypes(zip), signing) },
-      // The other parts written, which the portal stores with the binding.
-      parts: await partsWritten(zip, writtenParts),
-      replacement: before === computed.code ? null : { before, after: computed.code },
-    };
+    try {
+      return { signed: { part: binding.part, ...signedDocumentBinding(computed.labelXml, parts, contentTypes, signing) }, parts: written, replacement };
+    } catch (error: unknown) {
+      if (!(error instanceof SignerUnavailable)) {
+        throw error;
+      }
+      // The portal stores a save that the token cannot sign all the same: with
+      // the binding unsigned, but referencing the parts a signed one would, as
+      // ADatP-4778.2 Tables 12 and 13 ask, not the panel's six.
+      request.log.error({ err: error }, 'A document label binding could not be signed');
+      const unsigned = { part: binding.part, xml: serializeDocumentBinding(computed.labelXml, [...parts.keys()], contentTypes) };
+      return reply.code(error.statusCode).send({ error: error.message, unsigned, parts: written, replacement });
+    }
   });
 
   // Whether a stored package still matches its binding's signature, which the

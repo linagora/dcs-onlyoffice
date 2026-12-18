@@ -43,8 +43,9 @@ export async function withoutSignature(file: Uint8Array): Promise<Uint8Array> {
 // element the label authority wrote; null when the package holds no binding,
 // or one without a signature or a label. The portal drops the signature of
 // each save before the label authority signs it: a stored binding without one
-// is the editor's, for a save it could not sign, and anyone able to edit the
-// document could have written it.
+// is that of a save it could not sign, written unsigned by the label
+// authority or by the editor, and anyone able to edit the document could have
+// written it.
 export async function signedBindingLabelOf(zip: JSZip): Promise<string | null> {
   for (const { document } of await customXmlParts(zip)) {
     const root = document.documentElement;

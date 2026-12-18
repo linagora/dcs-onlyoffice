@@ -82,6 +82,24 @@ export async function withUnreadableDirectory(during: () => Promise<void>): Prom
   }
 }
 
+// Takes the label authority's token out of the policy service's reach while
+// `during` runs, as a token lost on the network would be: its folder goes
+// out of SoftHSM's tokens, into the container's temporary folder, and back.
+// SoftHSM does not find a token again once it has lost its folder, so the
+// policy service restarts then. A run interrupted meanwhile leaves the token
+// in that temporary folder, lost when the container is recreated, and the
+// token job then generates new keys.
+export async function withUnreachableToken(during: () => Promise<void>): Promise<void> {
+  compose('exec', '-T', 'policy', 'sh', '-c', 'mkdir /tmp/unreachable-token && mv /var/lib/softhsm/tokens/* /tmp/unreachable-token/');
+  try {
+    await during();
+  } finally {
+    compose('exec', '-T', 'policy', 'sh', '-c', 'mv /tmp/unreachable-token/* /var/lib/softhsm/tokens/ && rmdir /tmp/unreachable-token');
+    compose('restart', 'policy');
+    compose('up', '-d', '--wait', '--no-deps', '--no-recreate', 'policy');
+  }
+}
+
 // Restarts the policy service with settings other than those of
 // deploy/.env, as a change of signing key or a revocation list would, while
 // `during` runs; then with those of deploy/.env again. A run interrupted

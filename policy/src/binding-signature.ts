@@ -117,8 +117,9 @@ export function ensureSignsWith(signer: BindingSigner, algorithm: SignatureAlgor
 }
 
 // Why a signer could not sign, as when its token is out of reach: the policy
-// service answers that it is unavailable, and the portal stores the save
-// unsigned and logs it (ADR 0012).
+// service answers that it is unavailable, with the binding of a save written
+// unsigned, and the portal stores the save with it and logs the failure
+// (ADR 0012).
 export class SignerUnavailable extends Error {
   // Fastify answers a request that ends with this error with this status.
   readonly statusCode = 503;

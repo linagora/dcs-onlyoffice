@@ -7,6 +7,7 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { after, before, describe, it } from 'node:test';
 import { promisify } from 'node:util';
+import { DOMParser } from '@xmldom/xmldom';
 import type { FastifyInstance, LightMyRequestResponse } from 'fastify';
 import JSZip from 'jszip';
 import pkcs11js from 'pkcs11js';
@@ -28,6 +29,8 @@ const POLICY_SERVICE = path.join(POLICY, 'src', 'main.ts');
 const DOCX_TYPE = 'application/vnd.openxmlformats-officedocument.wordprocessingml.document';
 const SECRET = 'fictional-binding-signature-secret';
 const BINDING_PART = 'customXml/item1.xml';
+const BINDING_NAMESPACE = 'urn:nato:stanag:4778:bindinginformation:1:0';
+const SIGNATURE_NAMESPACE = 'http://www.w3.org/2000/09/xmldsig#';
 const DIFFUSION_RESTREINTE = 'DEMO-FR:2';
 const ECDSA_SHA384 = 'http://www.w3.org/2001/04/xmldsig-more#ecdsa-sha384';
 // The labels of the label authority's keys unless the settings name others.
@@ -286,14 +289,16 @@ describe('The label authority keys in a PKCS#11 token', () => {
   // What the policy service answers the portal that has it sign the binding
   // of a demo document labelled DIFFUSION RESTREINTE, as it stores a save, and
   // that document.
-  async function signingAnswer(signer: FastifyInstance): Promise<{ zip: JSZip; response: LightMyRequestResponse }> {
+  async function signingAnswer(signer: FastifyInstance, binding: 'every part' | 'panel' = 'every part'): Promise<{ zip: JSZip; response: LightMyRequestResponse }> {
     const zip = await JSZip.loadAsync(await readFile(TEMPLATE));
     const parts = Object.keys(zip.files).filter((name) => !zip.files[name]?.dir && name !== BINDING_PART);
     const computed = await signer.inject({
       method: 'POST',
       url: '/policies/DEMO-FR/document-label',
       headers: identity(ALICE),
-      payload: { base: DIFFUSION_RESTREINTE, portions: [], parts },
+      // The panel names no parts: its binding references six, whatever the
+      // package holds.
+      payload: { base: DIFFUSION_RESTREINTE, portions: [], ...(binding === 'panel' ? {} : { parts }) },
     });
     assert.equal(computed.statusCode, 200);
     zip.file(BINDING_PART, (computed.json() as { xml: string }).xml); // SAFETY: the answer asserted just above
@@ -584,23 +589,76 @@ describe('The label authority keys in a PKCS#11 token', () => {
     assert.equal((await verifyWithXmlsec(docx, bindingXml, demoAuthority.pem)).status, 0);
   });
 
-  // The portal stores a save that the policy service cannot sign unsigned, and
-  // logs it. SoftHSM does not find a token again once it has lost its folder:
-  // nothing else in this process signs with the distant token.
-  it('answers that it cannot sign while its token is out of reach, and logs why', async () => {
+  // The portal stores a save that the policy service cannot sign with the
+  // binding it answers, unsigned, and logs it. SoftHSM does not find a token
+  // again once it has lost its folder: nothing else in this process signs
+  // with the distant token.
+  it('answers, while its token is out of reach, that it cannot sign, with the binding unsigned and referencing every part present that Section 10.4 lists, and logs why', async () => {
     const logLines: string[] = [];
     const distantServer = await signingServer({}, { tokenLabel: DISTANT_TOKEN_LABEL, logLines });
     const away = path.join(directory, 'away');
     await rename(distantToken, away);
     try {
-      const { response } = await signingAnswer(distantServer);
+      const { zip, response } = await signingAnswer(distantServer, 'panel');
 
       assert.equal(response.statusCode, 503);
-      assert.match(response.json<{ message: string }>().message, /token "Fictional distant token" could not sign/);
+      const answer = response.json<{ error: string; unsigned: { part: string; xml: string }; parts: unknown[] }>();
+      assert.match(answer.error, /token "Fictional distant token" could not sign/);
+      const binding = new DOMParser().parseFromString(answer.unsigned.xml, 'text/xml');
+      assert.deepEqual(
+        {
+          part: answer.unsigned.part,
+          signatures: binding.getElementsByTagNameNS(SIGNATURE_NAMESPACE, 'Signature').length,
+          references: Array.from(binding.getElementsByTagNameNS(BINDING_NAMESPACE, 'DataReference'), (reference) =>
+            decodeURIComponent((reference.getAttribute('URI') ?? '').replace('pack:///', '')),
+          ).sort(),
+        },
+        {
+          part: BINDING_PART,
+          signatures: 0,
+          // The template's parts that Section 10.4 lists, and the base label
+          // part the test adds; not its font table, numbering or settings.
+          references: [
+            '[Content_Types].xml',
+            '_rels/.rels',
+            'customXml/item2.xml',
+            'docProps/app.xml',
+            'docProps/core.xml',
+            'docProps/custom.xml',
+            'word/_rels/comments.xml.rels',
+            'word/_rels/document.xml.rels',
+            'word/_rels/endnotes.xml.rels',
+            'word/_rels/fontTable.xml.rels',
+            'word/_rels/footer1.xml.rels',
+            'word/_rels/footnotes.xml.rels',
+            'word/_rels/header1.xml.rels',
+            'word/comments.xml',
+            'word/document.xml',
+            'word/endnotes.xml',
+            'word/footer1.xml',
+            'word/footnotes.xml',
+            'word/header1.xml',
+            'word/styles.xml',
+          ],
+        },
+      );
       assert.ok(
         logLines.some((line) => line.includes('"level":50') && line.includes('Fictional distant token')),
         'the policy service logs the failure as an error',
       );
+
+      // The next save, with a token that signs, is signed as usual.
+      zip.file(answer.unsigned.part, answer.unsigned.xml);
+      const next = await server.inject({
+        method: 'POST',
+        url: '/bindings/sign',
+        headers: { 'content-type': DOCX_TYPE, authorization: `Bearer ${SECRET}` },
+        payload: Buffer.from(await zip.generateAsync({ type: 'uint8array' })),
+      });
+      assert.equal(next.statusCode, 200);
+      const { signed } = next.json<{ signed: { part: string; xml: string } }>();
+      zip.file(signed.part, signed.xml);
+      assert.equal((await verifyWithXmlsec(await zip.generateAsync({ type: 'uint8array' }), signed.xml, demoAuthority.pem)).status, 0);
     } finally {
       await rename(away, distantToken);
       await distantServer.close();
