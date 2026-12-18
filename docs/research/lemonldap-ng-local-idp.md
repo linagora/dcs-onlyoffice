@@ -887,7 +887,7 @@ without trailing slash; a real browser (the login was scripted).
 
 ---
 
-## 10. Client assertions and resource indicators
+## 10. Client assertions, resource indicators and claims named by URI
 
 Added with the portal's `private_key_jwt`, on 2.23.4-1, on 2026-12-18.
 
@@ -918,6 +918,18 @@ password grant with `resource=https://example.invalid` gave an access token
 whose audience was the client id and the additional audiences, as one without
 it (VERIFIED). The audience comes from
 `oidcRPMetaDataOptionsAdditionalAudiences` alone.
+
+### Claims named by URI
+
+Extra claims replace the claim list of their scope
+[S:Lib/OpenIDConnect.pm#L182-L191]: with `oidcRPMetaDataOptionsExtraClaims`
+giving the scopes `profile`, `email` and `groups` the URIs of WS-Federation's
+claim types, and `oidcRPMetaDataExportedVars` the attributes under these
+names, as the seed script writes them with `DCS_OIDC_CLAIM_NAMES=uri`, the IdP
+releases the claims under these names only, in the ID token and in the access
+token (VERIFIED by the end-to-end test that signs in with
+`OIDC_CLAIM_NAMES=uri`). OpenTDF, which reads `groups` and
+`preferred_username`, then finds neither in the access token.
 
 ---
 

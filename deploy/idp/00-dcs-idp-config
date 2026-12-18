@@ -35,15 +35,31 @@ if [ "$METHOD" = private_key_jwt ]; then
 fi
 
 rm -f "$CONF_DIR"/lmConf-*.json "$CONF_DIR/lmConf.lock"
+# The claims of the portal's client go under the names that the portal reads:
+# OpenID Connect's, or, with DCS_OIDC_CLAIM_NAMES=uri, the URIs of
+# WS-Federation's claim types, which then replace them in their scopes.
 sed "s/__DOMAIN__/${SSODOMAIN}/g" "$SEED" \
   | jq --rawfile key "$CONF_DIR/oidc-sig.key" --rawfile crt "$CONF_DIR/oidc-sig.crt" \
        --arg kid "$KID" --arg llngkey "$(cat "$CONF_DIR/llng.key")" \
-       --arg method "$METHOD" --arg keys "$KEYS" \
+       --arg method "$METHOD" --arg keys "$KEYS" --arg claims "${DCS_OIDC_CLAIM_NAMES:-standard}" \
        '.oidcServicePrivateKeySig = $key | .oidcServicePublicKeySig = $crt
         | .oidcServiceKeyIdSig = $kid | .key = $llngkey
         | .oidcRPMetaDataOptions["dcs-maquette"].oidcRPMetaDataOptionsAuthMethod = $method
         | if $method == "private_key_jwt"
           then .oidcRPMetaDataOptions["dcs-maquette"].oidcRPMetaDataOptionsJwks = $keys
+          else . end
+        | if $claims == "uri"
+          then .oidcRPMetaDataExportedVars["dcs-maquette"] = {
+                 "http://schemas.xmlsoap.org/ws/2005/05/identity/claims/name": "cn",
+                 "http://schemas.xmlsoap.org/ws/2005/05/identity/claims/emailaddress": "mail",
+                 "http://schemas.xmlsoap.org/claims/CommonName": "uid",
+                 "http://schemas.xmlsoap.org/claims/Group": "groups;string;always"
+               }
+               | .oidcRPMetaDataOptionsExtraClaims["dcs-maquette"] = {
+                 "profile": "http://schemas.xmlsoap.org/ws/2005/05/identity/claims/name http://schemas.xmlsoap.org/claims/CommonName",
+                 "email": "http://schemas.xmlsoap.org/ws/2005/05/identity/claims/emailaddress",
+                 "groups": "http://schemas.xmlsoap.org/claims/Group"
+               }
           else . end' \
   > "$CONF_DIR/lmConf-1.json"
 chown www-data:www-data "$CONF_DIR/lmConf-1.json"

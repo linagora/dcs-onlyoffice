@@ -88,6 +88,11 @@ services:
       OIDC_TOKEN_ENDPOINT_AUTH_METHOD: ${OIDC_TOKEN_ENDPOINT_AUTH_METHOD:-private_key_jwt}
       # The audience that OpenTDF expects, which the tokens are for.
       OIDC_RESOURCE: ${OIDC_RESOURCE:-${OIDC_AUDIENCE:-https://tdf.${DOMAIN}}}
+      OIDC_CLAIM_NAMES: ${OIDC_CLAIM_NAMES:-standard}
+      OIDC_NAME_CLAIM: ${OIDC_NAME_CLAIM:-}
+      OIDC_EMAIL_CLAIM: ${OIDC_EMAIL_CLAIM:-}
+      OIDC_USERNAME_CLAIM: ${OIDC_USERNAME_CLAIM:-}
+      OIDC_GROUPS_CLAIM: ${OIDC_GROUPS_CLAIM:-}
       ADMINISTRATORS_GROUP: ${ADMINISTRATORS_GROUP:-dcs-maquette-admin}
       # Trusts the standalone proxy's certificates for server-to-server calls.
       NODE_EXTRA_CA_CERTS: /pki/public/ca.crt
@@ -371,6 +376,8 @@ services:
       # The labels of the portal's published keys: a change of key restarts the
       # IdP, which reads their public key set at its start.
       DCS_PORTAL_KEY_LABELS: ${CLIENT_ASSERTION_KEY_LABEL:-portal-client} ${CLIENT_ASSERTION_PUBLISHED_KEY_LABELS:-}
+      # The IdP releases the claims under the names the portal reads.
+      DCS_OIDC_CLAIM_NAMES: ${OIDC_CLAIM_NAMES:-standard}
       DCS_PROVISIONER_CLIENT_SECRET: ${OPENTDF_PROVISIONER_CLIENT_SECRET:?set OPENTDF_PROVISIONER_CLIENT_SECRET in .env}
       DCS_TESTS_CLIENT_SECRET: ${TESTS_CLIENT_SECRET:?set TESTS_CLIENT_SECRET in .env}
     volumes:

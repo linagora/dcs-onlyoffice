@@ -90,6 +90,21 @@ test('the portal publishes its next key before it signs with it, and people sign
   });
 });
 
+// A provider may name the claims by URI, as WS-Federation's claim types do:
+// the portal reads them under those names when its settings say so.
+test('the portal reads the claims under the URIs that a provider names them by', async ({ page }) => {
+  await withSignInSettings({ OIDC_CLAIM_NAMES: 'uri' }, async () => {
+    await signIn(page, DEMO_ACCOUNTS.alice);
+
+    const me: unknown = await (await page.request.get(`${PORTAL}/api/me`)).json();
+    expect({ name: field(me, 'name'), email: field(me, 'email'), groups: arrayField(me, 'groups').toSorted() }).toEqual({
+      name: 'Alice Martin',
+      email: 'alice.martin@dcs.test',
+      groups: ['dcs-maquette', 'dcs-maquette-admin'],
+    });
+  });
+});
+
 test('signing out ends both the portal session and the IdP session', async ({ page }) => {
   await signIn(page, DEMO_ACCOUNTS.alice);
 
