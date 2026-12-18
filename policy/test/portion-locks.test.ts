@@ -2,8 +2,8 @@ import assert from 'node:assert/strict';
 import path from 'node:path';
 import { after, before, beforeEach, describe, it } from 'node:test';
 import type { FastifyInstance } from 'fastify';
-import { buildPolicyServer } from '../src/server.ts';
 import { MemoryClearanceStore } from './clearance-store.ts';
+import { asClient, type Person, policyServer, relayHeaders } from './client.ts';
 
 const DEMO_SPIFS = path.join(import.meta.dirname, '..', '..', 'deploy', 'spif');
 const DEMO_SEEDS = path.join(import.meta.dirname, '..', '..', 'deploy', 'directory', 'seeds');
@@ -17,15 +17,6 @@ const SPECIAL_FRANCE = 'DEMO-FR:2/1.1';
 // The demo seed's people, as the portal's relay names them.
 const ALICE = { id: 'alice', name: 'Alice Martin', email: 'alice.martin@dcs.test' };
 const BOB = { id: 'bob', name: 'Bob Walker', email: 'bob.walker@dcs.test' };
-type Person = typeof ALICE;
-
-function identity(person: Person): Record<string, string> {
-  return {
-    'x-user-id': encodeURIComponent(person.id),
-    'x-user-name': encodeURIComponent(person.name),
-    'x-user-email': encodeURIComponent(person.email),
-  };
-}
 
 describe('portion locks', () => {
   let server: FastifyInstance;
@@ -38,14 +29,14 @@ describe('portion locks', () => {
     server.inject({
       method: 'POST',
       url: `/documents/${documentId}/portions/${portion}/lock`,
-      headers: identity(person),
+      headers: relayHeaders(person),
       payload: { code, renewal },
     });
   const release = async (person: Person, portion: string, version: number | null = null) =>
     server.inject({
       method: 'POST',
       url: `/documents/${documentId}/portions/${portion}/lock/release`,
-      headers: identity(person),
+      headers: relayHeaders(person),
       payload: version === null ? {} : { version },
     });
   // The locks of the document and, among `labels`, those the person may read.
@@ -54,7 +45,7 @@ describe('portion locks', () => {
       await server.inject({
         method: 'GET',
         url: `/documents/${documentId}/locks?${new URLSearchParams(labels.map((label): [string, string] => ['label', label])).toString()}`,
-        headers: identity(person),
+        headers: relayHeaders(person),
       })
     ).json();
   const listed = async (person: Person): Promise<unknown> => {
@@ -66,7 +57,7 @@ describe('portion locks', () => {
   };
 
   before(async () => {
-    server = await buildPolicyServer({
+    server = await policyServer({
       spifDirectory: DEMO_SPIFS,
       clearanceDirectory: { store, seedFolder: DEMO_SEEDS },
       portionLockLeaseMs: LEASE_MS,
@@ -183,6 +174,7 @@ describe('portion locks', () => {
     const anonymous = await server.inject({
       method: 'POST',
       url: `/documents/${documentId}/portions/p-1/lock`,
+      headers: asClient,
       payload: { code: DIFFUSION_RESTREINTE },
     });
     assert.equal(anonymous.statusCode, 401);

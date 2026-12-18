@@ -7,6 +7,7 @@ import type { FastifyInstance } from 'fastify';
 import type { Clearance } from '../src/directory/clearance.ts';
 import { buildPolicyServer } from '../src/server.ts';
 import { MemoryClearanceStore } from './clearance-store.ts';
+import { asClient, policyServer } from './client.ts';
 
 const DEMO_SPIFS = path.join(import.meta.dirname, '..', '..', 'deploy', 'spif');
 const DEMO_SEEDS = path.join(import.meta.dirname, '..', '..', 'deploy', 'directory', 'seeds');
@@ -19,7 +20,7 @@ async function seedFolder(clearances: unknown[]): Promise<string> {
 
 async function seededClearances(folder: string): Promise<Clearance[]> {
   const store = new MemoryClearanceStore();
-  const server = await buildPolicyServer({ spifDirectory: DEMO_SPIFS, clearanceDirectory: { store, seedFolder: folder } });
+  const server = await policyServer({ spifDirectory: DEMO_SPIFS, clearanceDirectory: { store, seedFolder: folder } });
   await server.close();
   return store.added;
 }
@@ -89,7 +90,7 @@ describe('clearance directory seeding', () => {
 describe('labels a clearance allows', () => {
   let server: FastifyInstance;
   before(async () => {
-    server = await buildPolicyServer({
+    server = await policyServer({
       spifDirectory: DEMO_SPIFS,
       clearanceDirectory: { store: new MemoryClearanceStore(), seedFolder: DEMO_SEEDS },
       now: (): Date => new Date('2026-09-26T12:00:00Z'),
@@ -101,7 +102,7 @@ describe('labels a clearance allows', () => {
 
   // The portal relay sends the caller's email address URI-encoded.
   async function allowedCodes(email: string | null): Promise<string[]> {
-    const headers = email === null ? {} : { 'x-user-email': encodeURIComponent(email) };
+    const headers = email === null ? asClient : { ...asClient, 'x-user-email': encodeURIComponent(email) };
     const response = await server.inject({ method: 'GET', url: '/policies/DEMO-FR/labels/allowed', headers });
     assert.equal(response.statusCode, 200);
     const labels: unknown = response.json();
@@ -111,6 +112,16 @@ describe('labels a clearance allows', () => {
 
   it('offers every label to a clearance that allows them all', async () => {
     assert.deepEqual(await allowedCodes('alice.martin@dcs.test'), ['DEMO-FR:1', 'DEMO-FR:2', 'DEMO-FR:2/1.1', 'DEMO-FR:2/2.1']);
+  });
+
+  it('names the labels of nobody to a caller without the client secret', async () => {
+    const response = await server.inject({
+      method: 'GET',
+      url: '/policies/DEMO-FR/labels/allowed',
+      headers: { 'x-user-email': encodeURIComponent('alice.martin@dcs.test') },
+    });
+
+    assert.deepEqual([response.statusCode, response.json()], [401, { error: 'Only the components of the stack may call the policy service' }]);
   });
 
   it('leaves out the labels whose categories the clearance does not hold', async () => {
@@ -138,7 +149,7 @@ describe('labels a clearance allows', () => {
 describe('labels a caller may give a document or a portion', () => {
   let server: FastifyInstance;
   before(async () => {
-    server = await buildPolicyServer({
+    server = await policyServer({
       spifDirectory: DEMO_SPIFS,
       clearanceDirectory: { store: new MemoryClearanceStore(), seedFolder: DEMO_SEEDS },
       now: (): Date => new Date('2026-09-26T12:00:00Z'),
@@ -152,7 +163,7 @@ describe('labels a caller may give a document or a portion', () => {
 
   // The codes of the labels a route offers the caller instead of `current`.
   async function choices(route: 'base-choices' | 'portion-choices', current: string | null, email: string, groups: string[]): Promise<string[]> {
-    const headers = { 'x-user-email': encodeURIComponent(email), 'x-user-groups': groups.map(encodeURIComponent).join(',') };
+    const headers = { ...asClient, 'x-user-email': encodeURIComponent(email), 'x-user-groups': groups.map(encodeURIComponent).join(',') };
     const query = current === null ? '' : `?current=${encodeURIComponent(current)}`;
     const response = await server.inject({ method: 'GET', url: `/policies/DEMO-FR/labels/${route}${query}`, headers });
     assert.equal(response.statusCode, 200);
@@ -170,13 +181,13 @@ describe('labels a caller may give a document or a portion', () => {
   }
 
   async function lowering(from: string, to: string): Promise<{ statusCode: number; body: unknown }> {
-    const response = await server.inject({ method: 'POST', url: '/labels/lowering', payload: { from, to } });
+    const response = await server.inject({ method: 'POST', url: '/labels/lowering', headers: asClient, payload: { from, to } });
     return { statusCode: response.statusCode, body: response.json() };
   }
 
   // The codes of the labels decided, and whether each is granted.
   async function decisions(codes: (string | null)[], email: string | null): Promise<{ granted: boolean; code: string | null }[]> {
-    const headers = email === null ? {} : { 'x-user-email': encodeURIComponent(email) };
+    const headers = email === null ? asClient : { ...asClient, 'x-user-email': encodeURIComponent(email) };
     const response = await server.inject({ method: 'POST', url: '/labels/decisions', headers, payload: { codes } });
     assert.equal(response.statusCode, 200);
     const body: unknown = response.json();
@@ -216,7 +227,7 @@ describe('labels a caller may give a document or a portion', () => {
   });
 
   it('refuses portion choices without a valid current label', async () => {
-    const headers = { 'x-user-email': encodeURIComponent('alice.martin@dcs.test') };
+    const headers = { ...asClient, 'x-user-email': encodeURIComponent('alice.martin@dcs.test') };
     assert.equal((await server.inject({ method: 'GET', url: '/policies/DEMO-FR/labels/portion-choices', headers })).statusCode, 400);
     assert.equal((await server.inject({ method: 'GET', url: '/policies/DEMO-FR/labels/portion-choices?current=DEMO-FR%3A9', headers })).statusCode, 422);
   });
@@ -255,7 +266,7 @@ describe('labels a caller may give a document or a portion', () => {
 describe('administrators of the group a deployment names', () => {
   let server: FastifyInstance;
   before(async () => {
-    server = await buildPolicyServer({
+    server = await policyServer({
       spifDirectory: DEMO_SPIFS,
       clearanceDirectory: { store: new MemoryClearanceStore(), seedFolder: DEMO_SEEDS },
       administratorsGroup: 'platform-admins',
@@ -269,7 +280,7 @@ describe('administrators of the group a deployment names', () => {
   // The codes of the base labels offered to a person whose clearance allows
   // every label, instead of `current`.
   async function baseChoices(current: string, groups: string[]): Promise<string[]> {
-    const headers = { 'x-user-email': encodeURIComponent('alice.martin@dcs.test'), 'x-user-groups': groups.map(encodeURIComponent).join(',') };
+    const headers = { ...asClient, 'x-user-email': encodeURIComponent('alice.martin@dcs.test'), 'x-user-groups': groups.map(encodeURIComponent).join(',') };
     const response = await server.inject({ method: 'GET', url: `/policies/DEMO-FR/labels/base-choices?current=${encodeURIComponent(current)}`, headers });
     assert.equal(response.statusCode, 200);
     const labels: unknown = response.json();
@@ -291,7 +302,7 @@ describe('clearance directory administration', () => {
   const SECRET = 'fictional-administration-secret';
   const admin = { authorization: `Bearer ${SECRET}` };
   before(async () => {
-    server = await buildPolicyServer({
+    server = await policyServer({
       spifDirectory: DEMO_SPIFS,
       clearanceDirectory: { store: new MemoryClearanceStore(), seedFolder: DEMO_SEEDS },
       directoryAdministrationSecret: SECRET,
@@ -326,7 +337,7 @@ describe('clearance directory administration', () => {
   });
 
   it('offers what a clearance under a policy can hold, each choice as the directory writes it and as a marking words it', async () => {
-    const response = await server.inject({ method: 'GET', url: '/policies/DEMO-FR/clearance-choices' });
+    const response = await server.inject({ method: 'GET', url: '/policies/DEMO-FR/clearance-choices', headers: asClient });
 
     assert.equal(response.statusCode, 200);
     assert.deepEqual(response.json(), {
@@ -342,7 +353,7 @@ describe('clearance directory administration', () => {
   });
 
   it('words the choices in the language a request asks for', async () => {
-    const response = await server.inject({ method: 'GET', url: '/policies/DEMO-FR/clearance-choices?lang=fr' });
+    const response = await server.inject({ method: 'GET', url: '/policies/DEMO-FR/clearance-choices?lang=fr', headers: asClient });
 
     assert.equal(response.statusCode, 200);
     assert.deepEqual(response.json(), {
@@ -417,13 +428,22 @@ describe('clearance directory administration', () => {
     assert.equal(response.statusCode, 404);
   });
 
+  it("does not start with a client secret that is the secret of the directory's administration", async () => {
+    await assert.rejects(
+      buildPolicyServer({ clientSecret: SECRET, spifDirectory: DEMO_SPIFS, clearanceDirectory: { store: new MemoryClearanceStore(), seedFolder: DEMO_SEEDS }, directoryAdministrationSecret: SECRET }),
+      /must differ from the secrets of signing and of the clearance directory's administration/,
+    );
+  });
+
   it('keeps the directory to the portal, which holds the secret', async () => {
     const terms = { classification: 'NON PROTEGE', categories: [], ...period };
     // Identity headers alone, as any container of the stack could send them.
     const forged = { 'x-user-email': 'alice.martin%40dcs.test', 'x-user-groups': 'dcs-maquette,dcs-maquette-admin' };
 
-    assert.equal((await server.inject({ method: 'GET', url: '/directory/clearances', headers: forged })).statusCode, 403);
-    assert.equal((await server.inject({ method: 'PUT', url: bobUrl, headers: forged, payload: terms })).statusCode, 403);
-    assert.equal((await server.inject({ method: 'PUT', url: bobUrl, headers: { authorization: 'Bearer another-secret' }, payload: terms })).statusCode, 403);
+    assert.equal((await server.inject({ method: 'GET', url: '/directory/clearances', headers: forged })).statusCode, 401);
+    assert.equal((await server.inject({ method: 'PUT', url: bobUrl, headers: forged, payload: terms })).statusCode, 401);
+    assert.equal((await server.inject({ method: 'PUT', url: bobUrl, headers: { authorization: 'Bearer another-secret' }, payload: terms })).statusCode, 401);
+    // The client secret, which the provisioning job holds too, administers nothing.
+    assert.equal((await server.inject({ method: 'PUT', url: bobUrl, headers: { ...asClient, ...forged }, payload: terms })).statusCode, 403);
   });
 });

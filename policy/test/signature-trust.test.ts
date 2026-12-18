@@ -8,7 +8,6 @@ import { before, describe, it } from 'node:test';
 import { DOMParser } from '@xmldom/xmldom';
 import type { FastifyInstance } from 'fastify';
 import JSZip from 'jszip';
-import { buildPolicyServer } from '../src/server.ts';
 import {
   type Authority,
   authority,
@@ -26,6 +25,7 @@ import {
   type Signer,
   unusualRevocationList,
 } from './certificates.ts';
+import { asClient, policyServer } from './client.ts';
 import {
   PROHIBITED_SIGNATURES,
   type ProhibitedDigest,
@@ -99,7 +99,7 @@ describe('the trust in a binding signature', () => {
     now: () => Date = () => NOW,
   ): Promise<FastifyInstance> {
     const boundLabel = trust.boundLabelSigner ?? boundLabelSigner;
-    return buildPolicyServer({
+    return policyServer({
       spifDirectory: DEMO_SPIFS,
       bindingSignature: {
         secret: SECRET,
@@ -148,7 +148,7 @@ describe('the trust in a binding signature', () => {
   // given if any.
   async function signedDocument(server: FastifyInstance, documentId: string | null = null): Promise<Uint8Array> {
     const zip = await JSZip.loadAsync(await readFile(TEMPLATE));
-    const computed = await server.inject({ method: 'POST', url: '/policies/DEMO-FR/document-label', payload: { base: DIFFUSION_RESTREINTE, portions: [] } });
+    const computed = await server.inject({ method: 'POST', url: '/policies/DEMO-FR/document-label', headers: asClient, payload: { base: DIFFUSION_RESTREINTE, portions: [] } });
     assert.equal(computed.statusCode, 200);
     zip.file('customXml/item1.xml', (computed.json() as { xml: string }).xml); // SAFETY: the answer asserted just above
     zip.file('customXml/item2.xml', `<dcs:document xmlns:dcs="urn:linagora:dcs:document:1" base="${DIFFUSION_RESTREINTE}" label="${DIFFUSION_RESTREINTE}"/>`);

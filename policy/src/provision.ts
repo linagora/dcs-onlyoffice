@@ -2,7 +2,7 @@ import { applyOpentdfState } from './provisioning/apply.ts';
 import { field, fetchJson } from './provisioning/json.ts';
 import { applyKasKey } from './provisioning/kas-key.ts';
 import { OpentdfPlatform } from './provisioning/platform.ts';
-import { opentdfStateOf, policyNames } from './provisioning/policy-service.ts';
+import { opentdfStateOf, type PolicyService, policyNames } from './provisioning/policy-service.ts';
 
 // One-shot job: makes a hybrid post-quantum key the KAS's base key, then
 // applies to OpenTDF the state the policy service derives from each SPIF
@@ -14,7 +14,7 @@ import { opentdfStateOf, policyNames } from './provisioning/policy-service.ts';
 const KAS_KEY_ID = 'hybrid-1';
 
 interface Settings {
-  policyUrl: string;
+  policyService: PolicyService;
   opentdfUrl: string;
   issuer: string;
   clientId: string;
@@ -36,7 +36,8 @@ function readSettings(env: NodeJS.ProcessEnv): Settings {
     throw new Error('KAS_ROOT_KEY is not 32 bytes in hex');
   }
   return {
-    policyUrl: env.POLICY_URL ?? 'http://policy:3001',
+    // The job is one of the policy service's clients, which share a secret.
+    policyService: { url: env.POLICY_URL ?? 'http://policy:3001', secret: required('POLICY_CLIENT_SECRET') },
     opentdfUrl: env.OPENTDF_URL ?? 'http://opentdf:8080',
     issuer: required('OIDC_ISSUER'),
     clientId: required('PROVISIONER_CLIENT_ID'),
@@ -80,8 +81,8 @@ async function provision(settings: Settings): Promise<boolean> {
   const kasKey = { kasUri: settings.kasUri, keyId: KAS_KEY_ID, rootKey: settings.kasRootKey };
   report('info', 'KAS key provisioned', { kasUri: kasKey.kasUri, keyId: kasKey.keyId, changes: await applyKasKey(platform, kasKey) });
   let provisioned = true;
-  for (const policy of await policyNames(settings.policyUrl)) {
-    const derived = await opentdfStateOf(settings.policyUrl, policy);
+  for (const policy of await policyNames(settings.policyService)) {
+    const derived = await opentdfStateOf(settings.policyService, policy);
     if (!derived.ok) {
       report('error', 'Policy not provisioned', { policy, reason: derived.error });
       provisioned = false;

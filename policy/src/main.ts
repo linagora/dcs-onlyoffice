@@ -14,8 +14,16 @@ if (!Number.isInteger(portionLockLeaseSeconds) || portionLockLeaseSeconds <= 0) 
   throw new Error('PORTION_LOCK_LEASE_SECONDS must be a positive number of seconds');
 }
 
+// The service answers its clients only, the portal and the provisioning job,
+// which share this secret with it.
+const clientSecret = process.env.POLICY_CLIENT_SECRET ?? '';
+if (clientSecret === '') {
+  throw new Error('POLICY_CLIENT_SECRET must be set: the policy service answers its clients only');
+}
+
 const options: PolicyServerOptions = {
   spifDirectory: process.env.SPIF_DIR ?? '/spif',
+  clientSecret,
   rollupRule,
   markingLanguage: process.env.MARKING_LANGUAGE ?? 'fr',
   portionLockLeaseMs: portionLockLeaseSeconds * 1000,

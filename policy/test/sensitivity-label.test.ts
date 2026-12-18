@@ -7,8 +7,8 @@ import { after, before, describe, it } from 'node:test';
 import { DOMParser } from '@xmldom/xmldom';
 import type { FastifyInstance } from 'fastify';
 import JSZip from 'jszip';
-import { buildPolicyServer } from '../src/server.ts';
 import { bindingSigner, type PemSigner, selfSigned } from './certificates.ts';
+import { asClient, policyServer } from './client.ts';
 import { verifyWithXmlsec } from './xmlsec.ts';
 
 const DEMO_SPIFS = path.join(import.meta.dirname, '..', '..', 'deploy', 'spif');
@@ -75,7 +75,7 @@ describe('the sensitivity label of a stored document', () => {
   // A policy service that signs, with the given label mapping or none, at the
   // time the clock tells.
   async function signingServer(labelMappingFile: string | null, clock: () => Date = () => NOW): Promise<FastifyInstance> {
-    return buildPolicyServer({
+    return policyServer({
       spifDirectory: DEMO_SPIFS,
       ...(labelMappingFile === null ? {} : { labelMappingFile }),
       bindingSignature: {
@@ -107,6 +107,7 @@ describe('the sensitivity label of a stored document', () => {
     const computed = await server.inject({
       method: 'POST',
       url: '/policies/DEMO-FR/document-label',
+      headers: asClient,
       payload: { base, portions, parts: Object.keys(zip.files).filter((name) => BINDABLE_PART.test(name)).sort() },
     });
     assert.equal(computed.statusCode, 200);

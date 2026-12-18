@@ -6,10 +6,10 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { after, before, describe, it } from 'node:test';
 import type { FastifyInstance } from 'fastify';
-import { buildPolicyServer } from '../src/server.ts';
 import { type Assertion, LABEL_SCHEMA, signingInputOf } from './assertion-signing-input.ts';
 import { type Authority, authority, bindingSigner, DAY_MS, freshLists, intermediate, issued, NOW, type PemSigner, revocationList, STALE, type Signer, selfSigned } from './certificates.ts';
 import { MemoryClearanceStore } from './clearance-store.ts';
+import { asClient, type Person, policyServer, relayHeaders } from './client.ts';
 
 const DEMO_SPIFS = path.join(import.meta.dirname, '..', '..', 'deploy', 'spif');
 const DEMO_SEEDS = path.join(import.meta.dirname, '..', '..', 'deploy', 'directory', 'seeds');
@@ -23,15 +23,6 @@ const SPECIAL_FRANCE = 'DEMO-FR:2/1.1';
 // SPECIAL FRANCE, Bob may not.
 const ALICE = { id: 'alice', name: 'Alice Martin', email: 'alice.martin@dcs.test' };
 const BOB = { id: 'bob', name: 'Bob Walker', email: 'bob.walker@dcs.test' };
-type Person = typeof ALICE;
-
-function identity(person: Person): Record<string, string> {
-  return {
-    'x-user-id': encodeURIComponent(person.id),
-    'x-user-name': encodeURIComponent(person.name),
-    'x-user-email': encodeURIComponent(person.email),
-  };
-}
 
 // The label assertion the panel puts in an envelope, in the statement format
 // it writes, xml-structured, or in xml, which panels wrote before.
@@ -89,7 +80,7 @@ describe('the signature of portion label assertions', () => {
   // `logLines` when given them.
   async function policyService(signer: PemSigner, settings: BindingSettings = {}, logLines: string[] | null = null): Promise<FastifyInstance> {
     const { bindingKey: binding = bindingKey, tokenCertificates = [], ...others } = settings;
-    return buildPolicyServer({
+    return policyServer({
       spifDirectory: DEMO_SPIFS,
       clearanceDirectory: { store: new MemoryClearanceStore(), seedFolder: DEMO_SEEDS },
       bindingSignature: {
@@ -111,7 +102,7 @@ describe('the signature of portion label assertions', () => {
 
   // The ADatP-4774 XML of a label, which names the caller as its originator.
   async function labelXmlFor(person: Person, code: string): Promise<string> {
-    const response = await server.inject({ method: 'POST', url: '/policies/DEMO-FR/labels/adatp4774', headers: identity(person), payload: { code } });
+    const response = await server.inject({ method: 'POST', url: '/policies/DEMO-FR/labels/adatp4774', headers: relayHeaders(person), payload: { code } });
     assert.equal(response.statusCode, 200);
     const body: unknown = response.json();
     assert.ok(typeof body === 'object' && body !== null && 'xml' in body && typeof body.xml === 'string', 'expected an answer with XML');
@@ -119,8 +110,16 @@ describe('the signature of portion label assertions', () => {
   }
 
   async function askSignature(person: Person | null, body: object, service: FastifyInstance = server) {
-    return service.inject({ method: 'POST', url: '/labels/assertion-signature', headers: person === null ? {} : identity(person), payload: body });
+    return service.inject({ method: 'POST', url: '/labels/assertion-signature', headers: person === null ? asClient : relayHeaders(person), payload: body });
   }
+
+  it('answers no caller without the client secret, whoever it names', async () => {
+    const { authorization: _, ...named } = relayHeaders(ALICE);
+    const keys = await server.inject({ method: 'GET', url: '/labels/assertion-keys', headers: named });
+    const signature = await server.inject({ method: 'POST', url: '/labels/assertion-signature', headers: named, payload: {} });
+
+    assert.deepEqual([keys.statusCode, signature.statusCode], [401, 401]);
+  });
 
   // In xml-structured, as the panel writes it, or in xml, as a panel opened
   // before xml-structured still does.
@@ -140,7 +139,7 @@ describe('the signature of portion label assertions', () => {
   });
 
   it("gives the public key of the binding key's certificate, alone without previous signing certificates", async () => {
-    const response = await server.inject({ method: 'GET', url: '/labels/assertion-keys' });
+    const response = await server.inject({ method: 'GET', url: '/labels/assertion-keys', headers: asClient });
 
     assert.equal(response.statusCode, 200);
     assert.deepEqual(response.json(), { keys: [{ alg: 'ES256', publicKey: publicKeyOf(certificate) }] });
@@ -271,7 +270,7 @@ describe('the signature of portion label assertions', () => {
     async function startedWith(settings: BindingSettings, signer: Signer = current, logLines: string[] = []): Promise<Started> {
       const service = await policyService(signer, { bindingKey: binding, trustAnchors: demo.pem, revocationLists: demoList, ...settings }, logLines);
       try {
-        const response = await service.inject({ method: 'GET', url: '/labels/assertion-keys' });
+        const response = await service.inject({ method: 'GET', url: '/labels/assertion-keys', headers: asClient });
         assert.equal(response.statusCode, 200);
         return { keys: response.json(), setAside: setAsideIn(logLines) };
       } finally {

@@ -4,8 +4,8 @@ import path from 'node:path';
 import { after, before, describe, it } from 'node:test';
 import type { FastifyInstance } from 'fastify';
 import JSZip from 'jszip';
-import { buildPolicyServer } from '../src/server.ts';
 import { type Authority, authority, bindingSigner, freshLists, issued, NOW, type Signer } from './certificates.ts';
+import { asClient, policyServer } from './client.ts';
 import { signedWithXmlsec, verifyWithXmlsec } from './xmlsec.ts';
 
 const DEMO_SPIFS = path.join(import.meta.dirname, '..', '..', 'deploy', 'spif');
@@ -131,7 +131,7 @@ describe('a binding that another tool signed', () => {
     boundLabelSigner = await issued(demo, '0b01');
     labelAuthority = await issued(demo, '7401', { namedCurve: 'P-384' });
     otherTool = await issued(demo, '7402', { namedCurve: 'P-384' });
-    server = await buildPolicyServer({
+    server = await policyServer({
       spifDirectory: DEMO_SPIFS,
       bindingSignature: {
         secret: SECRET,
@@ -153,7 +153,7 @@ describe('a binding that another tool signed', () => {
 
   async function signedTemplate(): Promise<Uint8Array> {
     const zip = await JSZip.loadAsync(await readFile(TEMPLATE));
-    const computed = await server.inject({ method: 'POST', url: '/policies/DEMO-FR/document-label', payload: { base: DIFFUSION_RESTREINTE, portions: [] } });
+    const computed = await server.inject({ method: 'POST', url: '/policies/DEMO-FR/document-label', headers: asClient, payload: { base: DIFFUSION_RESTREINTE, portions: [] } });
     assert.equal(computed.statusCode, 200);
     zip.file(BINDING_PART, (computed.json() as { xml: string }).xml); // SAFETY: the answer asserted just above
     zip.file('customXml/item2.xml', `<dcs:document xmlns:dcs="urn:linagora:dcs:document:1" base="${DIFFUSION_RESTREINTE}" label="${DIFFUSION_RESTREINTE}"/>`);

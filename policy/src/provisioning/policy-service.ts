@@ -1,11 +1,22 @@
 import type { AttributeRule, AttributeState, OpentdfDerivation, OpentdfState, SubjectMappingState } from '../opentdf.ts';
-import { field, fetchJson, list, text, texts } from './json.ts';
+import { field, fetchJson, type JsonAnswer, list, text, texts } from './json.ts';
 
 const RULES: readonly string[] = ['HIERARCHY', 'ALL_OF', 'ANY_OF'] satisfies AttributeRule[];
 
+// The policy service, and the secret that its clients send it.
+export interface PolicyService {
+  url: string;
+  secret: string;
+}
+
+// The policy service's answer to a client at that path.
+async function answerAt(service: PolicyService, path: string): Promise<JsonAnswer> {
+  return fetchJson(`${service.url}${path}`, { headers: { authorization: `Bearer ${service.secret}` } });
+}
+
 // The names of the policies the service holds.
-export async function policyNames(policyUrl: string): Promise<string[]> {
-  const answer = await fetchJson(`${policyUrl}/policies`);
+export async function policyNames(service: PolicyService): Promise<string[]> {
+  const answer = await answerAt(service, '/policies');
   const names = answer.status === 200 && Array.isArray(answer.body) ? answer.body.map((policy: unknown) => text(field(policy, 'name'))) : null;
   if (names === null || names.some((name) => name === null)) {
     throw new Error(`the policy service answered ${answer.status} with no policy list`);
@@ -14,8 +25,8 @@ export async function policyNames(policyUrl: string): Promise<string[]> {
 }
 
 // What OpenTDF must hold for a policy, or why the service cannot provision it.
-export async function opentdfStateOf(policyUrl: string, policy: string): Promise<OpentdfDerivation> {
-  const answer = await fetchJson(`${policyUrl}/policies/${encodeURIComponent(policy)}/opentdf`);
+export async function opentdfStateOf(service: PolicyService, policy: string): Promise<OpentdfDerivation> {
+  const answer = await answerAt(service, `/policies/${encodeURIComponent(policy)}/opentdf`);
   if (answer.status === 422) {
     return { ok: false, error: text(field(answer.body, 'error')) ?? 'no reason given' };
   }

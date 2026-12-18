@@ -10,6 +10,7 @@ import JSZip from 'jszip';
 import type { KeySigner } from '../src/binding-signature.ts';
 import { buildPolicyServer } from '../src/server.ts';
 import { bindingSigner } from './certificates.ts';
+import { asClient, CLIENT_SECRET, policyServer } from './client.ts';
 import { verifyWithXmlsec } from './xmlsec.ts';
 
 const DEMO_SPIFS = path.join(import.meta.dirname, '..', '..', 'deploy', 'spif');
@@ -104,8 +105,14 @@ describe('the signature of the document label binding', () => {
     return bindingSigner({ privateKey: await readFile(path.join(keys, `${name}.key`), 'utf8'), certificate: await readFile(path.join(keys, `${name}.pem`), 'utf8') });
   }
 
+  it('does not start with a client secret that is the secret of signing', async () => {
+    const bindingSignature = { secret: SECRET, signer: await keySigner('signer'), boundLabelSigner: await keySigner('bound-label-signer') };
+
+    await assert.rejects(buildPolicyServer({ clientSecret: SECRET, spifDirectory: DEMO_SPIFS, bindingSignature }), /must differ from the secrets of signing and of the clearance directory's administration/);
+  });
+
   async function signingServer(name: string, signingTime: Date = NOW): Promise<FastifyInstance> {
-    return buildPolicyServer({
+    return policyServer({
       spifDirectory: DEMO_SPIFS,
       bindingSignature: { secret: SECRET, signer: await keySigner(name), boundLabelSigner: await keySigner('bound-label-signer') },
       now: () => signingTime,
@@ -124,7 +131,7 @@ describe('the signature of the document label binding', () => {
     const computed = await server.inject({
       method: 'POST',
       url: '/policies/DEMO-FR/document-label',
-      headers: { 'x-user-email': 'alice%40example.org' },
+      headers: { ...asClient, 'x-user-email': 'alice%40example.org' },
       payload: { base: bindingLabel, portions: [], parts: [...bindableParts(zip), ...extraParts] },
     });
     assert.equal(computed.statusCode, 200);
@@ -999,9 +1006,13 @@ describe('the signature of the document label binding', () => {
 
   it('answers only the holder of the shared secret', async () => {
     const docx = await labelledDocument(DIFFUSION_RESTREINTE, DIFFUSION_RESTREINTE);
-    assert.equal((await sign(docx, null)).statusCode, 403);
-    assert.equal((await sign(docx, 'not-the-secret')).statusCode, 403);
-    assert.equal((await verdictOf(docx, null)).statusCode, 403);
-    assert.equal((await verdictOf(docx, 'not-the-secret')).statusCode, 403);
+    assert.equal((await sign(docx, null)).statusCode, 401);
+    assert.equal((await sign(docx, 'not-the-secret')).statusCode, 401);
+    assert.equal((await verdictOf(docx, null)).statusCode, 401);
+    assert.equal((await verdictOf(docx, 'not-the-secret')).statusCode, 401);
+    // The client secret, which the provisioning job holds too, signs and
+    // verifies nothing.
+    assert.equal((await sign(docx, CLIENT_SECRET)).statusCode, 403);
+    assert.equal((await verdictOf(docx, CLIENT_SECRET)).statusCode, 403);
   });
 });
