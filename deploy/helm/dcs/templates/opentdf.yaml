@@ -130,6 +130,7 @@ spec:
           env:
             - name: POLICY_URL
               value: http://policy:3001
+            {{- include "dcs.secretEnv" (dict "root" $root "env" "POLICY_CLIENT_SECRET") | nindent 12 }}
             - name: OPENTDF_URL
               value: http://opentdf:8080
             - name: OIDC_ISSUER

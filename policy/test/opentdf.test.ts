@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { after, before, describe, it } from 'node:test';
 import type { FastifyInstance } from 'fastify';
-import { buildPolicyServer } from '../src/server.ts';
+import { asClient, policyServer } from './client.ts';
 
 const DEMO_SPIFS = path.join(import.meta.dirname, '..', '..', 'deploy', 'spif');
 const EXAMPLE_SPIFS = path.join(import.meta.dirname, 'fixtures', 'example');
@@ -27,9 +27,9 @@ function changed(spif: string, from: string, to: string): string {
 }
 
 async function stateError(spif: string): Promise<unknown> {
-  const server = await buildPolicyServer({ spifDirectory: await spifFolder(spif) });
+  const server = await policyServer({ spifDirectory: await spifFolder(spif) });
   try {
-    const response = await server.inject({ method: 'GET', url: '/policies/DEMO-FR/opentdf' });
+    const response = await server.inject({ headers: asClient, method: 'GET', url: '/policies/DEMO-FR/opentdf' });
     assert.equal(response.statusCode, 422);
     return response.json();
   } finally {
@@ -38,7 +38,7 @@ async function stateError(spif: string): Promise<unknown> {
 }
 
 async function attributesOf(server: FastifyInstance, policy: string, code: string): Promise<{ statusCode: number; body: unknown }> {
-  const response = await server.inject({ method: 'POST', url: `/policies/${policy}/labels/attributes`, payload: { code } });
+  const response = await server.inject({ headers: asClient, method: 'POST', url: `/policies/${policy}/labels/attributes`, payload: { code } });
   return { statusCode: response.statusCode, body: response.json() };
 }
 
@@ -49,14 +49,14 @@ async function attributesOf(server: FastifyInstance, policy: string, code: strin
 describe('OpenTDF state of the demo policy', () => {
   let server: FastifyInstance;
   before(async () => {
-    server = await buildPolicyServer({ spifDirectory: DEMO_SPIFS });
+    server = await policyServer({ spifDirectory: DEMO_SPIFS });
   });
   after(async () => {
     await server.close();
   });
 
   it('derives the attributes and subject mappings from the SPIF', async () => {
-    const response = await server.inject({ method: 'GET', url: '/policies/DEMO-FR/opentdf' });
+    const response = await server.inject({ headers: asClient, method: 'GET', url: '/policies/DEMO-FR/opentdf' });
 
     assert.equal(response.statusCode, 200);
     assert.deepEqual(response.json(), {
@@ -125,7 +125,7 @@ describe('OpenTDF state of the demo policy', () => {
 describe('OpenTDF state of a policy without an attribute namespace', () => {
   let server: FastifyInstance;
   before(async () => {
-    server = await buildPolicyServer({ spifDirectory: EXAMPLE_SPIFS });
+    server = await policyServer({ spifDirectory: EXAMPLE_SPIFS });
   });
   after(async () => {
     await server.close();
@@ -134,7 +134,7 @@ describe('OpenTDF state of a policy without an attribute namespace', () => {
   it('reports that the policy cannot be provisioned', async () => {
     const expected = { error: 'EXAMPLE cannot be provisioned in OpenTDF: its SPIF declares no attribute namespace' };
 
-    const state = await server.inject({ method: 'GET', url: '/policies/EXAMPLE/opentdf' });
+    const state = await server.inject({ headers: asClient, method: 'GET', url: '/policies/EXAMPLE/opentdf' });
     assert.equal(state.statusCode, 422);
     assert.deepEqual(state.json(), expected);
     assert.deepEqual(await attributesOf(server, 'EXAMPLE', 'EXAMPLE:2/1.1/2.1+2'), { statusCode: 422, body: expected });
@@ -166,10 +166,10 @@ describe('policies OpenTDF cannot hold', () => {
 
   it('refuses two policies that declare the same attribute namespace', async () => {
     const other = changed(DEMO_SPIF, 'securityPolicyId name="DEMO-FR"', 'securityPolicyId name="DEMO-FR-2"');
-    const server = await buildPolicyServer({ spifDirectory: await spifFolder(DEMO_SPIF, other) });
+    const server = await policyServer({ spifDirectory: await spifFolder(DEMO_SPIF, other) });
     try {
-      const first = await server.inject({ method: 'GET', url: '/policies/DEMO-FR/opentdf' });
-      const second = await server.inject({ method: 'GET', url: '/policies/DEMO-FR-2/opentdf' });
+      const first = await server.inject({ headers: asClient, method: 'GET', url: '/policies/DEMO-FR/opentdf' });
+      const second = await server.inject({ headers: asClient, method: 'GET', url: '/policies/DEMO-FR-2/opentdf' });
       assert.deepEqual([first.statusCode, first.json()], [422, { error: 'DEMO-FR cannot be provisioned in OpenTDF: policy DEMO-FR-2 declares the same attribute namespace' }]);
       assert.deepEqual([second.statusCode, second.json()], [422, { error: 'DEMO-FR-2 cannot be provisioned in OpenTDF: policy DEMO-FR declares the same attribute namespace' }]);
     } finally {

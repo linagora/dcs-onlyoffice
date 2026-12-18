@@ -7,9 +7,10 @@
 # those of deploy/docker-compose*.yml, written out here; their volumes start
 # with what the image holds there, as Docker's do. The policy service's
 # manifest readies SoftHSM's token in a volume of its own, or reaches the
-# module the values name, and gives the service no private key. The network
-# policies let the policy service reach the sources of certificate status,
-# unless the values forbid fetching it.
+# module the values name, and gives the service no private key. The policy
+# service, the portal and the provisioning job hold the secret of the
+# service's clients. The network policies let the policy service reach the
+# sources of certificate status, unless the values forbid fetching it.
 #
 # Requires helm.
 #
@@ -192,6 +193,14 @@ lacks "key: BINDING_SIGNING_KEY"
 # The token's volume asks for 1Gi: a block storage driver refuses a claim
 # below its minimum size, which leaves the policy service's pod pending.
 holds "storage: 1Gi"
+
+# The policy service answers its clients only, the portal and the
+# provisioning job, which hold the secret it shares with them.
+holds "key: POLICY_CLIENT_SECRET"
+render_template "the portal" portal.yaml
+holds "key: POLICY_CLIENT_SECRET"
+render_template "OpenTDF's provisioning job" opentdf.yaml
+holds "key: POLICY_CLIENT_SECRET"
 
 # The policy service fetches certificate status from the sources the PKI
 # publishes, anywhere unless the values narrow them, and not at all when the

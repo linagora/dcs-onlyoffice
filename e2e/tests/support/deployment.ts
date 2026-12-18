@@ -333,6 +333,14 @@ export async function withValidUntilInDirectory(email: string, validUntil: strin
   }
 }
 
+// The status of a call to the policy service at `path` that the Document
+// Server's container makes, with those headers, as a compromised Document
+// Server would; 0 when no answer came.
+export function policyStatusFromDocumentServer(path: string, headers: Record<string, string>): number {
+  const options = Object.entries(headers).flatMap(([name, value]) => ['--header', `${name}: ${value}`]);
+  return Number(compose('exec', '-T', 'onlyoffice', 'curl', '--silent', '--output', '/dev/null', '--write-out', '%{http_code}', ...options, `http://policy:3001${path}`).trim());
+}
+
 // psql's output of `sql`, run on the stack's database as its owner.
 function asDatabaseOwner(sql: string): string {
   return compose('exec', '-T', 'postgres', 'psql', '-U', 'opentdf', '-d', 'opentdf', '-v', 'ON_ERROR_STOP=1', '-At', '-c', sql).trim();

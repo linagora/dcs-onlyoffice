@@ -95,6 +95,10 @@ _Avoid_: assertion label, inner label
 The policy service, as the signer of labels' bindings: a document label's binding to the package parts, and to each sealed copy of the document; and each bound label's binding to its envelope, which it signs for an originator who names themselves in the label and whose clearance allows it.
 _Avoid_: label signer, trusted labeller, authority (alone, which names a certificate authority)
 
+**Client secret**:
+The secret that the policy service's two clients, the portal and the OpenTDF provisioning job, send it with every call but those of signing and of the clearance directory's administration, which take secrets of their own that only the portal holds. The policy service refuses any call that carries none of them, before it reads who the caller names (`POLICY_CLIENT_SECRET`).
+_Avoid_: client credential, portal secret (the provisioning job holds it too), OIDC client secret (the portal's secret at the identity provider)
+
 **Label authority's token**:
 The PKCS#11 token that keeps the label authority's two keys, which never leave it, each with its certificate beside it under the same key label: the EC P-384 key that signs document label bindings and the EC P-256 key that signs bound labels. It also keeps the certificates of the authorities above them, as the deployment's PKI delivered them. SoftHSM's in the stack, a hardware security module's or a smart card's where a deployment has one.
 _Avoid_: HSM (which names hardware only), keystore

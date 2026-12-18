@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { after, before, describe, it } from 'node:test';
 import type { FastifyInstance } from 'fastify';
-import { buildPolicyServer } from '../src/server.ts';
+import { asClient, policyServer } from './client.ts';
 
 interface LabelView {
   code: string;
@@ -42,7 +42,7 @@ function compactXml(xml: string): string {
 
 async function listLabels(server: FastifyInstance, policy: string, lang?: string): Promise<LabelView[]> {
   const query = lang === undefined ? '' : `?lang=${lang}`;
-  const response = await server.inject({ method: 'GET', url: `/policies/${policy}/labels${query}` });
+  const response = await server.inject({ headers: asClient, method: 'GET', url: `/policies/${policy}/labels${query}` });
   assert.equal(response.statusCode, 200);
   const body: unknown = response.json();
   assert.ok(Array.isArray(body), 'expected a label list');
@@ -61,17 +61,65 @@ function xmlOf(body: unknown): string {
   return body.xml;
 }
 
+// A route of each module of the service, which a caller names a person to.
+const ROUTES: { method: 'GET' | 'POST'; url: string }[] = [
+  { method: 'GET', url: '/policies' },
+  { method: 'GET', url: '/policies/DEMO-FR/labels' },
+  { method: 'GET', url: '/policies/DEMO-FR/labels/allowed' },
+  { method: 'GET', url: '/policies/DEMO-FR/labels/base-choices' },
+  { method: 'GET', url: '/policies/DEMO-FR/clearance-choices' },
+  { method: 'GET', url: '/policies/DEMO-FR/opentdf' },
+  { method: 'POST', url: '/policies/DEMO-FR/access-decision' },
+  { method: 'POST', url: '/policies/DEMO-FR/document-label' },
+  { method: 'POST', url: '/labels/decisions' },
+  { method: 'POST', url: '/labels/lowering' },
+  { method: 'POST', url: '/documents/fictional-document/portions/p-1/lock' },
+  { method: 'GET', url: '/directory/clearances' },
+  { method: 'GET', url: '/no-such-route' },
+];
+
+describe('the callers of the policy service', () => {
+  let server: FastifyInstance;
+  before(async () => {
+    server = await policyServer({ spifDirectory: DEMO_SPIFS });
+  });
+  after(async () => {
+    await server.close();
+  });
+
+  it('answers anybody on its health check', async () => {
+    const response = await server.inject({ method: 'GET', url: '/healthz' });
+
+    assert.deepEqual([response.statusCode, response.json()], [200, { status: 'ok' }]);
+  });
+
+  it('refuses every other route to a caller without the client secret, whoever the caller says they are', async () => {
+    const named = { 'x-user-email': encodeURIComponent('alice.martin@dcs.test'), 'x-user-groups': 'dcs-maquette-admin' };
+    for (const { method, url } of ROUTES) {
+      for (const headers of [named, { ...named, authorization: 'Bearer fictional-wrong-secret' }]) {
+        const response = await server.inject({ method, url, headers, ...(method === 'POST' ? { payload: {} } : {}) });
+
+        assert.deepEqual(
+          [response.statusCode, response.headers['www-authenticate'], response.json()],
+          [401, 'Bearer', { error: 'Only the components of the stack may call the policy service' }],
+          `${method} ${url}`,
+        );
+      }
+    }
+  });
+});
+
 describe('policy API with the demo SPIF', () => {
   let server: FastifyInstance;
   before(async () => {
-    server = await buildPolicyServer({ spifDirectory: DEMO_SPIFS, markingLanguage: 'fr' });
+    server = await policyServer({ spifDirectory: DEMO_SPIFS, markingLanguage: 'fr' });
   });
   after(async () => {
     await server.close();
   });
 
   it('lists the demo policy', async () => {
-    const response = await server.inject({ method: 'GET', url: '/policies' });
+    const response = await server.inject({ headers: asClient, method: 'GET', url: '/policies' });
     assert.equal(response.statusCode, 200);
     assert.deepEqual(response.json(), [{ name: 'DEMO-FR', oid: '2.25.166231019600111174217682845337071458325' }]);
   });
@@ -120,7 +168,7 @@ describe('policy API with the demo SPIF', () => {
   });
 
   async function validateDemo(body: Record<string, unknown>): Promise<ValidationAnswer> {
-    const response = await server.inject({ method: 'POST', url: '/policies/DEMO-FR/labels/validate', payload: body });
+    const response = await server.inject({ headers: asClient, method: 'POST', url: '/policies/DEMO-FR/labels/validate', payload: body });
     assert.equal(response.statusCode, 200);
     return validationAnswerOf(response.json());
   }
@@ -162,7 +210,7 @@ describe('policy API with the demo SPIF', () => {
   });
 
   it('answers 404 for an unknown policy', async () => {
-    const response = await server.inject({ method: 'GET', url: '/policies/UNKNOWN/labels' });
+    const response = await server.inject({ headers: asClient, method: 'GET', url: '/policies/UNKNOWN/labels' });
     assert.equal(response.statusCode, 404);
   });
 });
@@ -170,7 +218,7 @@ describe('policy API with the demo SPIF', () => {
 describe('policy API with the demo SPIF in English', () => {
   let server: FastifyInstance;
   before(async () => {
-    server = await buildPolicyServer({ spifDirectory: DEMO_SPIFS, markingLanguage: 'en' });
+    server = await policyServer({ spifDirectory: DEMO_SPIFS, markingLanguage: 'en' });
   });
   after(async () => {
     await server.close();
@@ -190,7 +238,7 @@ describe('policy API with the demo SPIF in English', () => {
 describe('label validation with the reference EXAMPLE SPIF', () => {
   let server: FastifyInstance;
   before(async () => {
-    server = await buildPolicyServer({ spifDirectory: EXAMPLE_SPIFS, markingLanguage: 'en' });
+    server = await policyServer({ spifDirectory: EXAMPLE_SPIFS, markingLanguage: 'en' });
   });
   after(async () => {
     await server.close();
@@ -198,7 +246,7 @@ describe('label validation with the reference EXAMPLE SPIF', () => {
 
   async function validate(body: Record<string, unknown>, lang?: string): Promise<{ statusCode: number; json: ValidationAnswer }> {
     const query = lang === undefined ? '' : `?lang=${lang}`;
-    const response = await server.inject({ method: 'POST', url: `/policies/EXAMPLE/labels/validate${query}`, payload: body });
+    const response = await server.inject({ headers: asClient, method: 'POST', url: `/policies/EXAMPLE/labels/validate${query}`, payload: body });
     return { statusCode: response.statusCode, json: validationAnswerOf(response.json()) };
   }
 
@@ -261,8 +309,8 @@ describe('ADatP-4774 serialization', () => {
   let exampleServer: FastifyInstance;
   let demoServer: FastifyInstance;
   before(async () => {
-    exampleServer = await buildPolicyServer({ spifDirectory: EXAMPLE_SPIFS, now: FIXED_NOW, reviewPeriodYears: 5 });
-    demoServer = await buildPolicyServer({ spifDirectory: DEMO_SPIFS, now: FIXED_NOW, reviewPeriodYears: 5 });
+    exampleServer = await policyServer({ spifDirectory: EXAMPLE_SPIFS, now: FIXED_NOW, reviewPeriodYears: 5 });
+    demoServer = await policyServer({ spifDirectory: DEMO_SPIFS, now: FIXED_NOW, reviewPeriodYears: 5 });
   });
   after(async () => {
     await exampleServer.close();
@@ -271,9 +319,9 @@ describe('ADatP-4774 serialization', () => {
 
   it('produces the reference originator label for a label code', async () => {
     const response = await exampleServer.inject({
+      headers: { ...asClient, 'x-user-email': encodeURIComponent('author@example.org') },
       method: 'POST',
       url: '/policies/EXAMPLE/labels/adatp4774',
-      headers: { 'x-user-email': encodeURIComponent('author@example.org') },
       payload: { code: 'EXAMPLE:2/1.1/2.1+2' },
     });
     assert.equal(response.statusCode, 200);
@@ -282,6 +330,7 @@ describe('ADatP-4774 serialization', () => {
 
   it('serializes a demo label with its policy OID and typed category', async () => {
     const response = await demoServer.inject({
+      headers: asClient,
       method: 'POST',
       url: '/policies/DEMO-FR/labels/adatp4774',
       payload: { code: 'DEMO-FR:2/1.1' },
@@ -304,6 +353,7 @@ describe('ADatP-4774 serialization', () => {
 
   it('refuses a code that does not designate a valid label', async () => {
     const response = await demoServer.inject({
+      headers: asClient,
       method: 'POST',
       url: '/policies/DEMO-FR/labels/adatp4774',
       payload: { code: 'DEMO-FR:1/1.1' },
@@ -319,8 +369,8 @@ describe('ADatP-4774 reading', () => {
   let exampleServer: FastifyInstance;
   let demoServer: FastifyInstance;
   before(async () => {
-    exampleServer = await buildPolicyServer({ spifDirectory: EXAMPLE_SPIFS, markingLanguage: 'en' });
-    demoServer = await buildPolicyServer({ spifDirectory: DEMO_SPIFS, markingLanguage: 'fr' });
+    exampleServer = await policyServer({ spifDirectory: EXAMPLE_SPIFS, markingLanguage: 'en' });
+    demoServer = await policyServer({ spifDirectory: DEMO_SPIFS, markingLanguage: 'fr' });
   });
   after(async () => {
     await exampleServer.close();
@@ -328,7 +378,7 @@ describe('ADatP-4774 reading', () => {
   });
 
   async function read(server: FastifyInstance, payload: Record<string, string>): Promise<{ statusCode: number; body: unknown }> {
-    const response = await server.inject({ method: 'POST', url: '/labels/parse', payload });
+    const response = await server.inject({ headers: asClient, method: 'POST', url: '/labels/parse', payload });
     return { statusCode: response.statusCode, body: response.json() };
   }
 
@@ -339,7 +389,7 @@ describe('ADatP-4774 reading', () => {
   });
 
   it('reads back the label a code was serialized to, with its marking', async () => {
-    const serialized = await demoServer.inject({ method: 'POST', url: '/policies/DEMO-FR/labels/adatp4774', payload: { code: 'DEMO-FR:2/1.1' } });
+    const serialized = await demoServer.inject({ headers: asClient, method: 'POST', url: '/policies/DEMO-FR/labels/adatp4774', payload: { code: 'DEMO-FR:2/1.1' } });
     const { statusCode, body } = await read(demoServer, { xml: xmlOf(serialized.json()) });
     assert.equal(statusCode, 200);
     assert.equal(labelOf(body).code, 'DEMO-FR:2/1.1');
@@ -414,14 +464,14 @@ describe('document label rollup with the demo SPIF', () => {
   let highWaterMark: FastifyInstance;
   let clearPartsInEnglish: FastifyInstance;
   before(async () => {
-    clearParts = await buildPolicyServer({ spifDirectory: DEMO_SPIFS, markingLanguage: 'fr', now: FIXED_NOW });
-    highWaterMark = await buildPolicyServer({
+    clearParts = await policyServer({ spifDirectory: DEMO_SPIFS, markingLanguage: 'fr', now: FIXED_NOW });
+    highWaterMark = await policyServer({
       spifDirectory: DEMO_SPIFS,
       markingLanguage: 'fr',
       now: FIXED_NOW,
       rollupRule: 'high-water-mark',
     });
-    clearPartsInEnglish = await buildPolicyServer({ spifDirectory: DEMO_SPIFS, markingLanguage: 'en', now: FIXED_NOW });
+    clearPartsInEnglish = await policyServer({ spifDirectory: DEMO_SPIFS, markingLanguage: 'en', now: FIXED_NOW });
   });
   after(async () => {
     await clearParts.close();
@@ -431,6 +481,7 @@ describe('document label rollup with the demo SPIF', () => {
 
   async function documentLabel(server: FastifyInstance, base: string, portions: string[]): Promise<{ label: LabelView; moreRestrictivePortions: unknown }> {
     const response = await server.inject({
+      headers: asClient,
       method: 'POST',
       url: '/policies/DEMO-FR/document-label',
       payload: { base, portions },
@@ -531,7 +582,7 @@ describe('document label rollup with the demo SPIF', () => {
   // label, which a panel watches for copies in clear of their text: the same
   // whatever the roll-up rule, each once, in the order sent.
   async function moreRestrictiveLabels(server: FastifyInstance, base: string, portions: string[]): Promise<{ labels: unknown; flag: unknown }> {
-    const response = await server.inject({ method: 'POST', url: '/policies/DEMO-FR/document-label', payload: { base, portions } });
+    const response = await server.inject({ headers: asClient, method: 'POST', url: '/policies/DEMO-FR/document-label', payload: { base, portions } });
     assert.equal(response.statusCode, 200);
     const body: unknown = response.json();
     return {
@@ -586,7 +637,7 @@ describe('document label rollup with the demo SPIF', () => {
 describe('ADatP-4778.2 document label part', () => {
   let server: FastifyInstance;
   before(async () => {
-    server = await buildPolicyServer({ spifDirectory: EXAMPLE_SPIFS, now: FIXED_NOW });
+    server = await policyServer({ spifDirectory: EXAMPLE_SPIFS, now: FIXED_NOW });
   });
   after(async () => {
     await server.close();
@@ -594,6 +645,7 @@ describe('ADatP-4778.2 document label part', () => {
 
   it('binds the document label to the listed package parts', async () => {
     const response = await server.inject({
+      headers: asClient,
       method: 'POST',
       url: '/policies/EXAMPLE/document-label',
       payload: {
@@ -659,6 +711,7 @@ describe('ADatP-4778.2 document label part', () => {
 
   it('references the parts a document always has when none are listed', async () => {
     const response = await server.inject({
+      headers: asClient,
       method: 'POST',
       url: '/policies/EXAMPLE/document-label',
       payload: { base: 'EXAMPLE:1', portions: [] },
@@ -680,6 +733,7 @@ describe('ADatP-4778.2 document label part', () => {
   it("references the parts of the document's format when none are listed", async () => {
     const referencesOf = async (packageKind: string): Promise<string[]> => {
       const response = await server.inject({
+        headers: asClient,
         method: 'POST',
         url: '/policies/EXAMPLE/document-label',
         payload: { base: 'EXAMPLE:1', portions: [], packageKind },
@@ -708,7 +762,7 @@ describe('ADatP-4778.2 document label part', () => {
 
 describe('policy service start-up', () => {
   it('refuses to start on a SPIF it cannot read, naming the file', async () => {
-    await assert.rejects(buildPolicyServer({ spifDirectory: BROKEN_SPIFS }), /broken\.spif\.xml/);
+    await assert.rejects(policyServer({ spifDirectory: BROKEN_SPIFS }), /broken\.spif\.xml/);
   });
 
   // A lenient parse would read "2oops" as 2, and a NaN limit would never apply.
@@ -720,7 +774,7 @@ describe('policy service start-up', () => {
         path.join(directory, 'demo-fr.spif.xml'),
         demo.replace('tagType="enumerated" enumType="permissive">', `tagType="enumerated" enumType="permissive" maxSelection="${maxSelection}">`),
       );
-      await assert.rejects(buildPolicyServer({ spifDirectory: directory }), /maxSelection/);
+      await assert.rejects(policyServer({ spifDirectory: directory }), /maxSelection/);
     });
   }
 });

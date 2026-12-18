@@ -18,6 +18,9 @@ export interface PortalConfig {
   directoryAdministrationSecret: string;
   // Held to have the policy service sign the bindings of saves.
   bindingSignatureSecret: string;
+  // Sent with every other call to the policy service, which answers the
+  // components of the stack only.
+  policyClientSecret: string;
   // Language editors open in, unless a document's address asks for another.
   editorLanguage: EditorLanguage;
   // How often the portal checks the clearances of the people who hold an
@@ -59,6 +62,7 @@ export function loadConfig(env: NodeJS.ProcessEnv): PortalConfig {
     onlyofficeJwtSecret: requireEnv(env, 'ONLYOFFICE_JWT_SECRET'),
     directoryAdministrationSecret: requireEnv(env, 'DIRECTORY_ADMINISTRATION_SECRET'),
     bindingSignatureSecret: requireEnv(env, 'BINDING_SIGNATURE_SECRET'),
+    policyClientSecret: requireEnv(env, 'POLICY_CLIENT_SECRET'),
     editorLanguage: readEditorLanguage(env),
     clearanceCheckSeconds: readClearanceCheckSeconds(env),
     sealedCopyExport: readSealedCopyExport(env),

@@ -5,6 +5,7 @@ import { DEFAULT_DOCUMENT_PARTS, serializeDocumentBinding } from './adatp4778.ts
 import { algorithmSettingFrom } from './algorithms.ts';
 import { type BindingSigner, type BindingTrust, certificateNameOf, type KeySigner } from './binding-signature.ts';
 import { callerEmail, callerIsAdministrator } from './caller.ts';
+import { HEALTH_ROUTE, registerCallerCheck } from './callers.ts';
 import { registerDirectoryAdministration } from './directory/administration.ts';
 import { type ClearanceTerms, type ClearanceTermsRequest, clearanceChoicesOf, readClearanceTerms } from './directory/clearance.ts';
 import { currentClearanceOf } from './directory/lookup.ts';
@@ -43,6 +44,9 @@ const STATUS_REFRESH_INTERVAL_MS = 5 * 60 * 1000;
 
 export interface PolicyServerOptions {
   spifDirectory: string;
+  // The secret that the service's clients, the portal and the provisioning
+  // job, send with every call but the health check's.
+  clientSecret: string;
   clearanceDirectory?: ClearanceDirectoryOptions;
   // Shared with the portal, which alone administers the clearance directory.
   directoryAdministrationSecret?: string;
@@ -122,6 +126,11 @@ export async function buildPolicyServer(options: PolicyServerOptions): Promise<F
   const rollupRule = options.rollupRule ?? 'clear-parts';
   const administratorsGroup = options.administratorsGroup ?? 'dcs-maquette-admin';
   const app = fastify({ logger: options.logger ?? false });
+  registerCallerCheck(app, {
+    client: options.clientSecret,
+    signing: options.bindingSignature?.secret ?? null,
+    administration: options.directoryAdministrationSecret ?? null,
+  });
   const { clearanceDirectory } = options;
   if (clearanceDirectory !== undefined) {
     app.log.info(await prepareClearanceDirectory(clearanceDirectory, policies), 'Clearance directory ready');
@@ -228,7 +237,7 @@ export async function buildPolicyServer(options: PolicyServerOptions): Promise<F
     return computeDocumentLabel(policy, base, portions.filter((portion): portion is Label => portion !== null), rollupRule);
   };
 
-  app.get('/healthz', async () => ({ status: 'ok' }));
+  app.get(HEALTH_ROUTE, async () => ({ status: 'ok' }));
 
   // The caller's valid clearance under a policy, null without one.
   const callerClearance = async (request: FastifyRequest, policy: SecurityPolicy): Promise<ClearanceTerms | null> => {

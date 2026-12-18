@@ -28,8 +28,8 @@ import { AsnConvert, OctetString } from '@peculiar/asn1-schema';
 import { AlgorithmIdentifier, Certificate } from '@peculiar/asn1-x509';
 import type { FastifyInstance } from 'fastify';
 import JSZip from 'jszip';
-import { buildPolicyServer } from '../src/server.ts';
 import { type Authority, authority, bindingSigner, DAY_MS, freshAround, freshLists, intermediate, issued, type ListScope, NOW, revocationList, type Signer } from './certificates.ts';
+import { asClient, policyServer } from './client.ts';
 
 const DEMO_SPIFS = path.join(import.meta.dirname, '..', '..', 'deploy', 'spif');
 const TEMPLATE = path.join(import.meta.dirname, '..', '..', 'deploy', 'demo', 'documents', 'exercise-northwind.docx');
@@ -295,7 +295,7 @@ describe('the certificate status that the sources a certificate names give', () 
     trust: { revocationLists?: string; fetchStatuses?: boolean; statusMaxAgeMs?: number; anchor?: string } = {},
     now: () => Date = () => NOW,
   ): Promise<FastifyInstance> {
-    const server = await buildPolicyServer({
+    const server = await policyServer({
       spifDirectory: DEMO_SPIFS,
       bindingSignature: {
         secret: SECRET,
@@ -319,7 +319,7 @@ describe('the certificate status that the sources a certificate names give', () 
   async function signedWith(signer: Signer, anchor: string | null = null): Promise<Uint8Array> {
     const server = await policyService(signer, { revocationLists: demoList, fetchStatuses: false, ...(anchor === null ? {} : { anchor: `${anchor}${demo.pem}` }) });
     const zip = await JSZip.loadAsync(await readFile(TEMPLATE));
-    const computed = await server.inject({ method: 'POST', url: '/policies/DEMO-FR/document-label', payload: { base: DIFFUSION_RESTREINTE, portions: [] } });
+    const computed = await server.inject({ method: 'POST', url: '/policies/DEMO-FR/document-label', headers: asClient, payload: { base: DIFFUSION_RESTREINTE, portions: [] } });
     assert.equal(computed.statusCode, 200);
     zip.file('customXml/item1.xml', (computed.json() as { xml: string }).xml); // SAFETY: the answer asserted just above
     zip.file('customXml/item2.xml', `<dcs:document xmlns:dcs="urn:linagora:dcs:document:1" base="${DIFFUSION_RESTREINTE}" label="${DIFFUSION_RESTREINTE}"/>`);

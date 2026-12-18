@@ -9,9 +9,9 @@ import { DOMParser } from '@xmldom/xmldom';
 import type { FastifyInstance } from 'fastify';
 import JSZip from 'jszip';
 import type { KeySigner } from '../src/binding-signature.ts';
-import { buildPolicyServer } from '../src/server.ts';
 import { type Assertion, LABEL_SCHEMA, signingInputOf } from './assertion-signing-input.ts';
 import { bindingSigner, NOW } from './certificates.ts';
+import { asClient, policyServer } from './client.ts';
 
 const DEMO_SPIFS = path.join(import.meta.dirname, '..', '..', 'deploy', 'spif');
 const TEMPLATE = path.join(import.meta.dirname, '..', '..', 'deploy', 'demo', 'documents', 'exercise-northwind.docx');
@@ -96,7 +96,7 @@ describe('the sealed copies that the portal asks the label authority for', () =>
   // A policy service that signs bindings with that key, and bound labels with
   // the P-256 key.
   async function signingServer(name: string): Promise<FastifyInstance> {
-    return buildPolicyServer({
+    return policyServer({
       spifDirectory: DEMO_SPIFS,
       bindingSignature: { secret: SECRET, signer: await keySigner(name), boundLabelSigner: await keySigner('bound-label-signer') },
       now: () => NOW,
@@ -129,6 +129,7 @@ describe('the sealed copies that the portal asks the label authority for', () =>
     const computed = await signer.inject({
       method: 'POST',
       url: '/policies/DEMO-FR/document-label',
+      headers: asClient,
       payload: { base, portions: [], packageKind: type === XLSX_TYPE ? 'workbook' : 'text-document' },
     });
     assert.equal(computed.statusCode, 200);
@@ -218,7 +219,7 @@ describe('the sealed copies that the portal asks the label authority for', () =>
       const expectedXml = await bindingLabelXml(file);
       assert.deepEqual(response.json(), { label: { code: SPECIAL_FRANCE, xml: expectedXml, attributes: SPECIAL_FRANCE_ATTRIBUTES } });
       // The element designates that label for whoever reads it.
-      const parsed = await server.inject({ method: 'POST', url: '/labels/parse', payload: { xml: expectedXml } });
+      const parsed = await server.inject({ method: 'POST', url: '/labels/parse', headers: asClient, payload: { xml: expectedXml } });
       assert.equal(parsed.statusCode, 200);
       assert.equal(parsed.json<{ label: { code: string } }>().label.code, SPECIAL_FRANCE);
     });
@@ -338,13 +339,14 @@ describe('the sealed copies that the portal asks the label authority for', () =>
       const { file } = await storedPackage();
 
       for (const secret of [null, 'fictional-wrong-secret']) {
-        assert.equal((await askLabel(file, { secret })).statusCode, 403, `${secret}`);
+        assert.equal((await askLabel(file, { secret })).statusCode, 401, `${secret}`);
       }
-      // Whoever the caller says they are.
+      // Nor the holder of the client secret, which the provisioning job
+      // holds too, whoever the caller says they are.
       const named = await server.inject({
         method: 'POST',
         url: '/sealed-copies/label',
-        headers: { 'content-type': DOCX_TYPE, 'x-document-id': DOCUMENT_ID, 'x-user-email': 'alice.martin%40dcs.test' },
+        headers: { ...asClient, 'content-type': DOCX_TYPE, 'x-document-id': DOCUMENT_ID, 'x-user-email': 'alice.martin%40dcs.test' },
         payload: file,
       });
       assert.equal(named.statusCode, 403);
@@ -483,14 +485,15 @@ describe('the sealed copies that the portal asks the label authority for', () =>
 
       for (const secret of [null, 'fictional-wrong-secret']) {
         const response = await askSignature(file, assertion, signingInputOf(assertion), { secret });
-        assert.equal(response.statusCode, 403, `${secret}`);
+        assert.equal(response.statusCode, 401, `${secret}`);
       }
-      // Nor for a person who names themselves, as the label of a portion is
-      // bound for its originator.
+      // Nor for the holder of the client secret who names a person, as
+      // the label of a portion is bound for its originator.
       const named = await server.inject({
         method: 'POST',
         url: '/sealed-copies/assertion-signature',
         headers: {
+          ...asClient,
           'content-type': DOCX_TYPE,
           'x-document-id': DOCUMENT_ID,
           'x-user-email': 'alice.martin%40dcs.test',

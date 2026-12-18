@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import path from 'node:path';
 import { after, before, describe, it } from 'node:test';
 import type { FastifyInstance } from 'fastify';
-import { buildPolicyServer } from '../src/server.ts';
+import { asClient, policyServer } from './client.ts';
 
 const DEMO_SPIFS = path.join(import.meta.dirname, '..', '..', 'deploy', 'spif');
 const EXAMPLE_SPIFS = path.join(import.meta.dirname, 'fixtures', 'example');
@@ -13,7 +13,7 @@ interface ClearanceBody {
 }
 
 async function decide(server: FastifyInstance, policy: string, clearance: ClearanceBody | null, code: string): Promise<{ statusCode: number; body: unknown }> {
-  const response = await server.inject({ method: 'POST', url: `/policies/${policy}/access-decision`, payload: { clearance, code } });
+  const response = await server.inject({ headers: asClient, method: 'POST', url: `/policies/${policy}/access-decision`, payload: { clearance, code } });
   return { statusCode: response.statusCode, body: response.json() };
 }
 
@@ -31,7 +31,7 @@ async function granted(server: FastifyInstance, policy: string, clearance: Clear
 describe('access decisions under the demo policy', () => {
   let server: FastifyInstance;
   before(async () => {
-    server = await buildPolicyServer({ spifDirectory: DEMO_SPIFS });
+    server = await policyServer({ spifDirectory: DEMO_SPIFS });
   });
   after(async () => {
     await server.close();
@@ -91,7 +91,7 @@ describe('access decisions under the demo policy', () => {
 describe('access decisions under the reference EXAMPLE policy', () => {
   let server: FastifyInstance;
   before(async () => {
-    server = await buildPolicyServer({ spifDirectory: EXAMPLE_SPIFS });
+    server = await policyServer({ spifDirectory: EXAMPLE_SPIFS });
   });
   after(async () => {
     await server.close();

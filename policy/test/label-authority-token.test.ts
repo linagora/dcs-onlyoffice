@@ -12,11 +12,11 @@ import type { FastifyInstance, LightMyRequestResponse } from 'fastify';
 import JSZip from 'jszip';
 import pkcs11js from 'pkcs11js';
 import { certificatesInToken, type KeyLabels } from '../src/label-authority-token.ts';
-import { buildPolicyServer } from '../src/server.ts';
 import { tokenSigner } from '../src/token-signer.ts';
 import { type Assertion, LABEL_SCHEMA, signingInputOf } from './assertion-signing-input.ts';
 import { type Authority, authority, freshAround, intermediate, issuedFor, revocationList } from './certificates.ts';
 import { MemoryClearanceStore } from './clearance-store.ts';
+import { asClient, CLIENT_SECRET, policyServer, relayHeaders } from './client.ts';
 import { verifyWithXmlsec } from './xmlsec.ts';
 
 const run = promisify(execFile);
@@ -72,14 +72,6 @@ function certificateBody(pem: string): string {
 // order.
 function carriedCertificates(bindingXml: string): string[] {
   return Array.from(bindingXml.matchAll(/<X509Certificate>([^<]*)<\/X509Certificate>/g), ([, body = '']) => body.replace(/\s/g, ''));
-}
-
-function identity(person: typeof ALICE): Record<string, string> {
-  return {
-    'x-user-id': encodeURIComponent(person.id),
-    'x-user-name': encodeURIComponent(person.name),
-    'x-user-email': encodeURIComponent(person.email),
-  };
 }
 
 // What a process that failed wrote to its error output, and the code it
@@ -223,7 +215,7 @@ describe('The label authority keys in a PKCS#11 token', () => {
     const revocationLists = service.revocationLists ?? (await listsFreshToday(demoAuthority));
     const keyLabels = { ...KEY_LABELS, ...labels };
     const token = { module, tokenLabel, pin: PIN };
-    return buildPolicyServer({
+    return policyServer({
       spifDirectory: DEMO_SPIFS,
       clearanceDirectory: { store: new MemoryClearanceStore(), seedFolder: DEMO_SEEDS },
       bindingSignature: {
@@ -245,7 +237,16 @@ describe('The label authority keys in a PKCS#11 token', () => {
   // start, or once it has run too long.
   async function startedService(keyLabels: KeyLabels, settings: Record<string, string> = {}): Promise<void> {
     await run(process.execPath, [POLICY_SERVICE], {
-      env: { ...tokenSettings(TOKEN_LABEL, PIN), ...keyLabelSettings(keyLabels), BINDING_SIGNATURE_SECRET: SECRET, SPIF_DIR: DEMO_SPIFS, DIRECTORY_DB_HOST: '', PORT: '0', ...settings },
+      env: {
+        ...tokenSettings(TOKEN_LABEL, PIN),
+        ...keyLabelSettings(keyLabels),
+        BINDING_SIGNATURE_SECRET: SECRET,
+        POLICY_CLIENT_SECRET: CLIENT_SECRET,
+        SPIF_DIR: DEMO_SPIFS,
+        DIRECTORY_DB_HOST: '',
+        PORT: '0',
+        ...settings,
+      },
       timeout: 30_000,
     });
   }
@@ -295,7 +296,7 @@ describe('The label authority keys in a PKCS#11 token', () => {
     const computed = await signer.inject({
       method: 'POST',
       url: '/policies/DEMO-FR/document-label',
-      headers: identity(ALICE),
+      headers: relayHeaders(ALICE),
       // The panel names no parts: its binding references six, whatever the
       // package holds.
       payload: { base: DIFFUSION_RESTREINTE, portions: [], ...(binding === 'panel' ? {} : { parts }) },
@@ -346,7 +347,7 @@ describe('The label authority keys in a PKCS#11 token', () => {
   });
 
   it('signs a bound label with the P-256 key in the token, as an ES256 JWS', async () => {
-    const label = await server.inject({ method: 'POST', url: '/policies/DEMO-FR/labels/adatp4774', headers: identity(ALICE), payload: { code: DIFFUSION_RESTREINTE } });
+    const label = await server.inject({ method: 'POST', url: '/policies/DEMO-FR/labels/adatp4774', headers: relayHeaders(ALICE), payload: { code: DIFFUSION_RESTREINTE } });
     assert.equal(label.statusCode, 200);
     const assertion: Assertion = {
       id: 'portion-label',
@@ -357,7 +358,7 @@ describe('The label authority keys in a PKCS#11 token', () => {
     };
     const signingInput = signingInputOf(assertion);
 
-    const response = await server.inject({ method: 'POST', url: '/labels/assertion-signature', headers: identity(ALICE), payload: { assertion, signingInput } });
+    const response = await server.inject({ method: 'POST', url: '/labels/assertion-signature', headers: relayHeaders(ALICE), payload: { assertion, signingInput } });
 
     assert.equal(response.statusCode, 200);
     const signature = Buffer.from(response.json<{ signature: string }>().signature, 'base64url');
@@ -366,7 +367,7 @@ describe('The label authority keys in a PKCS#11 token', () => {
   });
 
   it('publishes the P-256 key in the token as the one that checks bound labels', async () => {
-    const response = await server.inject({ method: 'GET', url: '/labels/assertion-keys' });
+    const response = await server.inject({ method: 'GET', url: '/labels/assertion-keys', headers: asClient });
 
     const { keys } = response.json() as { keys: { alg: string; publicKey: string }[] }; // SAFETY: the route's documented answer
     // OpenSSL reads the public key of the certificate the job wrote.
@@ -488,7 +489,7 @@ describe('The label authority keys in a PKCS#11 token', () => {
     // may sign a list.
     const rotated = await signingServer(laterLabels, { trustAnchors: root.pem, previousCertificates: earlier.boundLabel, revocationLists: await listsFreshToday(root, former, later) });
     try {
-      const response = await rotated.inject({ method: 'GET', url: '/labels/assertion-keys' });
+      const response = await rotated.inject({ method: 'GET', url: '/labels/assertion-keys', headers: asClient });
 
       const spkiOf = (pem: string) => new X509Certificate(pem).publicKey.export({ type: 'spki', format: 'pem' }).toString();
       assert.deepEqual(response.json(), { keys: [current.boundLabel, earlier.boundLabel].map((pem) => ({ alg: 'ES256', publicKey: spkiOf(pem) })) });
@@ -536,6 +537,14 @@ describe('The label authority keys in a PKCS#11 token', () => {
         return true;
       });
     }
+  });
+
+  it('does not start the policy service without its client secret', async () => {
+    await assert.rejects(startedService(KEY_LABELS, { POLICY_CLIENT_SECRET: '' }), (error: unknown) => {
+      assert.equal(exitCodeOf(error), 1);
+      assert.match(stderrOf(error), /POLICY_CLIENT_SECRET must be set/);
+      return true;
+    });
   });
 
   it('does not start the policy service with a setting of fetching certificate status that is neither true nor false', async () => {

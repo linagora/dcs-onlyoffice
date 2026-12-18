@@ -9,8 +9,8 @@ import { DOMParser, type Element } from '@xmldom/xmldom';
 import type { FastifyInstance } from 'fastify';
 import JSZip from 'jszip';
 import type { KeySigner } from '../src/binding-signature.ts';
-import { buildPolicyServer } from '../src/server.ts';
 import { bindingSigner, type PemSigner, selfSigned } from './certificates.ts';
+import { asClient, CLIENT_SECRET, policyServer } from './client.ts';
 import { verifyWithXmlsec } from './xmlsec.ts';
 
 const DEMO_SPIFS = path.join(import.meta.dirname, '..', '..', 'deploy', 'spif');
@@ -206,7 +206,7 @@ describe('uploads', () => {
     execFileSync('openssl', ['req', '-new', '-x509', '-key', path.join(keys, 'signer.key'), '-out', path.join(keys, 'signer.pem'), '-days', '30', '-subj', '/CN=Fictional signer']);
     certificate = await readFile(path.join(keys, 'signer.pem'), 'utf8');
     boundLabelSigner = await selfSigned('Fictional bound label signer', 'P-256');
-    server = await buildPolicyServer({
+    server = await policyServer({
       spifDirectory: DEMO_SPIFS,
       labelMappingFile: DEMO_LABEL_MAPPING,
       bindingSignature: await signatureSettings(),
@@ -370,9 +370,17 @@ describe('uploads', () => {
     });
 
     it('refuses a caller without the secret it shares with the portal', async () => {
-      const { statusCode } = await prepared(await minimalDocx(), base(DIFFUSION_RESTREINTE), null);
+      assert.equal((await prepared(await minimalDocx(), base(DIFFUSION_RESTREINTE), null)).statusCode, 401);
+      // The client secret, which the provisioning job holds too, prepares
+      // nothing.
+      assert.equal((await prepared(await minimalDocx(), base(DIFFUSION_RESTREINTE), CLIENT_SECRET)).statusCode, 403);
+    });
 
-      assert.equal(statusCode, 403);
+    it('reads no file for a caller without the secret it shares with the portal', async () => {
+      const readAs = async (headers: Record<string, string>): Promise<number> =>
+        (await server.inject({ method: 'POST', url: '/uploads/read', headers: { ...headers, 'content-type': DOCX_TYPE }, payload: Buffer.from(await minimalDocx()) })).statusCode;
+
+      assert.deepEqual([await readAs({}), await readAs(asClient)], [401, 403]);
     });
 
     it('writes the base label part and the binding of an unlabelled DOCX, as the panel writes them', async () => {
@@ -788,7 +796,7 @@ describe('uploads', () => {
     });
 
     it('reads no sensitivity label without a label mapping', async () => {
-      const unmapped = await buildPolicyServer({ spifDirectory: DEMO_SPIFS, bindingSignature: await signatureSettings() });
+      const unmapped = await policyServer({ spifDirectory: DEMO_SPIFS, bindingSignature: await signatureSettings() });
       try {
         const docx = await withLabelMetadata(await minimalDocx(), { properties: wordLabelProperties(SENSITIVITY_LABELS.nato, DEMO_TENANT, 2), labelList: null });
         const response = await unmapped.inject({ method: 'POST', url: '/uploads/read', headers: { 'content-type': DOCX_TYPE, authorization: `Bearer ${SECRET}` }, payload: Buffer.from(docx) });
@@ -809,7 +817,7 @@ describe('uploads', () => {
           labels: { 'DEMO-FR:1': { id: paired, name: 'Fictional-Paired' }, 'DEMO-FR:2': { id: paired, name: 'Fictional-Paired' }, 'DEMO-FR:2/2.1': { id: single, name: 'Fictional-Single' } },
         }),
       );
-      const several = await buildPolicyServer({
+      const several = await policyServer({
         spifDirectory: DEMO_SPIFS,
         labelMappingFile: mappingFile,
         bindingSignature: await signatureSettings(),

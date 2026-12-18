@@ -1,14 +1,14 @@
 import type { FastifyInstance } from 'fastify';
 import { requireSession } from './auth/routes.ts';
-import type { UserIdentity } from './auth/sessions.ts';
 import type { DocumentAccessCheck } from './document-access.ts';
 import { findDocument } from './documents.ts';
+import type { PolicyService } from './policy-service.ts';
 import { sendUpstreamResponse } from './upstream-response.ts';
 
 const RELAY_PREFIX = '/api/policy';
 
 export interface PolicyRelayOptions {
-  policyInternalUrl: string;
+  policyService: PolicyService;
   documentsDirectory: string;
   documentAccess: DocumentAccessCheck;
 }
@@ -17,15 +17,17 @@ export interface PolicyRelayOptions {
 // document take or see.
 const DOCUMENT_PATH = /^\/documents\/([^/]+)\//;
 
-// The policy service is only reachable from the Compose network. The relay
-// forwards the plugin's calls and tells the service who is asking.
+// The policy service answers its clients only, the browser not among them.
+// The relay forwards the plugin's calls, with the client secret, and tells
+// the service who is asking.
 export function registerPolicyRelay(app: FastifyInstance, options: PolicyRelayOptions): FastifyInstance {
   app.route({
     method: ['GET', 'POST'],
     url: `${RELAY_PREFIX}/*`,
     handler: async (request, reply) => {
       const { user } = requireSession(request);
-      const target = policyServiceUrl(request.url.slice(RELAY_PREFIX.length), options.policyInternalUrl);
+      // The relayed path must stay a path of the policy service.
+      const target = options.policyService.addressOf(request.url.slice(RELAY_PREFIX.length));
       if (target === null) {
         return reply.code(400).send({ error: 'Invalid policy path' });
       }
@@ -37,32 +39,14 @@ export function registerPolicyRelay(app: FastifyInstance, options: PolicyRelayOp
           return reply.code(document === null ? 404 : 403).send({ error: document === null ? 'Document not found' : 'Access denied' });
         }
       }
-      const response = await fetch(target, {
-        method: request.method,
-        headers: { 'Content-Type': 'application/json', ...identityHeaders(user) },
-        body: request.method === 'GET' ? null : JSON.stringify(request.body ?? {}),
+      const posted = request.method === 'POST';
+      const response = await options.policyService.call(`${target.pathname}${target.search}`, {
+        method: posted ? 'POST' : 'GET',
+        body: posted ? (request.body ?? {}) : null,
+        user,
       });
       return sendUpstreamResponse(reply, response);
     },
   });
   return app;
-}
-
-// The relayed path must stay a path of the policy service: a suffix starting
-// with "//" (or a backslash, which URLs read as a slash) would otherwise name
-// another host.
-function policyServiceUrl(suffix: string, policyInternalUrl: string): URL | null {
-  const base = new URL(policyInternalUrl);
-  const target = new URL(suffix.replace(/^[/\\]+/, '/'), base);
-  return target.origin === base.origin ? target : null;
-}
-
-// Header values must stay ASCII, so free-text fields are URI-encoded.
-export function identityHeaders(user: UserIdentity): Record<string, string> {
-  return {
-    'X-User-Id': encodeURIComponent(user.id),
-    'X-User-Name': encodeURIComponent(user.name),
-    'X-User-Email': encodeURIComponent(user.email ?? ''),
-    'X-User-Groups': user.groups.map(encodeURIComponent).join(','),
-  };
 }

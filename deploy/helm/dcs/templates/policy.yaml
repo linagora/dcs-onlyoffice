@@ -132,8 +132,11 @@ spec:
             {{- include "dcs.secretEnv" (dict "root" $root "env" "DIRECTORY_DB_PASSWORD") | nindent 12 }}
             - name: DIRECTORY_SEED_DIR
               value: {{ if .Values.policy.seeds }}/directory/seeds{{ else }}/repo/deploy/directory/seeds{{ end }}
-            # Only the portal, which holds these secrets, may change the
-            # clearance directory and have bindings signed.
+            # The service answers its clients only, the portal and the
+            # provisioning job; only the portal, which holds the other two
+            # secrets, may change the clearance directory and have bindings
+            # signed.
+            {{- include "dcs.secretEnv" (dict "root" $root "env" "POLICY_CLIENT_SECRET") | nindent 12 }}
             {{- include "dcs.secretEnv" (dict "root" $root "env" "DIRECTORY_ADMINISTRATION_SECRET") | nindent 12 }}
             {{- include "dcs.secretEnv" (dict "root" $root "env" "BINDING_SIGNATURE_SECRET") | nindent 12 }}
             {{- include "dcs.labelAuthorityTokenEnv" . | nindent 12 }}
