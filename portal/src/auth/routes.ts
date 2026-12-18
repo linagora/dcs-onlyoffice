@@ -1,6 +1,6 @@
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
-import { acceptsPage, renderMessagePage } from '../pages.ts';
-import type { OidcClient } from './oidc.ts';
+import { acceptsPage, sendMessagePage } from '../pages.ts';
+import type { OidcClient, SignInResult } from './oidc.ts';
 import type { Session, SessionStore } from './sessions.ts';
 
 declare module 'fastify' {
@@ -53,19 +53,21 @@ export function registerAuth(app: FastifyInstance, deps: AuthDependencies): Fast
 
   app.get<{ Querystring: CallbackQuery }>('/auth/callback', async (request, reply) => {
     if (request.query.error !== undefined) {
-      return reply
-        .code(403)
-        .type('text/html; charset=utf-8')
-        .send(renderMessagePage('Sign-in refused', `The identity provider refused the sign-in (${request.query.error}).`));
+      return sendMessagePage(reply, 403, 'Sign-in refused', `The identity provider refused the sign-in (${request.query.error}).`);
     }
     const pending = request.query.state === undefined ? null : deps.sessions.takePendingSignIn(request.query.state);
     if (pending === null) {
-      return reply
-        .code(400)
-        .type('text/html; charset=utf-8')
-        .send(renderMessagePage('Sign-in expired', 'This sign-in attempt has expired or was already used.'));
+      return sendMessagePage(reply, 400, 'Sign-in expired', 'This sign-in attempt has expired or was already used.');
     }
-    const result = await deps.oidc.completeAuthorization(new URL(request.url, deps.portalPublicUrl), pending.checks);
+    let result: SignInResult;
+    try {
+      result = await deps.oidc.completeAuthorization(new URL(request.url, deps.portalPublicUrl), pending.checks);
+    } catch (error: unknown) {
+      // What the provider answered, which may describe its setup, stays in
+      // the log.
+      request.log.warn({ err: error }, 'The sign-in could not be completed');
+      return sendMessagePage(reply, 400, 'Sign-in failed', 'The sign-in could not be completed. Please sign in again.');
+    }
     const session = deps.sessions.createSession(result.user, result.tokens);
     request.log.info({ user: session.user.id }, 'Signed in');
     return reply
