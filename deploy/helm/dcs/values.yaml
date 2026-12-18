@@ -122,7 +122,10 @@ policy:
     # The key that signs bound labels.
     boundLabelKeyLabel: bound-label-signer
     storage:
-      size: 64Mi
+      # The token takes some tens of kilobytes, but a block storage driver
+      # refuses a claim below its minimum size, and the pod then stays
+      # pending.
+      size: 1Gi
       # Empty: the cluster's default class.
       storageClassName: ""
   # Clearances the policy service adds at start when the directory lacks them,

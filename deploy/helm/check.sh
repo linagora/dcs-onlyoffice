@@ -189,6 +189,10 @@ holds "claimName: label-authority-token" \
   "name: BINDING_STATUS_FETCH"
 lacks "key: BINDING_SIGNING_KEY"
 
+# The token's volume asks for 1Gi: a block storage driver refuses a claim
+# below its minimum size, which leaves the policy service's pod pending.
+holds "storage: 1Gi"
+
 # The policy service fetches certificate status from the sources the PKI
 # publishes, anywhere unless the values narrow them, and not at all when the
 # values say false.
