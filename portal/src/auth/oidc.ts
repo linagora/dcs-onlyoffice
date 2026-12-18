@@ -1,26 +1,34 @@
+import { publicKeySet, type PublicKeySet, type TokenSettings, tokenSigner } from '@dcs/pkcs11';
 import { decodeJwt, errors } from 'jose';
 import * as client from 'openid-client';
+import { signedClientAssertion } from './client-assertion.ts';
 import type { SessionTokens, UserIdentity } from './sessions.ts';
 
 // How the portal authenticates at the provider's token endpoint, under the
 // names of OpenID Connect's client metadata.
-export type TokenEndpointAuthMethod = 'client_secret_basic' | 'client_secret_post';
+export type TokenEndpointAuthMethod = 'private_key_jwt' | 'client_secret_basic' | 'client_secret_post';
 
-export const TOKEN_ENDPOINT_AUTH_METHODS: readonly TokenEndpointAuthMethod[] = ['client_secret_basic', 'client_secret_post'];
+export const TOKEN_ENDPOINT_AUTH_METHODS: readonly TokenEndpointAuthMethod[] = ['private_key_jwt', 'client_secret_basic', 'client_secret_post'];
 
 export function isTokenEndpointAuthMethod(value: unknown): value is TokenEndpointAuthMethod {
   const methods: readonly unknown[] = TOKEN_ENDPOINT_AUTH_METHODS;
   return methods.includes(value);
 }
 
+// What the portal authenticates with at the token endpoint: an assertion
+// that its own key signs, which its token keeps under that label, beside the
+// keys it publishes too, the next one before a change of key, the previous
+// one after it; or a secret it shares with the provider. HTTP Basic carries
+// the client ID and secret form-encoded, as RFC 6749 asks, which some
+// providers do not decode: those take them in the request body instead.
+export type ClientCredentials =
+  | { method: 'private_key_jwt'; token: TokenSettings; keyLabel: string; publishedKeyLabels: string[] }
+  | { method: 'client_secret_basic' | 'client_secret_post'; secret: string };
+
 export interface OidcSettings {
   issuer: string;
   clientId: string;
-  clientSecret: string;
-  // HTTP Basic carries the client ID and secret form-encoded, as RFC 6749
-  // asks, which some providers do not decode: those take them in the request
-  // body instead.
-  tokenEndpointAuthMethod: TokenEndpointAuthMethod;
+  credentials: ClientCredentials;
   scopes: string;
   redirectUri: string;
   postLogoutRedirectUri: string;
@@ -46,11 +54,26 @@ export interface SignInResult {
 }
 
 export class OidcClient {
-  #settings: OidcSettings;
+  readonly #settings: OidcSettings;
+  readonly #clientAuth: client.ClientAuth;
+  readonly #keySet: PublicKeySet;
+  readonly #fetch: client.CustomFetch | null;
   #configuration: Promise<client.Configuration> | null = null;
 
-  constructor(settings: OidcSettings) {
+  // A key in a token is opened now: a token out of reach stops the portal at
+  // its start. The fetch, when given, carries every request to the provider.
+  constructor(settings: OidcSettings, fetch: client.CustomFetch | null = null) {
     this.#settings = settings;
+    this.#fetch = fetch;
+    ({ clientAuth: this.#clientAuth, keySet: this.#keySet } = clientAuthentication(settings.credentials));
+  }
+
+  // The public keys of the portal's own keys, which a provider that
+  // registers the portal by its key set reads at its jwks_uri: the key it
+  // signs with, and those it publishes beside; none when the portal
+  // authenticates with a shared secret.
+  publishedKeySet(): PublicKeySet {
+    return this.#keySet;
   }
 
   async startAuthorization(): Promise<AuthorizationRequest> {
@@ -124,7 +147,8 @@ export class OidcClient {
         new URL(this.#settings.issuer),
         this.#settings.clientId,
         undefined,
-        clientAuthentication(this.#settings.tokenEndpointAuthMethod, this.#settings.clientSecret),
+        this.#clientAuth,
+        this.#fetch === null ? undefined : { [client.customFetch]: this.#fetch },
       );
       discovery.catch(() => {
         this.#configuration = null;
@@ -135,12 +159,17 @@ export class OidcClient {
   }
 }
 
-function clientAuthentication(method: TokenEndpointAuthMethod, clientSecret: string): client.ClientAuth {
-  switch (method) {
+function clientAuthentication(credentials: ClientCredentials): { clientAuth: client.ClientAuth; keySet: PublicKeySet } {
+  switch (credentials.method) {
+    case 'private_key_jwt':
+      return {
+        clientAuth: signedClientAssertion(tokenSigner(credentials.token, credentials.keyLabel)),
+        keySet: publicKeySet(credentials.token, [credentials.keyLabel, ...credentials.publishedKeyLabels]),
+      };
     case 'client_secret_basic':
-      return client.ClientSecretBasic(clientSecret);
+      return { clientAuth: client.ClientSecretBasic(credentials.secret), keySet: { keys: [] } };
     case 'client_secret_post':
-      return client.ClientSecretPost(clientSecret);
+      return { clientAuth: client.ClientSecretPost(credentials.secret), keySet: { keys: [] } };
   }
 }
 

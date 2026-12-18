@@ -139,6 +139,9 @@ importers:
 
   portal:
     dependencies:
+      '@dcs/pkcs11':
+        specifier: workspace:*
+        version: link:../pkcs11
       '@fastify/cookie':
         specifier: 11.1.2
         version: 11.1.2

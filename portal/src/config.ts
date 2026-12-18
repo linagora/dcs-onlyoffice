@@ -1,5 +1,6 @@
 import path from 'node:path';
-import { isTokenEndpointAuthMethod, type OidcSettings, TOKEN_ENDPOINT_AUTH_METHODS, type TokenEndpointAuthMethod } from './auth/oidc.ts';
+import { tokenSettingsFrom } from '@dcs/pkcs11';
+import { type ClientCredentials, isTokenEndpointAuthMethod, type OidcSettings, TOKEN_ENDPOINT_AUTH_METHODS } from './auth/oidc.ts';
 import { EDITOR_LANGUAGES, type EditorLanguage, isEditorLanguage } from './editor-config.ts';
 import type { JournalDatabaseSettings } from './journal.ts';
 
@@ -74,8 +75,7 @@ export function loadConfig(env: NodeJS.ProcessEnv): PortalConfig {
     oidc: {
       issuer: requireEnv(env, 'OIDC_ISSUER'),
       clientId: requireEnv(env, 'OIDC_CLIENT_ID'),
-      clientSecret: requireEnv(env, 'OIDC_CLIENT_SECRET'),
-      tokenEndpointAuthMethod: readTokenEndpointAuthMethod(env),
+      credentials: readClientCredentials(env),
       scopes: env.OIDC_SCOPES ?? 'openid profile email',
       redirectUri: `${portalPublicUrl}/auth/callback`,
       postLogoutRedirectUri: `${portalPublicUrl}/`,
@@ -128,13 +128,24 @@ function readCopyGuard(env: NodeJS.ProcessEnv): boolean {
   return setting === 'true';
 }
 
-// Unset or empty, HTTP Basic, which every provider must accept.
-function readTokenEndpointAuthMethod(env: NodeJS.ProcessEnv): TokenEndpointAuthMethod {
-  const method = env.OIDC_TOKEN_ENDPOINT_AUTH_METHOD || 'client_secret_basic';
+// Unset or empty, private_key_jwt: the portal's key, which its token keeps
+// (PKCS11_MODULE, PKCS11_TOKEN_LABEL, PKCS11_PIN) under
+// CLIENT_ASSERTION_KEY_LABEL, portal-client unless set, signs an assertion;
+// the portal publishes it beside the keys that
+// CLIENT_ASSERTION_PUBLISHED_KEY_LABELS names, separated with blanks.
+// client_secret_basic or client_secret_post send OIDC_CLIENT_SECRET instead,
+// to a provider that cannot do better.
+function readClientCredentials(env: NodeJS.ProcessEnv): ClientCredentials {
+  const method = env.OIDC_TOKEN_ENDPOINT_AUTH_METHOD || 'private_key_jwt';
   if (!isTokenEndpointAuthMethod(method)) {
     throw new Error(`OIDC_TOKEN_ENDPOINT_AUTH_METHOD must be one of ${TOKEN_ENDPOINT_AUTH_METHODS.join(', ')}`);
   }
-  return method;
+  if (method === 'private_key_jwt') {
+    const keyLabel = env.CLIENT_ASSERTION_KEY_LABEL || 'portal-client';
+    const publishedKeyLabels = (env.CLIENT_ASSERTION_PUBLISHED_KEY_LABELS ?? '').split(/\s+/).filter((label) => label !== '' && label !== keyLabel);
+    return { method, token: tokenSettingsFrom(env, 'portal'), keyLabel, publishedKeyLabels };
+  }
+  return { method, secret: requireEnv(env, 'OIDC_CLIENT_SECRET') };
 }
 
 // Unset or empty, the group the standalone IdP registers, as the policy
