@@ -1,12 +1,15 @@
 import { execFileSync, spawnSync } from 'node:child_process';
-import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
-import { DOMParser } from '@xmldom/xmldom';
+import { type Document, DOMParser } from '@xmldom/xmldom';
 import JSZip from 'jszip';
 
 const BINDING_NAMESPACE = 'urn:nato:stanag:4778:bindinginformation:1:0';
 const SIGNATURE_NAMESPACE = 'http://www.w3.org/2000/09/xmldsig#';
+// The arguments that have xmlsec1 take the Id, ID or id attribute of a
+// MetadataBinding for its identifier, as other tools write it.
+const ID_ATTRIBUTES = ['Id', 'ID', 'id'].flatMap((attribute) => [`--id-attr:${attribute}`, `${BINDING_NAMESPACE}:MetadataBinding`]);
 
 export interface XmlsecVerification {
   status: number | null;
@@ -23,8 +26,9 @@ function partNameOf(uri: string): string {
 }
 
 // Verifies a signed binding with xmlsec1, the independent verifier, against a
-// certificate, with the package parts its Manifest references mapped to their
-// pack:/// addresses. `alter` may change the extracted parts first.
+// certificate, with the package parts that its references name, in its
+// Manifests or in its signed info, mapped to their pack:/// addresses.
+// `alter` may change the extracted parts first.
 export async function verifyWithXmlsec(
   docx: Uint8Array,
   bindingXml: string,
@@ -33,22 +37,11 @@ export async function verifyWithXmlsec(
 ): Promise<XmlsecVerification> {
   const directory = await mkdtemp(path.join(tmpdir(), 'binding-parts-'));
   try {
-    const zip = await JSZip.loadAsync(docx);
     const binding = new DOMParser().parseFromString(bindingXml, 'text/xml');
     const uris = Array.from(binding.getElementsByTagNameNS(SIGNATURE_NAMESPACE, 'Manifest'))
       .flatMap((manifest) => Array.from(manifest.getElementsByTagNameNS(SIGNATURE_NAMESPACE, 'Reference')))
       .map((reference) => reference.getAttribute('URI') ?? '');
-    const maps: string[] = [];
-    for (const uri of uris) {
-      const name = partNameOf(uri);
-      const target = path.join(directory, 'parts', name);
-      await mkdir(path.dirname(target), { recursive: true });
-      await writeFile(target, (await zip.file(name)?.async('uint8array')) ?? new Uint8Array());
-      // xmlsec1 looks an address up decoded, then as written.
-      for (const address of new Set([`pack:///${name}`, uri])) {
-        maps.push(`--url-map:${address}`, target);
-      }
-    }
+    const maps = await mappedParts(await JSZip.loadAsync(docx), packReferencesOf(binding), directory);
     await alter(path.join(directory, 'parts'));
     await writeFile(path.join(directory, 'binding.xml'), bindingXml);
     await writeFile(path.join(directory, 'certificate.pem'), certificate);
@@ -62,10 +55,9 @@ export async function verifyWithXmlsec(
         ...verbose,
         '--trusted-pem',
         path.join(directory, 'certificate.pem'),
-        '--id-attr:Id',
-        `${BINDING_NAMESPACE}:MetadataBinding`,
+        ...ID_ATTRIBUTES,
         '--enabled-reference-uris',
-        'same-doc,remote',
+        'empty,same-doc,remote',
         ...maps,
         path.join(directory, 'binding.xml'),
       ],
@@ -76,4 +68,67 @@ export async function verifyWithXmlsec(
   } finally {
     await rm(directory, { recursive: true, force: true });
   }
+}
+
+// Signs a binding template with xmlsec1, as another tool would sign a
+// document label binding: with the key given, whose certificate it writes in
+// the template's empty X509Data, the package parts that the template's
+// references name mapped to their pack:/// addresses, and the Id, ID or id
+// attribute of a MetadataBinding taken for its identifier.
+export async function signedWithXmlsec(docx: Uint8Array, template: string, key: { privateKey: string; certificate: string }): Promise<string> {
+  const directory = await mkdtemp(path.join(tmpdir(), 'binding-signing-'));
+  try {
+    const maps = await mappedParts(await JSZip.loadAsync(docx), packReferencesOf(new DOMParser().parseFromString(template, 'text/xml')), directory);
+    await writeFile(path.join(directory, 'template.xml'), template);
+    await writeFile(path.join(directory, 'key.pem'), key.privateKey);
+    await writeFile(path.join(directory, 'certificate.pem'), key.certificate);
+    const result = spawnSync(
+      'xmlsec1',
+      [
+        '--sign',
+        '--lax-key-search',
+        '--privkey-pem',
+        `${path.join(directory, 'key.pem')},${path.join(directory, 'certificate.pem')}`,
+        ...ID_ATTRIBUTES,
+        '--enabled-reference-uris',
+        'empty,same-doc,remote',
+        ...maps,
+        '--output',
+        path.join(directory, 'signed.xml'),
+        path.join(directory, 'template.xml'),
+      ],
+      { encoding: 'utf8' },
+    );
+    if (result.status !== 0) {
+      throw new Error(`xmlsec1 did not sign the binding: ${result.stderr}`);
+    }
+    return await readFile(path.join(directory, 'signed.xml'), 'utf8');
+  } finally {
+    await rm(directory, { recursive: true, force: true });
+  }
+}
+
+// The pack:/// addresses that a binding's references name, in its Manifests
+// or in its signed info.
+function packReferencesOf(binding: Document): string[] {
+  return Array.from(binding.getElementsByTagNameNS(SIGNATURE_NAMESPACE, 'Reference'))
+    .map((reference) => reference.getAttribute('URI') ?? '')
+    .filter((uri) => uri.startsWith('pack:///'));
+}
+
+// Writes the package parts that pack:/// addresses name into `directory`, and
+// gives the arguments that map xmlsec1's addresses to them.
+async function mappedParts(zip: JSZip, uris: readonly string[], directory: string): Promise<string[]> {
+  const maps: string[] = [];
+  for (const uri of uris) {
+    const name = partNameOf(uri);
+    const target = path.join(directory, 'parts', name);
+    await mkdir(path.dirname(target), { recursive: true });
+    await writeFile(target, (await zip.file(name)?.async('uint8array')) ?? new Uint8Array());
+    // xmlsec1 looks an address up decoded, then as written.
+    for (const address of new Set([`pack:///${name}`, uri])) {
+      maps.push(`--url-map:${address}`, target);
+    }
+  }
+  return maps;
 }

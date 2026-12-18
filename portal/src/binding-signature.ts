@@ -53,11 +53,13 @@ interface CertificateName {
 // What the policy service finds in a stored file: a binding whose signature
 // holds, one that no longer matches it, one that a certificate it does not
 // trust or a revoked one signed, one it could not verify for lack of a
-// certificate's status, one without a signature, or no labels.
+// certificate's status, one that another tool signed with a construct it does
+// not support, which it did not validate, one without a signature, or no
+// labels.
 type BindingVerification = (
   | { status: 'valid' }
   | { status: 'altered'; reason: string; changedParts: string[] }
-  | { status: 'untrusted' | 'revoked'; reason: string }
+  | { status: 'untrusted' | 'revoked' | 'signed-by-another-tool'; reason: string }
   | { status: 'certificate-status-unknown'; reason: string; certificate: CertificateName }
   | { status: 'unsigned' }
   | { status: 'unlabelled' }
@@ -102,11 +104,13 @@ export interface CarriedLabel {
 // What the policy service reads in an uploaded file: the label it carries,
 // null for none; the document label its binding holds, with the informative
 // categories that the label it carries leaves out, null when it holds none;
-// and whether its binding signature matched the platform's certificate.
+// and whether its binding signature matched the platform's certificate, or
+// was made by another tool with a construct the policy service does not
+// support, so that it could not be validated.
 export interface UploadReading {
   label: CarriedLabel | null;
   documentLabel: string | null;
-  signature: 'matched' | 'not-matched' | 'absent';
+  signature: 'matched' | 'not-matched' | 'signed-by-another-tool' | 'absent';
 }
 
 // An uploaded file once the policy service wrote the platform's parts into
@@ -255,8 +259,9 @@ export class BindingSignatures {
   // is not the latest the portal stored for the document, goes into the
   // journal, and so does one that a certificate the platform does not trust
   // or a revoked one signed, one whose signature it could not verify for lack
-  // of a certificate's status, and one that holds none, until its next save
-  // signs it, with who downloaded it, if anyone did.
+  // of a certificate's status, one that another tool signed with a construct
+  // the policy service does not support, and one that holds none, until its
+  // next save signs it, with who downloaded it, if anyone did.
   checkAside(file: Uint8Array, document: CheckedDocument, servedTo: ServedTo, downloader: UserIdentity | null): void {
     this.#check(file, document, servedTo, downloader).catch((error: unknown) => {
       this.#log.error({ documentId: document.id, servedTo, err: error }, 'The signature of a stored file could not be checked');
@@ -289,6 +294,9 @@ export class BindingSignatures {
         break;
       case 'certificate-status-unknown':
         alert('warn', 'Stored file signature not verified for lack of certificate status', { reason: verification.reason, certificate: verification.certificate });
+        break;
+      case 'signed-by-another-tool':
+        alert('warn', 'Stored file signed by another tool, not validated', { reason: verification.reason });
         break;
       case 'unsigned':
         alert('info', 'Stored file unsigned', {});
@@ -407,7 +415,7 @@ function readVerification(body: unknown): BindingVerification | null {
     return null;
   }
   const { reason } = body;
-  if (body.status === 'untrusted' || body.status === 'revoked') {
+  if (body.status === 'untrusted' || body.status === 'revoked' || body.status === 'signed-by-another-tool') {
     return { status: body.status, reason, labelInformationPart };
   }
   if (body.status === 'certificate-status-unknown') {
@@ -503,7 +511,7 @@ function readUploadReading(body: unknown): UploadReading | null {
     return null;
   }
   const { label, documentLabel, signature } = body;
-  if (signature !== 'matched' && signature !== 'not-matched' && signature !== 'absent') {
+  if (signature !== 'matched' && signature !== 'not-matched' && signature !== 'signed-by-another-tool' && signature !== 'absent') {
     return null;
   }
   if (documentLabel !== null && typeof documentLabel !== 'string') {

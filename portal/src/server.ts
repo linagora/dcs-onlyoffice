@@ -56,7 +56,7 @@ interface PortionParams {
 interface EditorRoute {
   Params: DocumentParams;
   // Unchecked input: a repeated parameter arrives as an array.
-  Querystring: { lang?: unknown };
+  Querystring: { lang?: unknown; notice?: unknown };
 }
 
 interface PortionPageRoute {
@@ -224,6 +224,9 @@ export function buildServer(config: PortalConfig): FastifyInstance {
         apiScriptUrl: `${config.docsPublicUrl}/web-apps/apps/api/documents/api.js`,
         editorConfig,
         screenMarking,
+        // The upload that leads here names what to tell its uploader.
+        notice: request.query.notice === 'signed-by-another-tool' ? 'signed-by-another-tool' : null,
+        language,
       }),
     );
   };

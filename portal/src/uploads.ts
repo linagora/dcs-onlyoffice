@@ -114,7 +114,11 @@ export function registerUploads(app: FastifyInstance, options: UploadOptions): v
       }
       await storeNewDocument(options.documentsDirectory, documentId, signed.content, prepared.value.format, name, signed.signatureValue);
       options.labelJournal.recordUpload({ documentId, base: kept, read: carried, signature: reading.value.signature }, lowering, user, sealedCopyLabel);
-      return reply.redirect(`/documents/${documentId}/edit`, 303);
+      // The editor's page tells the uploader that another tool's signature
+      // could not be validated, rather than nothing, as for one that does not
+      // match.
+      const notice = reading.value.signature === 'signed-by-another-tool' ? '?notice=signed-by-another-tool' : '';
+      return reply.redirect(`/documents/${documentId}/edit${notice}`, 303);
     });
   });
 }

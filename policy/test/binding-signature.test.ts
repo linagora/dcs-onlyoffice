@@ -925,12 +925,24 @@ describe('the signature of the document label binding', () => {
       '<slab:originatorConfidentialityLabel xmlns:slab="urn:nato:stanag:4774:confidentialitymetadatalabel:1:0">' +
       '<slab:ConfidentialityInformation><slab:Classification>NON PROTÉGÉ</slab:Classification></slab:ConfidentialityInformation>' +
       '</slab:originatorConfidentialityLabel>';
+    const forgedBinding = `<mb:MetadataBinding><mb:Metadata>${forged}</mb:Metadata></mb:MetadataBinding>`;
     const additions: ((xml: string) => string)[] = [
-      (xml) => xml.replace('<X509Data>', `${forged}<X509Data>`),
-      (xml) => xml.replace('</X509Data>', '<X509SubjectName>CN=Fictional signer</X509SubjectName></X509Data>'),
-      (xml) => xml.replace('</Signature>', `<Object>${forged}</Object></Signature>`),
-      (xml) => xml.replace('<mb:MetadataBindingContainer>', `<mb:MetadataBindingContainer><mb:Metadata>${forged}</mb:Metadata></mb:MetadataBindingContainer><mb:MetadataBindingContainer>`),
+      // A MetadataBinding that the signature does not cover, in a container
+      // of its own, before the signed one, or in an object of the signature,
+      // whose label a reader could take for the document's.
+      (xml) => xml.replace('<mb:MetadataBindingContainer>', `<mb:MetadataBindingContainer>${forgedBinding}</mb:MetadataBindingContainer><mb:MetadataBindingContainer>`),
+      (xml) => xml.replace('<mb:MetadataBindingContainer>', `<mb:MetadataBindingContainer>${forgedBinding}`),
+      (xml) => xml.replace('</Signature>', `<Object>${forgedBinding}</Object></Signature>`),
       (xml) => xml.replace('</mb:MetadataBindingContainer>', '</mb:MetadataBindingContainer><mb:DataReference URI="pack:///word/fictional.xml"/>'),
+      (xml) => xml.replace('</Signature>', '</Signature><Signature xmlns="http://www.w3.org/2000/09/xmldsig#"/>'),
+      (xml) => xml.replace('</Signature>', '<mb:Metadata/></Signature>'),
+    ];
+    // Unsigned, as key information and objects may be, but where a reader
+    // could take it for the document label.
+    const labels: ((xml: string) => string)[] = [
+      (xml) => xml.replace('<mb:MetadataBindingContainer>', `<mb:MetadataBindingContainer><mb:Metadata>${forged}</mb:Metadata></mb:MetadataBindingContainer><mb:MetadataBindingContainer>`),
+      (xml) => xml.replace('<X509Data>', `${forged}<X509Data>`),
+      (xml) => xml.replace('</Signature>', `<Object>${forged}</Object></Signature>`),
     ];
 
     for (const add of additions) {
@@ -939,6 +951,20 @@ describe('the signature of the document label binding', () => {
         body: { status: 'altered', reason: 'The binding holds what its signature does not cover', changedParts: [], labelInformationPart: null },
       });
     }
+    for (const add of labels) {
+      assert.deepEqual(await verdictOf(await withChangedPart(signed, 'customXml/item1.xml', add)), {
+        statusCode: 200,
+        body: { status: 'altered', reason: 'The binding holds a label outside its MetadataBinding', changedParts: [], labelInformationPart: null },
+      });
+    }
+  });
+
+  it('verifies a binding whose key information also names its certificate, as other tools write it', async () => {
+    const signed = await signedPackage(await labelledDocument(DIFFUSION_RESTREINTE, DIFFUSION_RESTREINTE));
+    const named = await withChangedPart(signed, 'customXml/item1.xml', (xml) =>
+      xml.replace('</X509Data>', '<X509SubjectName>CN=Fictional signer</X509SubjectName></X509Data><KeyName>Fictional label authority</KeyName>'),
+    );
+    assert.deepEqual(await verdictOf(named), { statusCode: 200, body: { status: 'valid', labelInformationPart: null } });
   });
 
   it('finds a binding that is no well-formed XML without a DTD altered', async () => {

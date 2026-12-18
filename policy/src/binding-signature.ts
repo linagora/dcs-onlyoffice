@@ -1,7 +1,7 @@
 import { type BinaryLike, createPublicKey, type KeyLike, KeyObject, X509Certificate } from 'node:crypto';
 import type { Element } from '@xmldom/xmldom';
 import { type HashAlgorithm, type SignatureAlgorithm, SignedXml } from 'xml-crypto';
-import { escapeXml } from './adatp4774.ts';
+import { escapeXml, LABEL_NAMESPACE } from './adatp4774.ts';
 import { BINDING_NAMESPACE, DOCUMENT_BINDING_ID, packPartName, packUri, serializeDocumentBinding } from './adatp4778.ts';
 import {
   type AcceptedAlgorithms,
@@ -19,10 +19,28 @@ import {
   signingCurveFor,
 } from './algorithms.ts';
 import { type Distrust, distinguishedName, MAX_PATH_CERTIFICATES, type RevokedReason, type SignatureTrust, type StatusUnknownReason, type UntrustedReason } from './certification-paths.ts';
-import { childElements, childrenNamed, parseXml } from './xml.ts';
+import { childElements, childrenNamed, childrenWithLocalName, parentElementOf, parseXml } from './xml.ts';
 
 const SIGNATURE_NAMESPACE = 'http://www.w3.org/2000/09/xmldsig#';
 const EXCLUSIVE_C14N = 'http://www.w3.org/2001/10/xml-exc-c14n#';
+// The canonicalization methods and transforms that the verifier applies, as
+// xml-crypto does: Canonical XML 1.0 and Exclusive XML Canonicalization,
+// with or without comments, and the enveloped signature transform. Annex A to
+// chapter 1 of ADatP-4778.2 allows more (A.4.4, A.4.8).
+const CANONICALIZATIONS: ReadonlySet<string> = new Set([
+  'http://www.w3.org/TR/2001/REC-xml-c14n-20010315',
+  'http://www.w3.org/TR/2001/REC-xml-c14n-20010315#WithComments',
+  EXCLUSIVE_C14N,
+  `${EXCLUSIVE_C14N}WithComments`,
+]);
+const TRANSFORMS: ReadonlySet<string> = new Set([...CANONICALIZATIONS, 'http://www.w3.org/2000/09/xmldsig#enveloped-signature']);
+// A reference to an element of the binding by its identifier, the one kind
+// of reference in the signed info, besides the whole binding's, that the
+// verifier dereferences: not an XPointer, and nothing outside the binding.
+const SAME_DOCUMENT_REFERENCE = /^#[^()'"\s]+$/;
+// The attributes, in any namespace, that identify an element to a
+// same-document reference, as xml-crypto takes them.
+const ID_ATTRIBUTES: ReadonlySet<string> = new Set(['Id', 'ID', 'id']);
 const WSU_NAMESPACE = 'http://docs.oasis-open.org/wss/2004/01/oasis-200401-wss-wssecurity-utility-1.0.xsd';
 // The namespace of the xsd prefix in the type of the signing time, which
 // ADatP-4778.2 Version 2 Annex A.4.16 sets to xsd:dateTime.
@@ -46,8 +64,24 @@ export type AlterationReason =
   | 'Signed for another document'
   | 'The signature names no document'
   | 'Not the latest signed version'
+  | 'The binding holds a label outside its MetadataBinding'
   | 'The package has a base label but no document label binding'
   | 'The package holds several document label bindings, where ADatP-4778.2 allows one';
+
+// Why the verifier does not validate a binding that another tool signed: it
+// uses a construct that Annex A to chapter 1 of ADatP-4778.2 allows, or that
+// XML Signature defines, and that the verifier does not support, named after
+// the colon.
+export type NotValidatedReason =
+  | `The canonicalization method is not supported: ${string}`
+  | `A transform is not supported: ${string}`
+  | `A reference is not supported: ${string}`
+  | `A transform of a part is not supported: ${string}`
+  | `A part reference is not supported: ${string}`
+  | 'The signature carries no certificate'
+  | 'The binding holds several MetadataBindings'
+  | 'The signature envelops its MetadataBinding'
+  | 'The signature lies inside its MetadataBinding';
 
 // A certificate as the journal names it: its subject and its issuer, as
 // distinguished names, their most specific part first, and its serial
@@ -75,11 +109,13 @@ export interface BindingTrust {
 // deployment does not accept, or with a certificate from which no
 // certification path that holds leads to a trust anchor, or that its
 // authority, or one above it, revoked; one whose certificate status is
-// unknown, which counts as not verified, with the certificate concerned; or
-// none.
+// unknown, which counts as not verified, with the certificate concerned; one
+// that another tool signed with a construct the verifier does not support,
+// which it does not validate either; or none.
 export type BindingVerification =
   | { status: 'valid' }
   | { status: 'altered'; reason: AlterationReason; changedParts: string[] }
+  | { status: 'signed-by-another-tool'; reason: NotValidatedReason }
   | { status: 'untrusted'; reason: UntrustedReason | AlgorithmReason }
   | { status: 'revoked'; reason: RevokedReason }
   | { status: 'certificate-status-unknown'; reason: StatusUnknownReason; certificate: CertificateName }
@@ -277,29 +313,46 @@ export function signedDocumentBinding(
   return { xml, signatureValue: signatureValueOf(signed) };
 }
 
-// Verifies a document label binding against what the policy service trusts.
-// Only a binding as signedDocumentBinding writes it counts: the signature and
-// the MetadataBinding it covers, nothing beside them; references to the
-// MetadataBinding, the Manifest and the signature properties, with any
-// signature and digest algorithms of Version 2's Tables 3 and 4. A binding
-// that names any other algorithm, or one the deployment's algorithm setting
-// leaves out, is not trusted, and its signature is not checked: no verifier
-// checks one with an algorithm it does not know. The signature must then
-// hold with one of the certificates its KeyInfo holds, the others serving to
-// build its certification path. The package parts the signed Manifest names
-// are digested again. A part among `bindable`, those the binding would
-// reference now, that the Manifest does not name counts as changed too: it
-// was added since signing, or an earlier signature left it out. A package
-// whose parts are unchanged is then checked against the document it is
-// served as: the one its signature names, and the latest signature the
-// portal stored for it. Only a package that matches its signature is then
-// checked for trust in its signing certificate, at the signing time its
-// properties give. A package that no longer matches reads as altered,
-// whoever signed it.
+// The parts that a document label binding references at least, those a
+// package holds now: every part that the label authority binds, for a binding
+// it wrote, whose MetadataBinding carries the identifier it gives; and the
+// parts of ADatP-4778.2 Tables 12 and 13, for a binding another tool wrote.
+export interface BindableParts {
+  labelAuthority: readonly string[];
+  tables: readonly string[];
+}
+
+// Verifies a document label binding against what the policy service trusts,
+// in the layouts of Annex A to chapter 1 of ADatP-4778.2 that the verifier
+// supports, its own among them. First the layout: a label outside a
+// MetadataBinding, where a reader could take it for the document's, makes the
+// binding altered, and so does anything beside the signature and the
+// MetadataBinding containers, which hold MetadataBindings only. Then the
+// algorithms: a signature that names one that Version 2's Tables 3 and 4 do
+// not list as mandatory or optional, or one the deployment's algorithm
+// setting leaves out, is not trusted, and its signature is not checked: no
+// verifier checks one with an algorithm it does not know. Then the
+// constructs: a binding that uses one that Annex A allows and the verifier
+// does not support, such as Canonical XML 1.1 or an XPath transform, reads as
+// signed by another tool and not validated, never as altered: the verifier
+// cannot tell whether its signature holds. The signature must then hold with
+// one of the certificates its KeyInfo holds, the others serving to build its
+// certification path, and cover every MetadataBinding. The package parts that
+// the Manifests it covers name are digested again. A part among those the
+// binding references at least, `bindable`, that no Manifest names counts as
+// changed too: it was added since signing, or an earlier signature left it
+// out. A binding whose signature envelops its MetadataBinding, or that holds
+// several, which the verifier cannot tell the document's label among, then
+// reads as signed by another tool and not validated, once it holds. A package
+// whose parts are unchanged is then checked against the document it is served
+// as: the one its signature names, and the latest signature the portal stored
+// for it. Only a package that matches its signature is then checked for trust
+// in its signing certificate, at the signing time its properties give. A
+// package that no longer matches reads as altered, whoever signed it.
 export function verifyDocumentBinding(
   bindingXml: string,
   parts: ReadonlyMap<string, Uint8Array>,
-  bindable: readonly string[],
+  bindable: BindableParts,
   trust: BindingTrust,
   served: ServedDocument,
 ): BindingVerification {
@@ -307,16 +360,23 @@ export function verifyDocumentBinding(
   if (!parsed.ok) {
     return bindingAltered('The binding is not well-formed XML');
   }
-  const signature = childrenNamed(parsed.root, SIGNATURE_NAMESPACE, 'Signature')[0];
+  const { root } = parsed;
+  const signature = childrenNamed(root, SIGNATURE_NAMESPACE, 'Signature')[0];
   if (signature === undefined) {
-    return { status: 'unsigned' };
+    const enveloped = Array.from(root.getElementsByTagNameNS(SIGNATURE_NAMESPACE, 'Signature')).some((nested) => ancestorNamed(nested, BINDING_NAMESPACE, 'MetadataBinding'));
+    return enveloped ? signedByAnotherTool('The signature lies inside its MetadataBinding') : { status: 'unsigned' };
   }
-  if (!holdsOnlySignedContent(parsed.root)) {
-    return bindingAltered('The binding holds what its signature does not cover');
+  const layoutVerdict = layoutVerdictOf(root, signature);
+  if (layoutVerdict?.status === 'altered') {
+    return layoutVerdict;
   }
   const unaccepted = unacceptedAlgorithmOf(signature, trust.algorithms);
   if (unaccepted !== null) {
     return { status: 'untrusted', reason: unaccepted };
+  }
+  const unsupported = unsupportedConstructOf(signature);
+  if (unsupported !== null) {
+    return unsupported;
   }
   const carried = carriedCertificatesOf(signature);
   const signing = carried === null ? null : signingVerifierOf(carried, signature.toString(), bindingXml);
@@ -324,13 +384,13 @@ export function verifyDocumentBinding(
     return bindingAltered('The signature does not hold');
   }
   const { verifier, certificate } = signing;
-  const expectedReferences = [DOCUMENT_BINDING_ID, MANIFEST_ID, PROPERTIES_ID].map((id) => `#${id}`);
-  const manifest = signedElement(verifier.getSignedReferences(), 'Manifest');
-  if (manifest === null || verifier.getReferences().map((reference) => reference.uri).join(' ') !== expectedReferences.join(' ')) {
-    return bindingAltered('The signature does not hold');
+  const referencedUris = verifier.getReferences().map((reference) => reference.uri ?? '');
+  if (!Array.from(root.getElementsByTagNameNS(BINDING_NAMESPACE, 'MetadataBinding')).every((binding) => isCovered(binding, referencedUris))) {
+    return bindingAltered('The binding holds what its signature does not cover');
   }
-  const properties = signedElement(verifier.getSignedReferences(), 'SignatureProperties');
-  const references = childrenNamed(manifest, SIGNATURE_NAMESPACE, 'Reference').map((reference) => {
+  const signed = verifier.getSignedReferences();
+  const properties = signedElementsNamed(signed, 'SignatureProperties')[0] ?? null;
+  const references = signedElementsNamed(signed, 'Manifest').flatMap((manifest) => childrenNamed(manifest, SIGNATURE_NAMESPACE, 'Reference')).map((reference) => {
     const uri = reference.getAttribute('URI') ?? '';
     const method = childrenNamed(reference, SIGNATURE_NAMESPACE, 'DigestMethod')[0]?.getAttribute('Algorithm') ?? '';
     return { reference, uri, name: packPartName(uri), algorithm: digestAlgorithmOf(method) };
@@ -341,10 +401,16 @@ export function verifyDocumentBinding(
     return algorithm !== null && part !== null && digestOf(algorithm, part) === digest ? [] : [name ?? uri];
   });
   const named = new Set(references.map(({ name }) => name));
-  const unreferenced = bindable.filter((part) => !named.has(part));
-  const changedParts = [...digestChanged, ...unreferenced].sort();
+  const required = metadataBindingOf(root)?.getAttribute('Id') === DOCUMENT_BINDING_ID ? bindable.labelAuthority : bindable.tables;
+  const unreferenced = required.filter((part) => !named.has(part));
+  // A Manifest that the signature covers twice, by itself and by the object
+  // that holds it, names its parts twice.
+  const changedParts = [...new Set([...digestChanged, ...unreferenced])].sort();
   if (changedParts.length > 0) {
     return { status: 'altered', reason: 'Parts changed since signing', changedParts };
+  }
+  if (layoutVerdict !== null) {
+    return layoutVerdict;
   }
   const signedDocument = signedPropertyText(properties, SIGNED_DOCUMENT_NAMESPACE, 'document');
   if (served.documentId !== null && signedDocument === null) {
@@ -381,17 +447,80 @@ function unacceptedAlgorithmOf(signature: Element, accepted: AcceptedAlgorithms)
   if (signatureAlgorithm === null || !accepted.signatures.has(signatureAlgorithm)) {
     return 'The signature algorithm is not accepted';
   }
-  const signedInfoReferences = childElements(signature)
-    .filter((element) => element.localName === 'SignedInfo')
-    .flatMap((signedInfo) => childElements(signedInfo).filter((element) => element.localName === 'Reference'));
-  const manifestReferences = childrenNamed(signature, SIGNATURE_NAMESPACE, 'Object')
-    .flatMap((object) => childrenNamed(object, SIGNATURE_NAMESPACE, 'Manifest'))
-    .flatMap((manifest) => childrenNamed(manifest, SIGNATURE_NAMESPACE, 'Reference'));
   const digests = [
-    ...signedInfoReferences.map((reference) => childElements(reference).find((element) => element.localName === 'DigestMethod')),
-    ...manifestReferences.map((reference) => childrenNamed(reference, SIGNATURE_NAMESPACE, 'DigestMethod')[0]),
+    ...signedInfoReferencesOf(signature).map((reference) => childrenWithLocalName(reference, 'DigestMethod')[0]),
+    ...manifestReferencesOf(signature).map((reference) => childrenNamed(reference, SIGNATURE_NAMESPACE, 'DigestMethod')[0]),
   ].map((digestMethod) => digestAlgorithmOf(digestMethod?.getAttribute('Algorithm') ?? ''));
   return digests.every((digest) => digest !== null && accepted.digests.has(digest)) ? null : 'A digest algorithm is not accepted';
+}
+
+// Why the verifier cannot validate a signature that uses a construct it does
+// not support, null when it supports them all: a canonicalization method or
+// a transform other than those it applies; a reference in the signed info to
+// anything but an element of the binding, by its identifier, or the whole
+// binding; a reference in a Manifest to anything but a part of the package,
+// or with a transform; and key information without a certificate. It reads
+// them where xml-crypto does, whatever their namespace.
+function unsupportedConstructOf(signature: Element): BindingVerification | null {
+  const method = Array.from(signature.getElementsByTagName('*'))
+    .filter((element) => element.localName === 'CanonicalizationMethod')
+    .map((element) => element.getAttribute('Algorithm') ?? '')
+    .find((algorithm) => !CANONICALIZATIONS.has(algorithm));
+  if (method !== undefined) {
+    return signedByAnotherTool(`The canonicalization method is not supported: ${method}`);
+  }
+  for (const reference of signedInfoReferencesOf(signature)) {
+    const uri = reference.getAttribute('URI');
+    if (uri === null || (uri !== '' && !SAME_DOCUMENT_REFERENCE.test(uri))) {
+      return signedByAnotherTool(`A reference is not supported: ${uri ?? ''}`);
+    }
+    const transform = transformsOf(reference).find((algorithm) => !TRANSFORMS.has(algorithm));
+    if (transform !== undefined) {
+      return signedByAnotherTool(`A transform is not supported: ${transform}`);
+    }
+  }
+  for (const reference of manifestReferencesOf(signature)) {
+    const uri = reference.getAttribute('URI') ?? '';
+    if (packPartName(uri) === null) {
+      return signedByAnotherTool(`A part reference is not supported: ${uri}`);
+    }
+    const [transform] = transformsOf(reference);
+    if (transform !== undefined) {
+      return signedByAnotherTool(`A transform of a part is not supported: ${transform}`);
+    }
+  }
+  return certificateElementsOf(signature).length === 0 ? signedByAnotherTool('The signature carries no certificate') : null;
+}
+
+function signedByAnotherTool(reason: NotValidatedReason): BindingVerification {
+  return { status: 'signed-by-another-tool', reason };
+}
+
+// The references of a signature's SignedInfo, whatever their namespace, as
+// xml-crypto reads them.
+function signedInfoReferencesOf(signature: Element): Element[] {
+  return childrenWithLocalName(signature, 'SignedInfo').flatMap((signedInfo) => childrenWithLocalName(signedInfo, 'Reference'));
+}
+
+// The references of every Manifest a signature holds.
+function manifestReferencesOf(signature: Element): Element[] {
+  return Array.from(signature.getElementsByTagNameNS(SIGNATURE_NAMESPACE, 'Manifest')).flatMap((manifest) => childrenNamed(manifest, SIGNATURE_NAMESPACE, 'Reference'));
+}
+
+// The algorithms of a reference's transforms, in their order, whatever their
+// namespace, as xml-crypto reads them.
+function transformsOf(reference: Element): string[] {
+  return childrenWithLocalName(reference, 'Transforms')
+    .flatMap((transforms) => childrenWithLocalName(transforms, 'Transform'))
+    .map((transform) => transform.getAttribute('Algorithm') ?? '');
+}
+
+// The certificates of a signature's key information, in its X509Data
+// elements, in their order.
+function certificateElementsOf(signature: Element): Element[] {
+  return childrenNamed(signature, SIGNATURE_NAMESPACE, 'KeyInfo')
+    .flatMap((keyInfo) => childrenNamed(keyInfo, SIGNATURE_NAMESPACE, 'X509Data'))
+    .flatMap((data) => childrenNamed(data, SIGNATURE_NAMESPACE, 'X509Certificate'));
 }
 
 // What verifying a binding finds when its signature holds with a certificate
@@ -405,38 +534,84 @@ export function certificateNameOf(certificate: X509Certificate): CertificateName
   return { subject: distinguishedName(certificate.subject), issuer: distinguishedName(certificate.issuer), serialNumber: certificate.serialNumber };
 }
 
-// Whether a signed binding holds the elements signedDocumentBinding writes and
-// no other: first the signature, with its signed info, its value, the signing
-// certificate and its chain, and one object holding the Manifest and the
-// signature properties; then one container of the MetadataBinding the
-// signature references. Anything else, a label a reader could take for the
-// document's included, is unsigned.
-function holdsOnlySignedContent(root: Element): boolean {
-  const [signature, container, ...rest] = childElements(root);
-  const [binding, ...otherBindings] = container === undefined ? [] : childElements(container);
-  const [signedInfo, value, keyInfo, object, ...otherSignatureElements] = signature === undefined ? [] : childElements(signature);
-  const [certificateData, ...otherKeys] = keyInfo === undefined ? [] : childElements(keyInfo);
-  const certificates = certificateData === undefined ? [] : childElements(certificateData);
-  const [manifest, properties, ...otherObjects] = object === undefined ? [] : childElements(object);
+// What the layout of a signed binding says before its signature is checked,
+// null when the verifier supports it. A label outside a MetadataBinding,
+// which a reader could take for the document's, makes the binding altered.
+// The signature lies beside MetadataBinding containers that hold
+// MetadataBindings only, and holds only what XML Signature puts in one:
+// anything else, which the signature cannot cover, makes the binding altered
+// too. A signature that envelops a MetadataBinding, or a binding that holds
+// several, reads as signed by another tool and not validated, once the
+// signature holds and covers every MetadataBinding.
+function layoutVerdictOf(root: Element, signature: Element): BindingVerification | null {
+  const labels = Array.from(root.getElementsByTagNameNS(LABEL_NAMESPACE, 'originatorConfidentialityLabel'));
+  if (!labels.every((label) => ancestorNamed(label, BINDING_NAMESPACE, 'MetadataBinding') !== null)) {
+    return bindingAltered('The binding holds a label outside its MetadataBinding');
+  }
+  if (signature.getElementsByTagNameNS(BINDING_NAMESPACE, 'MetadataBinding').length > 0) {
+    return signedByAnotherTool('The signature envelops its MetadataBinding');
+  }
+  const children = childElements(root);
+  const containers = children.filter((child) => isElement(child, BINDING_NAMESPACE, 'MetadataBindingContainer'));
+  const bindings = containers.flatMap((container) => childElements(container));
+  if (
+    children.length !== containers.length + 1 ||
+    containers.some((container) => childElements(container).length === 0) ||
+    bindings.length === 0 ||
+    !bindings.every((binding) => isElement(binding, BINDING_NAMESPACE, 'MetadataBinding')) ||
+    !holdsOnlySignatureElements(signature)
+  ) {
+    return bindingAltered('The binding holds what its signature does not cover');
+  }
+  return bindings.length > 1 ? signedByAnotherTool('The binding holds several MetadataBindings') : null;
+}
+
+// Whether a signature holds the elements XML Signature gives it, in their
+// order: its signed info, its value, its key information if any, and objects.
+function holdsOnlySignatureElements(signature: Element): boolean {
+  const [signedInfo, value, ...rest] = childElements(signature);
+  const objects = rest[0] !== undefined && isElement(rest[0], SIGNATURE_NAMESPACE, 'KeyInfo') ? rest.slice(1) : rest;
   return (
-    [rest, otherBindings, otherSignatureElements, otherKeys, otherObjects].every((extra) => extra.length === 0) &&
-    certificates.length > 0 &&
-    certificates.every((certificate) => isElement(certificate, SIGNATURE_NAMESPACE, 'X509Certificate') && childElements(certificate).length === 0) &&
-    isElement(signature, SIGNATURE_NAMESPACE, 'Signature') &&
-    isElement(container, BINDING_NAMESPACE, 'MetadataBindingContainer') &&
-    isElement(binding, BINDING_NAMESPACE, 'MetadataBinding', DOCUMENT_BINDING_ID) &&
     isElement(signedInfo, SIGNATURE_NAMESPACE, 'SignedInfo') &&
     isElement(value, SIGNATURE_NAMESPACE, 'SignatureValue') &&
-    isElement(keyInfo, SIGNATURE_NAMESPACE, 'KeyInfo') &&
-    isElement(certificateData, SIGNATURE_NAMESPACE, 'X509Data') &&
-    isElement(object, SIGNATURE_NAMESPACE, 'Object') &&
-    isElement(manifest, SIGNATURE_NAMESPACE, 'Manifest', MANIFEST_ID) &&
-    isElement(properties, SIGNATURE_NAMESPACE, 'SignatureProperties', PROPERTIES_ID)
+    objects.every((object) => isElement(object, SIGNATURE_NAMESPACE, 'Object'))
   );
 }
 
-function isElement(element: Element | undefined, namespace: string, localName: string, id: string | null = null): boolean {
-  return element?.namespaceURI === namespace && element.localName === localName && (id === null || element.getAttribute('Id') === id);
+// The first MetadataBinding of the binding's first container, null when it
+// holds none there.
+function metadataBindingOf(root: Element): Element | null {
+  const [container] = childrenNamed(root, BINDING_NAMESPACE, 'MetadataBindingContainer');
+  return container === undefined ? null : (childrenNamed(container, BINDING_NAMESPACE, 'MetadataBinding')[0] ?? null);
+}
+
+// Whether the references of a signature that holds cover an element: one
+// references the whole binding, or the element or one around it by its
+// identifier, which xml-crypto found on that element alone.
+function isCovered(element: Element | null, references: readonly string[]): boolean {
+  if (references.includes('')) {
+    return true;
+  }
+  for (let node = element; node !== null; node = parentElementOf(node)) {
+    if (Array.from(node.attributes).some((attribute) => ID_ATTRIBUTES.has(attribute.localName ?? attribute.name) && references.includes(`#${attribute.value}`))) {
+      return true;
+    }
+  }
+  return false;
+}
+
+// The closest element around this one of that name, null when none.
+function ancestorNamed(element: Element, namespace: string, localName: string): Element | null {
+  for (let node = parentElementOf(element); node !== null; node = parentElementOf(node)) {
+    if (isElement(node, namespace, localName)) {
+      return node;
+    }
+  }
+  return null;
+}
+
+function isElement(element: Element | undefined, namespace: string, localName: string): boolean {
+  return element?.namespaceURI === namespace && element.localName === localName;
 }
 
 // xml-crypto throws on a signature value that does not verify, and answers
@@ -454,14 +629,12 @@ function signatureHolds(verifier: SignedXml, signatureXml: string, bindingXml: s
   }
 }
 
-// The certificates a signature's KeyInfo holds, which holdsOnlySignedContent
-// found alone in its X509Data, in their order; null when one does not read
-// as a certificate. No more are read than a certification path holds: a
+// The certificates a signature's KeyInfo holds, in its X509Data elements, in
+// their order, whatever else it holds; null when one does not read as a
+// certificate. No more are read than a certification path holds: a
 // signature that carries more, to slow the verifier down, gets no further.
 function carriedCertificatesOf(signature: Element): X509Certificate[] | null {
-  const [keyInfo] = childrenNamed(signature, SIGNATURE_NAMESPACE, 'KeyInfo');
-  const [data] = keyInfo === undefined ? [] : childrenNamed(keyInfo, SIGNATURE_NAMESPACE, 'X509Data');
-  const elements = (data === undefined ? [] : childrenNamed(data, SIGNATURE_NAMESPACE, 'X509Certificate')).slice(0, MAX_PATH_CERTIFICATES);
+  const elements = certificateElementsOf(signature).slice(0, MAX_PATH_CERTIFICATES);
   try {
     return elements.map((element) => new X509Certificate(Buffer.from(element.textContent ?? '', 'base64')));
   } catch (error: unknown) {
@@ -506,14 +679,17 @@ function signatureValueOf(signature: Element): string {
   return (childrenNamed(signature, SIGNATURE_NAMESPACE, 'SignatureValue')[0]?.textContent ?? '').replace(/\s/g, '');
 }
 
-// The element of that name, in the signature's namespace, among the
-// references a verified signature covers, as signed.
-function signedElement(signedReferences: readonly string[], localName: string): Element | null {
-  for (const xml of signedReferences) {
+// The elements of that name, in the signature's namespace, that the
+// references of a verified signature cover, as signed: those it references,
+// and those that an element it references holds, such as an object's
+// Manifest.
+function signedElementsNamed(signedReferences: readonly string[], localName: string): Element[] {
+  return signedReferences.flatMap((xml) => {
     const parsed = parseXml(xml);
-    if (parsed.ok && parsed.root.namespaceURI === SIGNATURE_NAMESPACE && parsed.root.localName === localName) {
-      return parsed.root;
+    if (!parsed.ok) {
+      return [];
     }
-  }
-  return null;
+    const { root } = parsed;
+    return [...(isElement(root, SIGNATURE_NAMESPACE, localName) ? [root] : []), ...Array.from(root.getElementsByTagNameNS(SIGNATURE_NAMESPACE, localName))];
+  });
 }

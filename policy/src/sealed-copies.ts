@@ -131,6 +131,7 @@ async function verifiedLabel(zip: JSZip, served: ServedDocument, options: Sealed
       return refused(verdict.reason, verdict.changedParts);
     case 'untrusted':
     case 'revoked':
+    case 'signed-by-another-tool':
       return refused(verdict.reason);
     case 'certificate-status-unknown': {
       const { subject, serialNumber } = verdict.certificate;

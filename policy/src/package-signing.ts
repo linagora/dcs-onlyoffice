@@ -2,7 +2,7 @@ import type { Element } from '@xmldom/xmldom';
 import type { FastifyInstance, FastifyRequest } from 'fastify';
 import type JSZip from 'jszip';
 import { LABEL_NAMESPACE } from './adatp4774.ts';
-import { BINDING_NAMESPACE, bindablePartsOf, serializeDocumentBinding } from './adatp4778.ts';
+import { BINDING_NAMESPACE, bindablePartsOf, serializeDocumentBinding, tablePartsOf } from './adatp4778.ts';
 import type { SigningAlgorithms } from './algorithms.ts';
 import { holdsSecret } from './bearer.ts';
 import {
@@ -248,7 +248,8 @@ export async function bindingVerdict(
   }
   const bindingXml = (await zip.file(sole.binding.part)?.async('string')) ?? '';
   const names = partNamesOf(zip);
-  return verifyDocumentBinding(bindingXml, await partsOf(zip, names), await bindablePartsOf(zip, sole.binding.part), trust, served);
+  const bindable = { labelAuthority: await bindablePartsOf(zip, sole.binding.part), tables: await tablePartsOf(zip, sole.binding.part) };
+  return verifyDocumentBinding(bindingXml, await partsOf(zip, names), bindable, trust, served);
 }
 
 // The package's one binding, null when it holds neither a binding nor a base

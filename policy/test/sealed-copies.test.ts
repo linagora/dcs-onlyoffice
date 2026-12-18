@@ -283,6 +283,17 @@ describe('the sealed copies that the portal asks the label authority for', () =>
       assertRefused(response, 'The binding holds no signature');
     });
 
+    it('refuses a file whose binding another tool signed in a way the platform cannot validate, and says why', async () => {
+      const { file } = await storedPackage();
+      const c14n11 = 'http://www.w3.org/2006/12/xml-c14n11';
+
+      const response = await askLabel(
+        await withChangedPart(file, BINDING_PART, (xml) => xml.replace(/<CanonicalizationMethod Algorithm="[^"]*"/, `<CanonicalizationMethod Algorithm="${c14n11}"`)),
+      );
+
+      assertRefused(response, `The canonicalization method is not supported: ${c14n11}`);
+    });
+
     it('refuses a file signed with a certificate that the platform does not trust', async () => {
       const { file } = await storedPackage({ signer: otherServer });
 
