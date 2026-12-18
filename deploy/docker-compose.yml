@@ -324,6 +324,7 @@ services:
       DCS_OIDC_CLIENT_SECRET: ${OIDC_CLIENT_SECRET:?set OIDC_CLIENT_SECRET in .env}
       DCS_OIDC_TOKEN_ENDPOINT_AUTH_METHOD: ${OIDC_TOKEN_ENDPOINT_AUTH_METHOD:-client_secret_basic}
       DCS_PROVISIONER_CLIENT_SECRET: ${OPENTDF_PROVISIONER_CLIENT_SECRET:?set OPENTDF_PROVISIONER_CLIENT_SECRET in .env}
+      DCS_TESTS_CLIENT_SECRET: ${TESTS_CLIENT_SECRET:?set TESTS_CLIENT_SECRET in .env}
     volumes:
       - ./idp/lmConf-1.json:/seed/lmConf-1.json:ro
       - ./idp/users.json:/idp/users.json:ro
