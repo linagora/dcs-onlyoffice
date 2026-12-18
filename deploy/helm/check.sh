@@ -7,7 +7,9 @@
 # those of deploy/docker-compose*.yml, written out here; their volumes start
 # with what the image holds there, as Docker's do. The policy service's
 # manifest readies SoftHSM's token in a volume of its own, or reaches the
-# module the values name, and gives the service no private key. The policy
+# module the values name, and gives the service no private key; the portal's
+# manifest readies the portal's token alike, unless it uses a shared secret.
+# The policy
 # service, the portal and the provisioning job hold the secret of the
 # service's clients. The network policies let the policy service reach the
 # sources of certificate status, unless the values forbid fetching it.
@@ -202,6 +204,22 @@ holds "key: POLICY_CLIENT_SECRET"
 render_template "OpenTDF's provisioning job" opentdf.yaml
 holds "key: POLICY_CLIENT_SECRET"
 
+# The portal signs its client assertions with its key in SoftHSM's token, in
+# a volume of its own that an init container readies, which the node user may
+# write to; with a shared secret, it has no token.
+render_template "the portal" portal.yaml
+holds "claimName: portal-token" \
+  'command: ["node", "src/provision-portal-token.ts"]' \
+  "mountPath: /var/lib/softhsm/tokens" \
+  'value: "private_key_jwt"' \
+  'value: "portal-client"' \
+  "key: PORTAL_PKCS11_PIN" \
+  "key: PORTAL_PKCS11_SO_PIN" \
+  "fsGroup: 1000"
+render_template "the portal with a shared secret" portal.yaml oidc.tokenEndpointAuthMethod=client_secret_basic
+holds 'value: "client_secret_basic"' "key: OIDC_CLIENT_SECRET"
+lacks portal-token provision-portal-token PORTAL_PKCS11
+
 # The policy service fetches certificate status from the sources the PKI
 # publishes, anywhere unless the values narrow them, and not at all when the
 # values say false.
@@ -222,4 +240,4 @@ render_policy policy.labelAuthorityToken.module=/opt/hsm/libvendor.so
 holds 'value: "/opt/hsm/libvendor.so"' "key: PKCS11_PIN"
 lacks label-authority-token provision-token PKCS11_SO_PIN softhsm
 
-echo "The chart renders each Document Server, the label authority's token, and the sources of certificate status."
+echo "The chart renders each Document Server, the label authority's token, the portal's token, and the sources of certificate status."
