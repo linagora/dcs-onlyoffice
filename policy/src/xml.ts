@@ -48,3 +48,15 @@ export function childElements(parent: Element): Element[] {
 export function childrenNamed(parent: Element, namespace: string, localName: string): Element[] {
   return childElements(parent).filter((element) => element.namespaceURI === namespace && element.localName === localName);
 }
+
+// The child elements with this local name, in any namespace, as a reader
+// that matches local names only finds them.
+export function childrenWithLocalName(parent: Element, localName: string): Element[] {
+  return childElements(parent).filter((element) => element.localName === localName);
+}
+
+// The element that holds an element, null for the document element.
+export function parentElementOf(element: Element): Element | null {
+  const parent = element.parentNode;
+  return parent !== null && parent.nodeType === ELEMENT_NODE ? (parent as Element) : null; // SAFETY: nodeType identifies an element
+}

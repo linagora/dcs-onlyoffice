@@ -16,6 +16,8 @@ import {
   demoRevocationList,
   serialNumberOf,
   signatureMismatch,
+  signedByAnotherTool,
+  signedByAnotherToolEntry,
   staleDemoRevocationList,
   verifyBindingSignature,
 } from './support/signature.ts';
@@ -130,6 +132,19 @@ test('an earlier signed version of a document put back in its place is logged, w
   await expect
     .poll(() => documentLogEntries(since, 'Stored file no longer matches its signature', documentId))
     .toContainEqual(signatureMismatch('document-server', 'Not the latest signed version'));
+});
+
+test('a stored file whose binding another tool signed in a way the platform cannot validate is logged, when it is served, and still opens', async ({ page }) => {
+  const since = new Date();
+  const documentId = await storedAsNewDocument(await signedByAnotherTool(await signedFile(page)));
+
+  await openDocument(page, documentId);
+
+  await expect(pluginPanel(page).getByTestId('document-label-marking')).toHaveText(DIFFUSION_RESTREINTE);
+  await expect
+    .poll(() => documentLogEntries(since, 'Stored file signed by another tool, not validated', documentId))
+    .toContainEqual(signedByAnotherToolEntry('document-server'));
+  expect(documentLogEntries(since, 'Stored file no longer matches its signature', documentId)).toEqual([]);
 });
 
 test('a file stored before signing existed is logged as unsigned, opens, and is signed at its next save', async ({ page }) => {

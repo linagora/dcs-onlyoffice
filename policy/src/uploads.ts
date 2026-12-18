@@ -53,8 +53,10 @@ export type LabelSource = 'base-label' | 'binding' | 'sensitivity-label';
 type CarriedLabel = { ok: true; code: string; source: LabelSource } | Extract<ReadLabel, { ok: false }>;
 
 // What the binding signature of an uploaded file says under the platform's
-// trust.
-export type SignatureStatus = 'matched' | 'not-matched' | 'absent';
+// trust: that it matched, that it did not, or that another tool signed it
+// with a construct the verifier does not support, so that it could not be
+// validated; or that the file holds none.
+export type SignatureStatus = 'matched' | 'not-matched' | 'signed-by-another-tool' | 'absent';
 
 const REFUSALS: Readonly<Record<UploadRefusal, string>> = {
   'not-a-package': 'The file is no DOCX or XLSX package',
@@ -214,6 +216,9 @@ async function signatureStatus(zip: JSZip, labels: PackageLabels, options: Uploa
   const verdict = await bindingVerdict(zip, labels, options.trust);
   if (verdict.status === 'unsigned' || verdict.status === 'unlabelled') {
     return 'absent';
+  }
+  if (verdict.status === 'signed-by-another-tool') {
+    return 'signed-by-another-tool';
   }
   // A signature with an algorithm the platform does not accept, or that
   // holds with a certificate it does not trust, or whose status is unknown,

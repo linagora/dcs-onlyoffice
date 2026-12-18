@@ -57,16 +57,38 @@ export interface EditorPageOptions {
   // A workbook's screen marking, with the marking of the document label the
   // stored file names, null when unknown; null for a text document.
   screenMarking: { initial: Marking | null } | null;
+  // What the page tells the person above the editor, in its language, null
+  // for nothing.
+  notice: EditorNotice | null;
+  language: EditorLanguage;
 }
 
+// What the editor's page may tell the person who opens it: that the file
+// they just uploaded carried a signature of its label that another tool made
+// with a construct the platform does not support, so that it could not
+// validate it.
+export type EditorNotice = 'signed-by-another-tool';
+
+const EDITOR_NOTICES: Record<EditorLanguage, Record<EditorNotice, string>> = {
+  en: {
+    'signed-by-another-tool': 'The file you uploaded carries a signature of its label made by another tool, which the platform could not validate: it signed the file again.',
+  },
+  fr: {
+    'signed-by-another-tool':
+      'Le fichier déposé porte une signature de son étiquette faite par un autre outil, que la plateforme n’a pas pu valider : elle a signé le fichier à nouveau.',
+  },
+};
+
 // The editor fills the page; a workbook's screen marking takes a strip above
-// and below it, whose colours the page's script sets.
+// and below it, whose colours the page's script sets, and a notice a line
+// above them.
 const EDITOR_PAGE_STYLE = `
   html, body { height: 100%; margin: 0; }
   #editor { height: 100%; }
-  body.screen-marked { display: flex; flex-direction: column; }
-  body.screen-marked #editor { flex: 1 1 auto; height: auto; min-height: 0; }
+  body.screen-marked, body.with-notice { display: flex; flex-direction: column; }
+  body.screen-marked #editor, body.with-notice #editor { flex: 1 1 auto; height: auto; min-height: 0; }
   .screen-marking { flex: none; padding: 3px 8px; text-align: center; font: bold 13px/1.4 system-ui, sans-serif; }
+  .editor-notice { flex: none; margin: 0; padding: 6px 12px; background: #fff3c4; color: #1f2933; font: 14px/1.4 system-ui, sans-serif; }
 `;
 
 const STYLE = `
@@ -420,10 +442,12 @@ export function renderMessagePage(title: string, message: string): string {
 // which ONLYOFFICE's spreadsheet editor leaves out on screen: the script fills
 // the strips from the stored label, then from the panel's.
 export function renderEditorPage(options: EditorPageOptions): string {
-  const { screenMarking } = options;
+  const { screenMarking, notice, language } = options;
   const strip = screenMarking === null ? '' : '<div class="screen-marking" data-testid="screen-marking"></div>';
   const initialMarking =
     screenMarking === null ? '' : `\n  <script type="application/json" id="screen-marking">${serializeForScript(screenMarking.initial)}</script>`;
+  const classes = [...(screenMarking === null ? [] : ['screen-marked']), ...(notice === null ? [] : ['with-notice'])];
+  const noticeLine = notice === null ? '' : `<p class="editor-notice" role="status" lang="${language}" data-testid="editor-notice">${escapeHtml(EDITOR_NOTICES[language][notice])}</p>\n  `;
   return `<!doctype html>
 <html lang="en">
 <head>
@@ -431,8 +455,8 @@ export function renderEditorPage(options: EditorPageOptions): string {
   <title>${escapeHtml(options.title)}</title>
   <style>${EDITOR_PAGE_STYLE}</style>
 </head>
-<body${screenMarking === null ? '' : ' class="screen-marked"'}>
-  ${strip}
+<body${classes.length === 0 ? '' : ` class="${classes.join(' ')}"`}>
+  ${noticeLine}${strip}
   <div id="editor"></div>
   ${strip}
   <script type="application/json" id="editor-config">${serializeForScript(options.editorConfig)}</script>${initialMarking}

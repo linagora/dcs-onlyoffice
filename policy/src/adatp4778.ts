@@ -19,10 +19,8 @@ export const DEFAULT_DOCUMENT_PARTS: Readonly<Record<PackageKind, readonly strin
   workbook: ['xl/workbook.xml', 'xl/styles.xml', 'xl/sharedStrings.xml', 'xl/worksheets/sheet1.xml', 'docProps/core.xml', 'docProps/app.xml'],
 };
 
-// ADatP-4778.2 Tables 12 and 13 for WordprocessingML, in reference order,
-// then the parts that can hold a text document's content that the tables
-// leave out.
-const WORDPROCESSING_BINDABLE_PARTS: readonly RegExp[] = [
+// ADatP-4778.2 Tables 12 and 13 for WordprocessingML, in reference order.
+const WORDPROCESSING_TABLE_PARTS: readonly RegExp[] = [
   /^word\/document\.xml$/,
   /^word\/styles\.xml$/,
   /^word\/header\d*\.xml$/,
@@ -35,6 +33,12 @@ const WORDPROCESSING_BINDABLE_PARTS: readonly RegExp[] = [
   /^docProps\/core\.xml$/,
   /^docProps\/app\.xml$/,
   /^docProps\/custom\.xml$/,
+];
+
+// The parts of Tables 12 and 13 for WordprocessingML, then the parts that can
+// hold a text document's content that the tables leave out.
+const WORDPROCESSING_BINDABLE_PARTS: readonly RegExp[] = [
+  ...WORDPROCESSING_TABLE_PARTS,
   // The people who comment, and the comments' identifiers and extensible
   // form, which Word writes beside them; the glossary, which holds building
   // blocks and the placeholders of content controls, and its styles; charts,
@@ -56,11 +60,10 @@ const WORDPROCESSING_BINDABLE_PARTS: readonly RegExp[] = [
   /^docProps\/thumbnail\.[^/]+$/,
 ];
 
-// ADatP-4778.2 Tables 12 and 13 for SpreadsheetML, in reference order,
-// then the parts that can hold a workbook's content that the tables leave
-// out. The table names chart styles styles<N>; Microsoft Excel and ONLYOFFICE
-// write style<N>: both names count.
-const SPREADSHEET_BINDABLE_PARTS: readonly RegExp[] = [
+// ADatP-4778.2 Tables 12 and 13 for SpreadsheetML, in reference order. The
+// table names chart styles styles<N>; Microsoft Excel and ONLYOFFICE write
+// style<N>: both names count.
+const SPREADSHEET_TABLE_PARTS: readonly RegExp[] = [
   /^xl\/workbook\.xml$/,
   /^xl\/styles\.xml$/,
   /^xl\/sharedStrings\.xml$/,
@@ -74,6 +77,12 @@ const SPREADSHEET_BINDABLE_PARTS: readonly RegExp[] = [
   /^docProps\/core\.xml$/,
   /^docProps\/app\.xml$/,
   /^docProps\/custom\.xml$/,
+];
+
+// The parts of Tables 12 and 13 for SpreadsheetML, then the parts that can
+// hold a workbook's content that the tables leave out.
+const SPREADSHEET_BINDABLE_PARTS: readonly RegExp[] = [
+  ...SPREADSHEET_TABLE_PARTS,
   // Threaded comments, which Microsoft Excel shows instead of the legacy
   // ones, and their authors; drawings, which hold text boxes, and legacy VML
   // drawings; SmartArt diagrams and the charts of Excel 2016, which hold
@@ -111,6 +120,11 @@ const BINDABLE_PARTS: Readonly<Record<PackageKind, readonly RegExp[]>> = {
   workbook: SPREADSHEET_BINDABLE_PARTS,
 };
 
+const TABLE_PARTS: Readonly<Record<PackageKind, readonly RegExp[]>> = {
+  'text-document': WORDPROCESSING_TABLE_PARTS,
+  workbook: SPREADSHEET_TABLE_PARTS,
+};
+
 // The folder where Office and ONLYOFFICE write the Custom XML parts and
 // their properties parts.
 const CUSTOM_XML_FOLDER = /^customXml\/[^/]+$/;
@@ -129,6 +143,13 @@ export async function bindablePartsOf(zip: JSZip, bindingPart: string | null): P
   const plumbing = parts.filter((part) => part === PACKAGE_RELATIONSHIPS_PART || RELATIONSHIPS_PART.test(part) || part === CONTENT_TYPES_PART).sort();
   const referenced = [...partsMatching(parts, BINDABLE_PARTS[kind]), ...customXml, ...plumbing];
   return [...new Set(referenced)].filter((part) => part !== bindingPart);
+}
+
+// The parts of ADatP-4778.2 Tables 12 and 13 that a package holds, by its
+// format: those that a binding another tool writes references at least.
+export async function tablePartsOf(zip: JSZip, bindingPart: string | null): Promise<string[]> {
+  const kind = (await mainPartOf(zip))?.kind ?? 'text-document';
+  return partsMatching(partNamesOf(zip), TABLE_PARTS[kind]).filter((part) => part !== bindingPart);
 }
 
 // The parts that match each pattern in turn.

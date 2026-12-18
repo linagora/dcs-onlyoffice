@@ -104,6 +104,123 @@ export function certificateBody(certificate: string): string {
     .replace(/-----[A-Z ]+-----|\s/g, '');
 }
 
+// The name and the text of a DOCX package's document label binding part.
+async function bindingPartOf(zip: JSZip): Promise<{ name: string; xml: string }> {
+  for (const name of Object.keys(zip.files).filter((file) => /^customXml\/item\d+\.xml$/.test(file))) {
+    const xml = (await zip.file(name)?.async('string')) ?? '';
+    const root = new DOMParser().parseFromString(xml, 'text/xml').documentElement;
+    if (root?.namespaceURI === BINDING_NAMESPACE && root.localName === 'BindingInformation') {
+      return { name, xml };
+    }
+  }
+  throw new Error('The package holds no binding');
+}
+
+// Writes the package parts that pack:/// addresses name into `directory`, and
+// gives the arguments that map xmlsec1's addresses to them.
+async function mappedParts(zip: JSZip, uris: string[], directory: string): Promise<string[]> {
+  const maps: string[] = [];
+  for (const uri of uris) {
+    // Percent-encoded characters, such as the brackets of
+    // [Content_Types].xml, decoded.
+    const name = decodeURIComponent(uri.replace('pack:///', ''));
+    const target = path.join(directory, 'parts', name);
+    await mkdir(path.dirname(target), { recursive: true });
+    await writeFile(target, (await zip.file(name)?.async('uint8array')) ?? new Uint8Array());
+    // xmlsec1 looks an address up decoded, then as written.
+    for (const address of new Set([`pack:///${name}`, uri])) {
+      maps.push(`--url-map:${address}`, target);
+    }
+  }
+  return maps;
+}
+
+const C14N_11 = 'http://www.w3.org/2006/12/xml-c14n11';
+const ECDSA_SHA384 = 'http://www.w3.org/2001/04/xmldsig-more#ecdsa-sha384';
+const SHA384 = 'http://www.w3.org/2001/04/xmldsig-more#sha384';
+const WSU_NAMESPACE = 'http://docs.oasis-open.org/wss/2004/01/oasis-200401-wss-wssecurity-utility-1.0.xsd';
+
+// What the portal logs when it serves a stored file whose binding another
+// tool signed canonicalized with Canonical XML 1.1, as signedByAnotherTool
+// does.
+export function signedByAnotherToolEntry(servedTo: 'document-server' | 'download'): unknown {
+  return expect.objectContaining({ servedTo, reason: `The canonicalization method is not supported: ${C14N_11}` });
+}
+
+// A copy of a DOCX package whose document label binding another tool signed,
+// with xmlsec1 and a key and certificate of its own, as ADatP-4778.2 Annex A
+// allows but the platform does not support: canonicalized with Canonical XML
+// 1.1. The signature references the MetadataBinding by its identifier, which
+// it needs, a Manifest of the parts the binding names, and the time of
+// signing. It replaces any signature the binding held.
+export async function signedByAnotherTool(docx: Uint8Array): Promise<Buffer> {
+  const directory = await mkdtemp(path.join(tmpdir(), 'other-tool-'));
+  try {
+    const zip = await JSZip.loadAsync(docx);
+    const binding = await bindingPartOf(zip);
+    const unsigned = binding.xml.replace(/<Signature\b[\s\S]*<\/Signature>/, '');
+    const parsed = new DOMParser().parseFromString(unsigned, 'text/xml');
+    const id = parsed.getElementsByTagNameNS(BINDING_NAMESPACE, 'MetadataBinding')[0]?.getAttribute('Id') ?? null;
+    if (id === null) {
+      throw new Error('The binding holds no MetadataBinding with an identifier');
+    }
+    const parts = Array.from(parsed.getElementsByTagNameNS(BINDING_NAMESPACE, 'DataReference')).map((reference) => reference.getAttribute('URI') ?? '');
+    const digest = `<DigestMethod Algorithm="${SHA384}"/><DigestValue/>`;
+    const template =
+      '<Signature xmlns="http://www.w3.org/2000/09/xmldsig#" Id="other-tool-signature"><SignedInfo>' +
+      `<CanonicalizationMethod Algorithm="${C14N_11}"/><SignatureMethod Algorithm="${ECDSA_SHA384}"/>` +
+      `<Reference URI="#${id}"><Transforms><Transform Algorithm="${C14N_11}"/></Transforms>${digest}</Reference>` +
+      `<Reference URI="#other-tool-parts" Type="http://www.w3.org/2000/09/xmldsig#Manifest">${digest}</Reference>` +
+      `<Reference URI="#other-tool-time">${digest}</Reference>` +
+      '</SignedInfo><SignatureValue/><KeyInfo><X509Data/></KeyInfo>' +
+      `<Object><Manifest Id="other-tool-parts">${parts.map((uri) => `<Reference URI="${uri}">${digest}</Reference>`).join('')}</Manifest></Object>` +
+      '<Object><SignatureProperties Id="other-tool-time"><SignatureProperty Target="#other-tool-signature">' +
+      `<wsu:Timestamp xmlns:wsu="${WSU_NAMESPACE}"><wsu:Created>${new Date().toISOString()}</wsu:Created></wsu:Timestamp>` +
+      '</SignatureProperty></SignatureProperties></Object></Signature>';
+    // The signature first, as Annex D lays bindings out.
+    await writeFile(path.join(directory, 'binding.xml'), unsigned.replace(/<(\w+:)?BindingInformation\b[^>]*>/, (start) => `${start}${template}`));
+    execFileSync(
+      'openssl',
+      ['req', '-x509', '-newkey', 'ec', '-pkeyopt', 'ec_paramgen_curve:P-384', '-nodes', '-keyout', 'key.pem', '-out', 'certificate.pem', '-subj', '/CN=Fictional other tool', '-days', '1'],
+      { cwd: directory, stdio: 'ignore' },
+    );
+    // xmlsec1 1.3 signs with the key given only once told to search keys
+    // laxly; 1.2 does so always, and knows no --lax-key-search.
+    const laxKeySearch = isXmlsec12() ? [] : ['--lax-key-search'];
+    const result = spawnSync(
+      'xmlsec1',
+      [
+        '--sign',
+        ...laxKeySearch,
+        '--privkey-pem',
+        `${path.join(directory, 'key.pem')},${path.join(directory, 'certificate.pem')}`,
+        '--id-attr:Id',
+        `${BINDING_NAMESPACE}:MetadataBinding`,
+        '--enabled-reference-uris',
+        'same-doc,remote',
+        ...(await mappedParts(zip, parts, directory)),
+        '--output',
+        path.join(directory, 'signed.xml'),
+        path.join(directory, 'binding.xml'),
+      ],
+      { encoding: 'utf8' },
+    );
+    if (result.status !== 0) {
+      throw new Error(`xmlsec1 did not sign the binding: ${result.stderr}`);
+    }
+    zip.file(binding.name, await readFile(path.join(directory, 'signed.xml'), 'utf8'));
+    return await zip.generateAsync({ type: 'nodebuffer' });
+  } finally {
+    await rm(directory, { recursive: true, force: true });
+  }
+}
+
+// Whether the xmlsec1 at hand is of the 1.2 series, as the CI's is, whose
+// options differ from those of 1.3.
+function isXmlsec12(): boolean {
+  return /xmlsec1 1\.2\./.test(execFileSync('xmlsec1', ['--version'], { encoding: 'utf8' }));
+}
+
 // Verifies the signature of a DOCX package's document label binding with
 // xmlsec1, the independent verifier, against a certificate: xmlsec1 exits
 // with 0 when the signature and the references of its SignedInfo hold, and
@@ -112,38 +229,16 @@ export async function verifyBindingSignature(docx: Buffer, certificate: string):
   const directory = await mkdtemp(path.join(tmpdir(), 'binding-'));
   try {
     const zip = await JSZip.loadAsync(docx);
-    let binding: string | null = null;
-    for (const name of Object.keys(zip.files).filter((file) => /^customXml\/item\d+\.xml$/.test(file))) {
-      const xml = (await zip.file(name)?.async('string')) ?? '';
-      const root = new DOMParser().parseFromString(xml, 'text/xml').documentElement;
-      if (root?.namespaceURI === BINDING_NAMESPACE && root.localName === 'BindingInformation') {
-        binding = xml;
-      }
-    }
-    if (binding === null) {
-      throw new Error('The package holds no binding');
-    }
+    const binding = (await bindingPartOf(zip)).xml;
     const manifestReferences = Array.from(new DOMParser().parseFromString(binding, 'text/xml').getElementsByTagNameNS(SIGNATURE_NAMESPACE, 'Manifest'))
       .flatMap((manifest) => Array.from(manifest.getElementsByTagNameNS(SIGNATURE_NAMESPACE, 'Reference')))
       .map((reference) => reference.getAttribute('URI') ?? '');
-    const maps: string[] = [];
-    for (const uri of manifestReferences) {
-      // Percent-encoded characters, such as the brackets of
-      // [Content_Types].xml, decoded.
-      const name = decodeURIComponent(uri.replace('pack:///', ''));
-      const target = path.join(directory, 'parts', name);
-      await mkdir(path.dirname(target), { recursive: true });
-      await writeFile(target, (await zip.file(name)?.async('uint8array')) ?? new Uint8Array());
-      // xmlsec1 looks an address up decoded, then as written.
-      for (const address of new Set([`pack:///${name}`, uri])) {
-        maps.push(`--url-map:${address}`, target);
-      }
-    }
+    const maps = await mappedParts(zip, manifestReferences, directory);
     await writeFile(path.join(directory, 'binding.xml'), binding);
     await writeFile(path.join(directory, 'certificate.pem'), certificate);
     // xmlsec1 1.3 prints its Manifest report only when verbose; 1.2 always
     // does, and knows no --verbose.
-    const verbose = /xmlsec1 1\.2\./.test(execFileSync('xmlsec1', ['--version'], { encoding: 'utf8' })) ? [] : ['--verbose'];
+    const verbose = isXmlsec12() ? [] : ['--verbose'];
     const result = spawnSync(
       'xmlsec1',
       [

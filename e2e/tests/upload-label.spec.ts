@@ -3,13 +3,13 @@ import { readFile } from 'node:fs/promises';
 import JSZip from 'jszip';
 import { DEMO_ACCOUNTS, signedInPage } from './support/accounts.ts';
 import { documentLogEntries, portalLog } from './support/deployment.ts';
-import { editorPageConfig, openDocument, openedDocumentId, openNewDocument } from './support/documents.ts';
+import { editorPageConfig, openDocument, openedDocumentId, openEditorsIn, openNewDocument } from './support/documents.ts';
 import { BINDING_NAMESPACE, DOCX_TYPE, LABEL_NAMESPACE, sensitivityLabelProperties } from './support/docx.ts';
 import { expect, test } from './support/fixtures.ts';
 import { markedText } from './support/marker.ts';
 import { pluginPanel } from './support/plugin.ts';
 import { forceSavedDocx, forceSavedXlsx, insertPortion, shownPortions, storedDocx, storedFile } from './support/portions.ts';
-import { demoAuthorityCertificate, verifyBindingSignature } from './support/signature.ts';
+import { demoAuthorityCertificate, signedByAnotherTool, verifyBindingSignature } from './support/signature.ts';
 import { upload, type UploadedFile, withCustomXmlPart, withLabelMetadata, wordLabelElement, wordLabelProperties } from './support/uploads.ts';
 import { insertWorkbookPortion } from './support/workbooks.ts';
 import { inspectXlsx, XLSX_TYPE } from './support/xlsx.ts';
@@ -172,6 +172,36 @@ test('a file that another tool labelled gets its label', async ({ page }) => {
   await expect
     .poll(() => documentLogEntries(since, 'Document uploaded', documentId))
     .toEqual([uploadEntry({ base: CODES.diffusionRestreinte, read: { code: CODES.diffusionRestreinte, source: 'binding' }, signature: 'absent', lowering: false })]);
+});
+
+test('a file whose label another tool signed in a way the platform cannot validate gets its label and the platform signature, and its uploader is told so', async ({
+  page,
+}) => {
+  const since = new Date();
+  await openEditorsIn(page.context(), 'en');
+  const labelled = await labelledByAnotherTool();
+
+  expect(await upload(page, { ...labelled, buffer: await signedByAnotherTool(labelled.buffer) }, 'carried')).toBe(303);
+
+  const documentId = await openedDocumentId(page);
+  await expect(page.getByTestId('editor-notice')).toHaveText(
+    'The file you uploaded carries a signature of its label made by another tool, which the platform could not validate: it signed the file again.',
+  );
+  await expect(pluginPanel(page).getByLabel('Base label')).toHaveValue(CODES.diffusionRestreinte);
+  await expect
+    .poll(() => documentLogEntries(since, 'Document uploaded', documentId))
+    .toEqual([
+      uploadEntry({ base: CODES.diffusionRestreinte, read: { code: CODES.diffusionRestreinte, source: 'binding' }, signature: 'signed-by-another-tool', lowering: false }),
+    ]);
+  const stored = await storedFile(page, documentId);
+  const bindable = (await storedDocx(page, documentId)).bindableParts;
+  expect(await verifyBindingSignature(stored, demoAuthorityCertificate())).toEqual({ status: 0, manifest: `${bindable.length}/${bindable.length}` });
+
+  // The notice speaks the editor's language.
+  await page.goto(`/documents/${documentId}/edit?notice=signed-by-another-tool&lang=fr`);
+  await expect(page.getByTestId('editor-notice')).toHaveText(
+    'Le fichier déposé porte une signature de son étiquette faite par un autre outil, que la plateforme n’a pas pu valider : elle a signé le fichier à nouveau.',
+  );
 });
 
 // The platform's own base label part, but under a name another tool could
