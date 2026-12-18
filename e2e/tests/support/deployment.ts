@@ -179,6 +179,23 @@ function readyPortalToken(settings: Record<string, string>): void {
   composeWith(settings, 'run', '--rm', '--no-deps', 'portal-token');
 }
 
+// Restarts the standalone proxy alone with settings other than those of
+// deploy/.env, such as the TLS versions it accepts, while `during` runs; then
+// with those of deploy/.env again. A run interrupted meanwhile leaves the
+// proxy with the other settings until compose starts it again.
+export async function withProxySettings(settings: Record<string, string>, during: () => Promise<void>): Promise<void> {
+  startProxy(settings);
+  try {
+    await during();
+  } finally {
+    startProxy({});
+  }
+}
+
+function startProxy(settings: Record<string, string>): void {
+  composeWith(settings, 'up', '-d', '--wait', '--no-deps', 'proxy');
+}
+
 // The label authority's two keys (ADR 0013): the one that signs document
 // label bindings, and the one that signs bound labels, by the setting that
 // names each one's label.

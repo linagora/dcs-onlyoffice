@@ -12,11 +12,16 @@
 	}
 }
 
+# TLS 1.3 only, unless TLS_MINIMUM_VERSION is tls1.2, which adds TLS 1.2,
+# then with ECDHE key exchange and AES-GCM only: the cipher suites below
+# apply to TLS 1.2 alone.
 (local_tls) {
 	tls {
 		issuer internal {
 			ca local
 		}
+		protocols {$TLS_MINIMUM_VERSION:tls1.3}
+		ciphers TLS_ECDHE_ECDSA_WITH_AES_128_GCM_SHA256 TLS_ECDHE_ECDSA_WITH_AES_256_GCM_SHA384 TLS_ECDHE_RSA_WITH_AES_128_GCM_SHA256 TLS_ECDHE_RSA_WITH_AES_256_GCM_SHA384
 	}
 }
 
