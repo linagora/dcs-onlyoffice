@@ -89,10 +89,15 @@ policy:
   # The binding revocation lists, as base64-encoded PEM, which may hold
   # several: every certificate on a certification path below its anchor needs
   # the list of the authority that issued it, fresh until its next update, or
-  # the policy service verifies no signature through it. statusMaxAgeHours
-  # sets how many hours old a list may be besides; empty: none.
+  # the policy service verifies no signature through it, unless a source the
+  # certificate names gives its status. statusMaxAgeHours sets how many hours
+  # old a list may be besides; empty: none. statusFetch, true by default, has
+  # the policy service also fetch the status of a certificate from the
+  # distribution points and the OCSP responders it names, over HTTP, HTTPS
+  # and LDAP (networkPolicy.statusSources); false fetches nothing.
   revocationLists: ""
   statusMaxAgeHours: ""
+  statusFetch: true
   # The algorithm setting, as JSON, which narrows by use the algorithms of
   # ADatP-4778.2 Version 2's Tables 3 and 4 (docs/hosting.md); empty:
   # bindings are signed with ecdsa-sha384 and SHA-384, and every algorithm of
@@ -194,3 +199,10 @@ networkPolicy:
   # HTTPS to anywhere, from the portal, OpenTDF and the provisioning job: they
   # reach the OpenID Connect provider by its public name.
   httpsEgress: true
+  # Peers that the policy service fetches certificate status from, when
+  # policy.statusFetch is true: the distribution points and the OCSP
+  # responders of the PKI, on ports 80, 443 and 389. Anywhere by default;
+  # narrow it to the PKI's addresses, or empty it.
+  statusSources:
+    - ipBlock:
+        cidr: 0.0.0.0/0

@@ -143,6 +143,8 @@ spec:
               value: {{ .Values.policy.revocationLists | quote }}
             - name: BINDING_STATUS_MAX_AGE_HOURS
               value: {{ .Values.policy.statusMaxAgeHours | quote }}
+            - name: BINDING_STATUS_FETCH
+              value: {{ .Values.policy.statusFetch | quote }}
             - name: ALGORITHMS
               value: {{ .Values.policy.algorithms | quote }}
             - name: ADMINISTRATORS_GROUP

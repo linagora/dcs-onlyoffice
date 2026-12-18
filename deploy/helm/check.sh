@@ -7,7 +7,9 @@
 # those of deploy/docker-compose*.yml, written out here; their volumes start
 # with what the image holds there, as Docker's do. The policy service's
 # manifest readies SoftHSM's token in a volume of its own, or reaches the
-# module the values name, and gives the service no private key.
+# module the values name, and gives the service no private key. The network
+# policies let the policy service reach the sources of certificate status,
+# unless the values forbid fetching it.
 #
 # Requires helm.
 #
@@ -43,18 +45,30 @@ render() {
   manifest=$(helm template dcs dcs "${values[@]}" --show-only templates/onlyoffice.yaml)
 }
 
-# render_policy [<setting>=<value>...]: lints the chart with the settings
-# given, then keeps the policy service's manifest for holds and lacks.
-render_policy() {
-  local setting
+# render_template <label> <template> [<setting>=<value>...]: lints the chart
+# with the settings given, then keeps the template's manifest for holds and
+# lacks.
+render_template() {
+  local setting template=$2
+  label=$1
+  shift 2
   values=("${REQUIRED[@]}")
-  label="the policy service"
   for setting in "$@"; do
     values+=(--set "$setting")
     label+=" with $setting"
   done
   helm lint --strict dcs "${values[@]}"
-  manifest=$(helm template dcs dcs "${values[@]}" --show-only templates/policy.yaml)
+  manifest=$(helm template dcs dcs "${values[@]}" --show-only "templates/$template")
+}
+
+# render_policy [<setting>=<value>...]: the policy service's manifest.
+render_policy() {
+  render_template "the policy service" policy.yaml "$@"
+}
+
+# render_network [<setting>=<value>...]: the network policies.
+render_network() {
+  render_template "the network policies" networkpolicy.yaml "$@"
 }
 
 # holds <line>...: the manifest holds each line.
@@ -171,8 +185,19 @@ holds "claimName: label-authority-token" \
   "key: PKCS11_PIN" \
   "key: PKCS11_SO_PIN" \
   "key: BOUND_LABEL_SIGNING_CERTIFICATE" \
-  "fsGroup: 1000"
+  "fsGroup: 1000" \
+  "name: BINDING_STATUS_FETCH"
 lacks "key: BINDING_SIGNING_KEY"
+
+# The policy service fetches certificate status from the sources the PKI
+# publishes, anywhere unless the values narrow them, and not at all when the
+# values say false.
+render_network
+holds "name: dcs-to-status-sources" "cidr: 0.0.0.0/0" "port: 389"
+render_policy policy.statusFetch=false
+holds 'value: "false"'
+render_network policy.statusFetch=false
+lacks to-status-sources
 
 # With clearance seeds, the pod mounts both volumes.
 render_policy 'policy.seeds.demo\.json=[]'
@@ -184,4 +209,4 @@ render_policy policy.labelAuthorityToken.module=/opt/hsm/libvendor.so
 holds 'value: "/opt/hsm/libvendor.so"' "key: PKCS11_PIN"
 lacks label-authority-token provision-token PKCS11_SO_PIN softhsm
 
-echo "The chart renders each Document Server, and the label authority's token."
+echo "The chart renders each Document Server, the label authority's token, and the sources of certificate status."
