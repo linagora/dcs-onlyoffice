@@ -19,16 +19,32 @@ fi
 KID="dcs-$(openssl x509 -in "$CONF_DIR/oidc-sig.crt" -noout -fingerprint -sha256 \
   | sed 's/.*=//; s/://g' | cut -c1-16 | tr 'A-F' 'a-f')"
 
-rm -f "$CONF_DIR"/lmConf-*.json "$CONF_DIR/lmConf.lock"
 # The portal's client authenticates at the token endpoint with the method
-# that the portal uses, which the IdP then requires.
+# that the portal uses, which the IdP then requires. With private_key_jwt, the
+# IdP checks the portal's assertions against the portal's public key set,
+# which the job that readies the portal's token wrote before the IdP started.
+METHOD=${DCS_OIDC_TOKEN_ENDPOINT_AUTH_METHOD:-private_key_jwt}
+KEY_SET=/pki/public/portal/keys.json
+KEYS='{"keys":[]}'
+if [ "$METHOD" = private_key_jwt ]; then
+  if [ ! -s "$KEY_SET" ]; then
+    echo "dcs: $KEY_SET is missing: the IdP cannot check the portal's assertions without its public keys" >&2
+    exit 1
+  fi
+  KEYS=$(cat "$KEY_SET")
+fi
+
+rm -f "$CONF_DIR"/lmConf-*.json "$CONF_DIR/lmConf.lock"
 sed "s/__DOMAIN__/${SSODOMAIN}/g" "$SEED" \
   | jq --rawfile key "$CONF_DIR/oidc-sig.key" --rawfile crt "$CONF_DIR/oidc-sig.crt" \
        --arg kid "$KID" --arg llngkey "$(cat "$CONF_DIR/llng.key")" \
-       --arg method "${DCS_OIDC_TOKEN_ENDPOINT_AUTH_METHOD:-client_secret_basic}" \
+       --arg method "$METHOD" --arg keys "$KEYS" \
        '.oidcServicePrivateKeySig = $key | .oidcServicePublicKeySig = $crt
         | .oidcServiceKeyIdSig = $kid | .key = $llngkey
-        | .oidcRPMetaDataOptions["dcs-maquette"].oidcRPMetaDataOptionsAuthMethod = $method' \
+        | .oidcRPMetaDataOptions["dcs-maquette"].oidcRPMetaDataOptionsAuthMethod = $method
+        | if $method == "private_key_jwt"
+          then .oidcRPMetaDataOptions["dcs-maquette"].oidcRPMetaDataOptionsJwks = $keys
+          else . end' \
   > "$CONF_DIR/lmConf-1.json"
 chown www-data:www-data "$CONF_DIR/lmConf-1.json"
 chmod 0640 "$CONF_DIR/lmConf-1.json"

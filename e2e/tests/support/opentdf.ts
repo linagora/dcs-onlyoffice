@@ -12,9 +12,9 @@ export interface ConnectAnswer {
 }
 
 // The portal never hands a token to the browser, so the test asks the local IdP
-// for one with the password grant, which only the local IdP allows, through
-// its client of the tests rather than the portal's. The request comes from a
-// page of the IdP's origin, which needs no CORS.
+// for one with the password grant, which only the local IdP allows, and only
+// to its client of the tests: the portal's own client authenticates with its
+// key. The request comes from a page of the IdP's origin, which needs no CORS.
 export async function requestAccessToken(page: Page, account: DemoAccount): Promise<string | null> {
   const idpPage = await page.context().newPage();
   await idpPage.goto(`${IDP}/.well-known/openid-configuration`);

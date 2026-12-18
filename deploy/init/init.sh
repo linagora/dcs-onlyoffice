@@ -38,5 +38,13 @@ create_local_ca() {
   fi
 }
 
+# The folder of the portal's public key set, which the job that readies the
+# portal's token writes, and the local IdP reads.
+create_portal_key_set_folder() {
+  mkdir -p "$PKI_PUBLIC/portal"
+  chown "$PORTAL_UID:$PORTAL_UID" "$PKI_PUBLIC/portal"
+}
+
 seed_demo_documents
 create_local_ca
+create_portal_key_set_folder

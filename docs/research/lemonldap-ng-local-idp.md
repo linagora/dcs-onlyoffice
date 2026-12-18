@@ -887,6 +887,40 @@ without trailing slash; a real browser (the login was scripted).
 
 ---
 
+## 10. Client assertions and resource indicators
+
+Added with the portal's `private_key_jwt`, on 2.23.4-1, on 2026-12-18.
+
+### Client assertions
+
+- `oidcRPMetaDataOptionsAuthMethod: "private_key_jwt"` makes the IdP require
+  an assertion of the RP, whose signature it verifies with the RP's keys:
+  `oidcRPMetaDataOptionsJwks` gives them inline, as the seed script does from
+  the key set that the job of the portal's token writes, or
+  `oidcRPMetaDataOptionsJwksUri` names where to fetch them
+  [S:Lib/OpenIDConnect.pm#L254-L300]. The IdP fetches a `JwksUri` when it
+  loads the RP's configuration, at its start and at each reload: an RP that
+  does not answer then stays invalid until the next reload, hence the inline
+  key set of the stack (VERIFIED in the source, not tried).
+- The token request carries `client_id` in its body, and the assertion `iss`
+  and `sub` equal to it, `aud` and `exp`: the IdP checks that `exp` is ahead,
+  but neither the value of `aud` nor a replay of `jti`
+  [S:Lib/OpenIDConnect.pm#L2136-L2215] (VERIFIED in the source; the portal's
+  sign-ins pass).
+- An RP whose options lack `oidcRPMetaDataOptionsIDTokenSignAlg` gets no ID
+  token: the token request fails with 500, and the log says
+  `Unable to build JWT: JWT: missing 'alg'` (VERIFIED).
+
+### Resource indicators
+
+The IdP accepts the `resource` parameter of RFC 8707 and ignores it: a
+password grant with `resource=https://example.invalid` gave an access token
+whose audience was the client id and the additional audiences, as one without
+it (VERIFIED). The audience comes from
+`oidcRPMetaDataOptionsAdditionalAudiences` alone.
+
+---
+
 ## Appendix: validation script
 
 Condensed, stdlib-only version of the Python harness used for section 8.6

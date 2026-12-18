@@ -14,6 +14,17 @@ x-label-authority-token: &label-authority-token
   BINDING_SIGNING_KEY_LABEL: ${BINDING_SIGNING_KEY_LABEL:-binding-signer}
   BOUND_LABEL_SIGNING_KEY_LABEL: ${BOUND_LABEL_SIGNING_KEY_LABEL:-bound-label-signer}
 
+# The portal's token, which keeps the EC P-256 keys with which the portal
+# signs the assertions that authenticate it to the identity provider, and
+# their certificates: the key it signs with, and those it publishes beside.
+# SoftHSM's, in the portal-token volume, unless deploy/.env names another.
+x-portal-token: &portal-token
+  PKCS11_MODULE: ${PORTAL_PKCS11_MODULE:-/usr/lib/softhsm/libsofthsm2.so}
+  PKCS11_TOKEN_LABEL: ${PORTAL_PKCS11_TOKEN_LABEL:-DCS portal}
+  PKCS11_PIN: ${PORTAL_PKCS11_PIN:?set PORTAL_PKCS11_PIN in .env}
+  CLIENT_ASSERTION_KEY_LABEL: ${CLIENT_ASSERTION_KEY_LABEL:-portal-client}
+  CLIENT_ASSERTION_PUBLISHED_KEY_LABELS: ${CLIENT_ASSERTION_PUBLISHED_KEY_LABELS:-}
+
 services:
   onlyoffice:
     # ONLYOFFICE Docs Community Edition, with the change that
@@ -55,6 +66,7 @@ services:
       dockerfile: portal/Dockerfile
     image: dcs/portal:dev
     environment:
+      <<: *portal-token
       DOMAIN: ${DOMAIN:?set DOMAIN in .env}
       ONLYOFFICE_JWT_SECRET: ${ONLYOFFICE_JWT_SECRET:?set ONLYOFFICE_JWT_SECRET in .env}
       DIRECTORY_ADMINISTRATION_SECRET: ${DIRECTORY_ADMINISTRATION_SECRET:?set DIRECTORY_ADMINISTRATION_SECRET in .env}
@@ -70,9 +82,12 @@ services:
       COPY_GUARD: ${COPY_GUARD:-true}
       OIDC_ISSUER: ${OIDC_ISSUER:?set OIDC_ISSUER in .env}
       OIDC_CLIENT_ID: ${OIDC_CLIENT_ID:?set OIDC_CLIENT_ID in .env}
-      OIDC_CLIENT_SECRET: ${OIDC_CLIENT_SECRET:?set OIDC_CLIENT_SECRET in .env}
+      # Needed with client_secret_basic or client_secret_post only.
+      OIDC_CLIENT_SECRET: ${OIDC_CLIENT_SECRET:-}
       OIDC_SCOPES: ${OIDC_SCOPES:-openid profile email}
-      OIDC_TOKEN_ENDPOINT_AUTH_METHOD: ${OIDC_TOKEN_ENDPOINT_AUTH_METHOD:-client_secret_basic}
+      OIDC_TOKEN_ENDPOINT_AUTH_METHOD: ${OIDC_TOKEN_ENDPOINT_AUTH_METHOD:-private_key_jwt}
+      # The audience that OpenTDF expects, which the tokens are for.
+      OIDC_RESOURCE: ${OIDC_RESOURCE:-${OIDC_AUDIENCE:-https://tdf.${DOMAIN}}}
       ADMINISTRATORS_GROUP: ${ADMINISTRATORS_GROUP:-dcs-maquette-admin}
       # Trusts the standalone proxy's certificates for server-to-server calls.
       NODE_EXTRA_CA_CERTS: /pki/public/ca.crt
@@ -86,6 +101,7 @@ services:
       - documents:/data/documents
       - ./demo/documents:/templates:ro
       - pki-public:/pki/public:ro
+      - portal-token:/var/lib/softhsm/tokens
     ports:
       - "${BIND_ADDRESS:-127.0.0.1}:${PORTAL_PORT:-6140}:3000"
     depends_on:
@@ -95,6 +111,8 @@ services:
         condition: service_completed_successfully
       policy:
         condition: service_healthy
+      portal-token:
+        condition: service_completed_successfully
       # Waited for, but a failed provisioning, reported by compose, leaves the
       # portal up: encrypted portions are refused until it succeeds.
       opentdf-provisioning:
@@ -180,6 +198,33 @@ services:
       ALGORITHMS: ${ALGORITHMS:-}
     volumes:
       - label-authority-token:/var/lib/softhsm/tokens
+
+  # Readies the portal's token, then exits: the key with which the portal
+  # signs the assertions that authenticate it to the identity provider, and
+  # those it publishes beside, each with its certificate, the one
+  # CLIENT_ASSERTION_CERTIFICATE gives, else one the demo authority issues. It
+  # writes the certificates to its output, and the public key set of those
+  # keys to the public PKI volume, where the local IdP reads it at its start.
+  # Running it again changes nothing.
+  portal-token:
+    build:
+      context: ..
+      dockerfile: policy/Dockerfile
+    image: dcs/policy:dev
+    command: ["node", "src/provision-portal-token.ts"]
+    environment:
+      <<: *portal-token
+      PKCS11_SO_PIN: ${PORTAL_PKCS11_SO_PIN:?set PORTAL_PKCS11_SO_PIN in .env}
+      CLIENT_ASSERTION_CERTIFICATE: ${CLIENT_ASSERTION_CERTIFICATE:-}
+      BINDING_AUTHORITY_KEY: ${BINDING_AUTHORITY_KEY:-}
+      BINDING_TRUST_ANCHORS: ${BINDING_TRUST_ANCHORS:-}
+      PUBLIC_KEY_SET: /pki/public/portal/keys.json
+    volumes:
+      - portal-token:/var/lib/softhsm/tokens
+      - pki-public:/pki/public
+    depends_on:
+      init:
+        condition: service_completed_successfully
 
   # Applies to OpenTDF the attributes and subject mappings that the policy
   # service derives from each SPIF, then exits. Running it again changes
@@ -321,8 +366,11 @@ services:
       LOGGER: stderr
       USERLOGGER: stderr
       FORWARDED_BY: 172.16.0.0/12
-      DCS_OIDC_CLIENT_SECRET: ${OIDC_CLIENT_SECRET:?set OIDC_CLIENT_SECRET in .env}
-      DCS_OIDC_TOKEN_ENDPOINT_AUTH_METHOD: ${OIDC_TOKEN_ENDPOINT_AUTH_METHOD:-client_secret_basic}
+      DCS_OIDC_CLIENT_SECRET: ${OIDC_CLIENT_SECRET:-}
+      DCS_OIDC_TOKEN_ENDPOINT_AUTH_METHOD: ${OIDC_TOKEN_ENDPOINT_AUTH_METHOD:-private_key_jwt}
+      # The labels of the portal's published keys: a change of key restarts the
+      # IdP, which reads their public key set at its start.
+      DCS_PORTAL_KEY_LABELS: ${CLIENT_ASSERTION_KEY_LABEL:-portal-client} ${CLIENT_ASSERTION_PUBLISHED_KEY_LABELS:-}
       DCS_PROVISIONER_CLIENT_SECRET: ${OPENTDF_PROVISIONER_CLIENT_SECRET:?set OPENTDF_PROVISIONER_CLIENT_SECRET in .env}
       DCS_TESTS_CLIENT_SECRET: ${TESTS_CLIENT_SECRET:?set TESTS_CLIENT_SECRET in .env}
     volumes:
@@ -330,6 +378,10 @@ services:
       - ./idp/users.json:/idp/users.json:ro
       - ./idp/00-dcs-idp-config:/etc/cont-init.d/00-dcs-idp-config:ro
       - idp-conf:/var/lib/lemonldap-ng/conf
+      - pki-public:/pki/public:ro
+    depends_on:
+      portal-token:
+        condition: service_completed_successfully
     healthcheck:
       test: ["CMD", "curl", "-fsS", "-o", "/dev/null", "http://localhost/.well-known/openid-configuration"]
       interval: 5s
@@ -384,3 +436,4 @@ volumes:
   idp-conf:
   postgres-data:
   label-authority-token:
+  portal-token:

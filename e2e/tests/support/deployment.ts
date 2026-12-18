@@ -156,6 +156,29 @@ function startPortal(settings: Record<string, string>): void {
   composeWith(settings, 'up', '-d', '--wait', '--no-deps', 'portal');
 }
 
+// Runs the job that readies the portal's token with key settings other than
+// those of deploy/.env, such as a key to publish beside the one the portal
+// signs with, which the job readies, and restarts the local IdP and the
+// portal with them, while `during` runs: the job writes the public key set
+// that the IdP reads at its start. Then does all that with the settings of
+// deploy/.env again, which leaves the keys in the token, unpublished. A run
+// interrupted meanwhile leaves the stack with the other settings until
+// compose starts it again.
+export async function withPortalKeys(settings: Record<string, string>, during: () => Promise<void>): Promise<void> {
+  readyPortalToken(settings);
+  startSignInServices(settings);
+  try {
+    await during();
+  } finally {
+    readyPortalToken({});
+    startSignInServices({});
+  }
+}
+
+function readyPortalToken(settings: Record<string, string>): void {
+  composeWith(settings, 'run', '--rm', '--no-deps', 'portal-token');
+}
+
 // The label authority's two keys (ADR 0013): the one that signs document
 // label bindings, and the one that signs bound labels, by the setting that
 // names each one's label.

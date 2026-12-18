@@ -34,6 +34,9 @@ importers:
       '@xmldom/xmldom':
         specifier: 0.9.12
         version: 0.9.12
+      jose:
+        specifier: 6.2.12
+        version: 6.2.12
       jszip:
         specifier: 3.10.2
         version: 3.10.2
