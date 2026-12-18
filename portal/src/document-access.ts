@@ -2,7 +2,7 @@ import type { FastifyBaseLogger } from 'fastify';
 import type { UserIdentity } from './auth/sessions.ts';
 import type { FileLabels, StoredLabels } from './document-labels.ts';
 import type { StoredDocument } from './documents.ts';
-import { identityHeaders } from './policy-relay.ts';
+import type { PolicyService } from './policy-service.ts';
 
 export interface Marking {
   text: string;
@@ -25,12 +25,12 @@ const DECISION_TIMEOUT_MS = 10_000;
 // the document label a stored workbook names, which the workbook's page shows
 // as it opens.
 export class DocumentAccessCheck {
-  #policyUrl: string;
+  #policyService: PolicyService;
   #storedLabels: StoredLabels;
   #log: FastifyBaseLogger;
 
-  constructor(policyInternalUrl: string, storedLabels: StoredLabels, log: FastifyBaseLogger) {
-    this.#policyUrl = policyInternalUrl;
+  constructor(policyService: PolicyService, storedLabels: StoredLabels, log: FastifyBaseLogger) {
+    this.#policyService = policyService;
     this.#storedLabels = storedLabels;
     this.#log = log;
   }
@@ -80,16 +80,10 @@ export class DocumentAccessCheck {
 
   async #decisions(user: UserIdentity, codes: (string | null)[]): Promise<PolicyDecision[] | null> {
     try {
-      const response = await fetch(new URL('/labels/decisions', this.#policyUrl), {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json', ...identityHeaders(user) },
-        body: JSON.stringify({ codes }),
-        signal: AbortSignal.timeout(DECISION_TIMEOUT_MS),
-      });
-      const body: unknown = await response.json();
+      const body = await this.#policyService.json('/labels/decisions', { method: 'POST', body: { codes }, user, timeoutMs: DECISION_TIMEOUT_MS });
       const decisions: unknown = typeof body === 'object' && body !== null && 'decisions' in body ? body.decisions : null;
-      if (!response.ok || !Array.isArray(decisions) || decisions.length !== codes.length) {
-        throw new Error(`the policy service answered ${response.status}`);
+      if (!Array.isArray(decisions) || decisions.length !== codes.length) {
+        throw new Error('the policy service answered no decision for each label');
       }
       return decisions.map(policyDecisionOf);
     } catch (error: unknown) {

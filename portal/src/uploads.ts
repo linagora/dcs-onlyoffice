@@ -7,14 +7,14 @@ import { markingOfLabel } from './document-access.ts';
 import { FORMAT_NAMES, nameInFormat, newDocumentId, splitFileName, storeNewDocument } from './documents.ts';
 import { isLowering, type LabelJournal } from './label-journal.ts';
 import { renderMessagePage, type UploadLabel } from './pages.ts';
-import { identityHeaders } from './policy-relay.ts';
+import type { PolicyService } from './policy-service.ts';
 
 // The largest file an upload takes.
 export const UPLOAD_LIMIT_MEGABYTES = 20;
 const POLICY_TIMEOUT_MS = 30_000;
 
 export interface UploadOptions {
-  policyInternalUrl: string;
+  policyService: PolicyService;
   documentsDirectory: string;
   signatures: BindingSignatures;
   labelJournal: LabelJournal;
@@ -86,11 +86,11 @@ export function registerUploads(app: FastifyInstance, options: UploadOptions): v
       if (kept === null) {
         return refuse(reply, 400, 'The file carries no label: choose its base label.');
       }
-      const offered = await labelsForUpload(options.policyInternalUrl, user, request.log, carried?.code ?? null);
+      const offered = await labelsForUpload(options.policyService, user, request.log, carried?.code ?? null);
       if (offered === null) {
         return refuse(reply, 503, 'The policy service cannot tell which labels your clearance allows. Try again later.');
       }
-      const lowering = carried === null ? false : await isLowering(options.policyInternalUrl, carried.code, kept, request.log);
+      const lowering = carried === null ? false : await isLowering(options.policyService, carried.code, kept, request.log);
       if (!offered.some((label) => label.code === kept)) {
         if (kept === carried?.code) {
           return refuse(reply, 403, "The file's label is beyond your clearance.");
@@ -128,16 +128,16 @@ export function registerUploads(app: FastifyInstance, options: UploadOptions): v
 // instead of a label the file carries, none lower unless they are an
 // administrator whose clearance allows it. Null when the policy service
 // cannot tell.
-export async function labelsForUpload(policyInternalUrl: string, user: UserIdentity, log: FastifyBaseLogger, carried: string | null = null): Promise<UploadLabel[] | null> {
+export async function labelsForUpload(policyService: PolicyService, user: UserIdentity, log: FastifyBaseLogger, carried: string | null = null): Promise<UploadLabel[] | null> {
   try {
-    const policies = await policyJson(new URL('/policies', policyInternalUrl), {});
+    const policies = await policyService.json('/policies', { timeoutMs: POLICY_TIMEOUT_MS });
     const first: unknown = Array.isArray(policies) ? policies[0] : null;
     const name: unknown = typeof first === 'object' && first !== null && 'name' in first ? first.name : null;
     if (typeof name !== 'string') {
       throw new Error('The policy service declares no policy');
     }
     const choices = carried === null ? 'labels/allowed' : `labels/portion-choices?current=${encodeURIComponent(carried)}`;
-    const labels = await policyJson(new URL(`/policies/${encodeURIComponent(name)}/${choices}`, policyInternalUrl), identityHeaders(user));
+    const labels = await policyService.json(`/policies/${encodeURIComponent(name)}/${choices}`, { user, timeoutMs: POLICY_TIMEOUT_MS });
     if (!Array.isArray(labels)) {
       throw new Error('Unexpected label list');
     }
@@ -150,14 +150,6 @@ export async function labelsForUpload(policyInternalUrl: string, user: UserIdent
     log.error({ err: error }, 'The labels allowed for an upload could not be read');
     return null;
   }
-}
-
-async function policyJson(url: URL, headers: Record<string, string>): Promise<unknown> {
-  const response = await fetch(url, { headers, signal: AbortSignal.timeout(POLICY_TIMEOUT_MS) });
-  if (!response.ok) {
-    throw new Error(`The policy service answered ${response.status} for ${url.pathname}`);
-  }
-  return response.json();
 }
 
 function refuse(reply: FastifyReply, status: number, message: string): FastifyReply {

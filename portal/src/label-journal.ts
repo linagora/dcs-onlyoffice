@@ -3,6 +3,7 @@ import type { UserIdentity } from './auth/sessions.ts';
 import type { CarriedLabel, UploadReading } from './binding-signature.ts';
 import type { FileLabels } from './document-labels.ts';
 import { type Journal, type JournalCategory, type JournalPerson, journalPerson } from './journal.ts';
+import type { PolicyService } from './policy-service.ts';
 
 const LOWERING_TIMEOUT_MS = 10_000;
 
@@ -80,12 +81,12 @@ export interface DocumentUpload {
 // with the person whose panel found it: it is a finding, not a change, kept
 // beside the changes for the people who read them.
 export class LabelJournal {
-  #policyUrl: string;
+  #policyService: PolicyService;
   #journal: Journal;
   #log: FastifyBaseLogger;
 
-  constructor(policyInternalUrl: string, journal: Journal, log: FastifyBaseLogger) {
-    this.#policyUrl = policyInternalUrl;
+  constructor(policyService: PolicyService, journal: Journal, log: FastifyBaseLogger) {
+    this.#policyService = policyService;
     this.#journal = journal;
     this.#log = log;
   }
@@ -188,14 +189,14 @@ export class LabelJournal {
   }
 
   async #lowering(before: string | null, after: string | null): Promise<boolean | null> {
-    return isLowering(this.#policyUrl, before, after, this.#log);
+    return isLowering(this.#policyService, before, after, this.#log);
   }
 }
 
 // Whether a label replaces a more restrictive one, by the rules of its
 // security policy; removing a label lowers it. Null when the policy service
 // cannot tell.
-export async function isLowering(policyInternalUrl: string, before: string | null, after: string | null, log: FastifyBaseLogger): Promise<boolean | null> {
+export async function isLowering(policyService: PolicyService, before: string | null, after: string | null, log: FastifyBaseLogger): Promise<boolean | null> {
   if (before === null || before === after) {
     return false;
   }
@@ -203,15 +204,9 @@ export async function isLowering(policyInternalUrl: string, before: string | nul
     return true;
   }
   try {
-    const response = await fetch(new URL('/labels/lowering', policyInternalUrl), {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ from: before, to: after }),
-      signal: AbortSignal.timeout(LOWERING_TIMEOUT_MS),
-    });
-    const body: unknown = await response.json();
-    if (!response.ok || typeof body !== 'object' || body === null || !('lowering' in body) || typeof body.lowering !== 'boolean') {
-      throw new Error(`the policy service answered ${response.status}`);
+    const body = await policyService.json('/labels/lowering', { method: 'POST', body: { from: before, to: after }, timeoutMs: LOWERING_TIMEOUT_MS });
+    if (typeof body !== 'object' || body === null || !('lowering' in body) || typeof body.lowering !== 'boolean') {
+      throw new Error('the policy service answered no lowering');
     }
     return body.lowering;
   } catch (error: unknown) {

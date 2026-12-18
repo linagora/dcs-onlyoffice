@@ -41,6 +41,7 @@ import {
 } from './pages.ts';
 import { registerPluginRoutes } from './plugin-routes.ts';
 import { registerPolicyRelay } from './policy-relay.ts';
+import { PolicyService } from './policy-service.ts';
 import { SealedCopies } from './sealed-copies.ts';
 import { labelsForUpload, registerUploads, UPLOAD_LIMIT_MEGABYTES } from './uploads.ts';
 
@@ -94,10 +95,11 @@ export function buildServer(config: PortalConfig): FastifyInstance {
   app.get('/healthz', async () => ({ status: 'ok' }));
 
   const storedLabels = new StoredLabels();
-  const documentAccess = new DocumentAccessCheck(config.policyInternalUrl, storedLabels, app.log);
+  const policyService = new PolicyService(config.policyInternalUrl, config.policyClientSecret);
+  const documentAccess = new DocumentAccessCheck(policyService, storedLabels, app.log);
   const journal = new Journal(config.journalDatabase, app.log);
   app.addHook('onClose', async () => journal.close());
-  const labelJournal = new LabelJournal(config.policyInternalUrl, journal, app.log);
+  const labelJournal = new LabelJournal(policyService, journal, app.log);
   const bindingSignatures = new BindingSignatures(config.policyInternalUrl, config.bindingSignatureSecret, journal, app.log, async (id) =>
     latestSignatureOf(config.documentsDirectory, id),
   );
@@ -147,7 +149,7 @@ export function buildServer(config: PortalConfig): FastifyInstance {
     const [documents, templates, uploadLabels] = await Promise.all([
       listDocuments(config.documentsDirectory),
       listTemplates(config.templatesDirectory),
-      labelsForUpload(config.policyInternalUrl, session.user, request.log),
+      labelsForUpload(policyService, session.user, request.log),
     ]);
     storedLabels.retain(new Set(documents.map((document) => document.id)));
     const decisions = await documentAccess.decide(session.user, documents);
@@ -166,9 +168,9 @@ export function buildServer(config: PortalConfig): FastifyInstance {
   });
 
   app.get('/api/me', async (request) => requireSession(request).user);
-  registerPolicyRelay(app, { policyInternalUrl: config.policyInternalUrl, documentsDirectory: config.documentsDirectory, documentAccess });
+  registerPolicyRelay(app, { policyService, documentsDirectory: config.documentsDirectory, documentAccess });
   registerClearanceAdmin(app, {
-    policyInternalUrl: config.policyInternalUrl,
+    policyService,
     portalPublicUrl: config.portalPublicUrl,
     administrationSecret: config.directoryAdministrationSecret,
     journal,
@@ -186,7 +188,7 @@ export function buildServer(config: PortalConfig): FastifyInstance {
     return reply.redirect(`/documents/${document.id}/edit`, 303);
   });
   registerUploads(app, {
-    policyInternalUrl: config.policyInternalUrl,
+    policyService,
     documentsDirectory: config.documentsDirectory,
     signatures: bindingSignatures,
     labelJournal,

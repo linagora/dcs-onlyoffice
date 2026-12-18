@@ -6,11 +6,11 @@ import type { UserIdentity } from './auth/sessions.ts';
 import type { EditingSessions } from './editing-sessions.ts';
 import { type Journal, journalPerson } from './journal.ts';
 import { type ClearanceChoice, type ClearanceChoices, type ClearanceEntry, type PageNotice, renderClearancesPage } from './pages.ts';
-import { identityHeaders } from './policy-relay.ts';
+import type { PolicyService } from './policy-service.ts';
 import { firstInstant, instantAfter } from './validity-period.ts';
 
 export interface ClearanceAdminDeps {
-  policyInternalUrl: string;
+  policyService: PolicyService;
   portalPublicUrl: string;
   // Shared with the policy service, which serves the directory's
   // administration to the portal only.
@@ -58,10 +58,11 @@ export function registerClearanceAdmin(app: FastifyInstance, deps: ClearanceAdmi
       validFrom: firstInstant(form.get('validFrom'), form.get('validFromWas')),
       validUntil: instantAfter(form.get('validThrough'), form.get('validUntilWas')),
     };
-    const response = await fetch(`${deps.policyInternalUrl}/directory/policies/${encodeURIComponent(policy)}/clearances/${encodeURIComponent(email)}`, {
+    const response = await deps.policyService.call(`/directory/policies/${encodeURIComponent(policy)}/clearances/${encodeURIComponent(email)}`, {
       method: 'PUT',
-      headers: { 'Content-Type': 'application/json', ...directoryHeaders(user, deps) },
-      body: JSON.stringify(terms),
+      body: terms,
+      user,
+      routeSecret: deps.administrationSecret,
     });
     if (response.ok) {
       const change = clearanceChangeOf(await response.json());
@@ -88,16 +89,12 @@ export function registerClearanceAdmin(app: FastifyInstance, deps: ClearanceAdmi
   return app;
 }
 
-function directoryHeaders(user: UserIdentity, deps: ClearanceAdminDeps): Record<string, string> {
-  return { ...identityHeaders(user), Authorization: `Bearer ${deps.administrationSecret}` };
-}
-
 async function sendPage(reply: FastifyReply, user: UserIdentity, deps: ClearanceAdminDeps, notice: PageNotice, status: number): Promise<FastifyReply> {
-  const entries = entriesOf(await policyJson(`${deps.policyInternalUrl}/directory/clearances`, directoryHeaders(user, deps)));
+  const entries = entriesOf(await deps.policyService.json('/directory/clearances', { user, routeSecret: deps.administrationSecret }));
   const choices = new Map<string, ClearanceChoices>();
   for (const policy of new Set(entries.map((entry) => entry.policy))) {
     // A policy the service no longer holds leaves its entries' own terms.
-    const offered = await policyJson(`${deps.policyInternalUrl}/policies/${encodeURIComponent(policy)}/clearance-choices`, identityHeaders(user), true);
+    const offered = await deps.policyService.json(`/policies/${encodeURIComponent(policy)}/clearance-choices`, { user, absentIfUnknown: true });
     if (offered !== null) {
       choices.set(policy, choicesOf(offered));
     }
@@ -107,17 +104,6 @@ async function sendPage(reply: FastifyReply, user: UserIdentity, deps: Clearance
     .header('Content-Security-Policy', NO_FRAMING)
     .type('text/html; charset=utf-8')
     .send(renderClearancesPage(user, entries, choices, notice));
-}
-
-async function policyJson(url: string, headers: Record<string, string>, absentIfUnknown = false): Promise<unknown> {
-  const response = await fetch(url, { headers });
-  if (absentIfUnknown && response.status === 404) {
-    return null;
-  }
-  if (!response.ok) {
-    throw new Error(`The policy service answered ${response.status} for ${url}`);
-  }
-  return response.json();
 }
 
 function entriesOf(body: unknown): ClearanceEntry[] {
