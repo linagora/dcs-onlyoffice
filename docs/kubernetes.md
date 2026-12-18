@@ -109,6 +109,8 @@ From a version that checked no certificate status, set `policy.revocationLists` 
 
 From a version whose token held a single EC P-256 key, which signed document label bindings and bound labels alike, the init container stops, since the key that signs document label bindings must be an EC P-384 key, and its log gives that key's certificate. Add the certificate to `BINDING_PREVIOUS_CERTIFICATES`, set `policy.labelAuthorityToken.keyLabel` to a label the token does not hold yet, empty `BINDING_SIGNING_CERTIFICATE`, and run `helm upgrade`: the token generates the two keys, and the portions sealed before still open without a warning.
 
+From a version whose token's volume asked for 64Mi, the chart now asks for 1Gi, since a block storage driver refuses a claim below its minimum size. A storage class that cannot expand volumes refuses the larger claim, and `helm upgrade` stops: keep the volume's size with `--set policy.labelAuthorityToken.storage.size=64Mi`.
+
 ## Reset
 
 [`deploy/helm/reset.sh`](../deploy/helm/reset.sh) `<namespace>` deletes the stored documents and the database, as `docker compose down -v` does, and starts the stack again as freshly installed: the policy service adds its seed clearances, the provisioning runs, and the portal copies the demo documents. It stops the whole stack first, so that nothing writes a document any more, then empties the documents' volume through a job that runs the portal's image. It keeps the Secret, the volumes, the certificates and the provider's accounts, and asks to type the namespace first, unless given `--yes`. It needs `kubectl`, on the cluster of the current context, and `jq`.
