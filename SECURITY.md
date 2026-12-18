@@ -54,6 +54,14 @@ The policy service decides access, lists the labels a person may choose and sign
 
 The service believes the person that a caller holding one of these secrets names. Whoever holds `POLICY_CLIENT_SECRET`, or reads the stack's internal traffic, in which the secrets travel in clear, can therefore still learn any person's allowed labels, and have the label of a portion bound in their name.
 
+## How the portal signs people in
+
+- The portal authenticates at the identity provider's token endpoint with an assertion that its own key signs (`private_key_jwt`, RFC 7523), an EC P-256 key that a PKCS#11 token of its own keeps and never gives out: SoftHSM's in the stack, whose files and PINs the host still holds. It publishes the public key at `/.well-known/jwks.json`, and a new key there before it signs with it ([The portal's key](docs/hosting.md#the-portals-key)).
+- A shared secret, `client_secret_basic` or `client_secret_post`, remains a setting for a provider that cannot verify an assertion. It travels with every token request and sits in `deploy/.env` and in the provider's configuration: whoever reads it in any of these places authenticates as the portal and can, with a person's code, obtain that person's tokens. Use it only for a provider that offers nothing else.
+- The portal checks the signature of every ID token against the keys that the provider publishes, and takes the person from the ID token, never from UserInfo. It names the resource the tokens are for (RFC 8707), which a provider that ignores the parameter, as the local IdP does, does not enforce: the access token's audience is then what the provider configures.
+- The standalone proxy accepts TLS 1.3 only, unless its setting adds TLS 1.2, then with ECDHE key exchange and AES-GCM only; a hosted deployment's reverse proxy or ingress must hold the same, with one certificate per name rather than a wildcard one ([hosting guide](docs/hosting.md#requirements)). Inside the stack, the services reach one another in clear HTTP.
+- The local IdP of the standalone profile lets the end-to-end tests ask a person's token with the password grant, to its client `dcs-tests`, whose secret `deploy/.env` holds; the portal's own client allows no password grant.
+
 ## Known limitations
 
 These are known properties of the demonstrator, not vulnerabilities:
