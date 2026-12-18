@@ -11,7 +11,7 @@ import { fictionalAuthority, softHsmConfiguration, softHsmModule } from '@dcs/pk
 import { fastifyCookie } from '@fastify/cookie';
 import { fastify } from 'fastify';
 import { calculateJwkThumbprint, jwtVerify } from 'jose';
-import { type ClientCredentials, OidcClient, type OidcSettings, type SignInResult } from '../src/auth/oidc.ts';
+import { type ClaimNames, type ClientCredentials, OidcClient, type OidcSettings, type SignInResult, STANDARD_CLAIM_NAMES } from '../src/auth/oidc.ts';
 import { registerAuth } from '../src/auth/routes.ts';
 import { SessionStore } from '../src/auth/sessions.ts';
 import { FakeProvider } from './fake-provider.ts';
@@ -84,6 +84,8 @@ describe("The portal's sign-in client", () => {
         redirectUri: 'https://portail.fictional.test/auth/callback',
         postLogoutRedirectUri: 'https://portail.fictional.test/',
         administratorsGroup: 'dcs-maquette-admin',
+        claimNames: STANDARD_CLAIM_NAMES,
+        resource: null,
         ...settings,
       },
       provider.fetch,
@@ -195,6 +197,46 @@ describe("The portal's sign-in client", () => {
 
     assert.deepEqual(user, ALICE);
     assert.equal(provider.userInfoRequests, 0);
+  });
+
+  it('reads the claims under the names its settings give, such as URIs', async () => {
+    const provider = await FakeProvider.forClient(CLIENT_ID);
+    provider.claims = {
+      'http://schemas.xmlsoap.org/ws/2005/05/identity/claims/name': 'Alice Martin',
+      'http://schemas.xmlsoap.org/ws/2005/05/identity/claims/emailaddress': 'alice.martin@dcs.test',
+      'http://schemas.xmlsoap.org/claims/CommonName': 'alice',
+      'http://schemas.xmlsoap.org/claims/Group': ['dcs-maquette-admin'],
+    };
+    const claimNames: ClaimNames = {
+      name: 'http://schemas.xmlsoap.org/ws/2005/05/identity/claims/name',
+      email: 'http://schemas.xmlsoap.org/ws/2005/05/identity/claims/emailaddress',
+      username: 'http://schemas.xmlsoap.org/claims/CommonName',
+      groups: 'http://schemas.xmlsoap.org/claims/Group',
+    };
+
+    const { user } = await signIn(clientFacing(provider, { claimNames }), provider);
+
+    assert.deepEqual(user, ALICE);
+  });
+
+  it('names the resource it asks tokens for, in the authorization request and in every token request', async () => {
+    const provider = await FakeProvider.forClient(CLIENT_ID);
+    provider.claims = STANDARD_CLAIMS;
+    const resource = 'https://tdf.fictional.test';
+    const client = clientFacing(provider, { resource });
+
+    const { url, checks } = await client.startAuthorization();
+    const { tokens } = await client.completeAuthorization(provider.authorize(url), checks);
+    await client.refreshTokens(tokens.refreshToken ?? '', tokens.idToken);
+
+    assert.equal(url.searchParams.get('resource'), resource);
+    assert.deepEqual(
+      provider.tokenRequests.map(({ parameters }) => [parameters.get('grant_type'), parameters.get('resource'), parameters.get('client_assertion_type')]),
+      [
+        ['authorization_code', resource, ASSERTION_TYPE],
+        ['refresh_token', resource, ASSERTION_TYPE],
+      ],
+    );
   });
 
   it('signs in with a shared secret when its settings give one, and publishes no key then', async () => {

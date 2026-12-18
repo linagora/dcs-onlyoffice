@@ -25,6 +25,27 @@ export type ClientCredentials =
   | { method: 'private_key_jwt'; token: TokenSettings; keyLabel: string; publishedKeyLabels: string[] }
   | { method: 'client_secret_basic' | 'client_secret_post'; secret: string };
 
+// The names of the claims that give a person's name, e-mail address, user
+// name and groups.
+export interface ClaimNames {
+  name: string;
+  email: string;
+  username: string;
+  groups: string;
+}
+
+// The names that OpenID Connect gives them, and the groups claim of the
+// local identity provider.
+export const STANDARD_CLAIM_NAMES: ClaimNames = { name: 'name', email: 'email', username: 'preferred_username', groups: 'groups' };
+
+// The URIs by which some providers name them, as WS-Federation's claim types.
+export const URI_CLAIM_NAMES: ClaimNames = {
+  name: 'http://schemas.xmlsoap.org/ws/2005/05/identity/claims/name',
+  email: 'http://schemas.xmlsoap.org/ws/2005/05/identity/claims/emailaddress',
+  username: 'http://schemas.xmlsoap.org/claims/CommonName',
+  groups: 'http://schemas.xmlsoap.org/claims/Group',
+};
+
 export interface OidcSettings {
   issuer: string;
   clientId: string;
@@ -34,6 +55,9 @@ export interface OidcSettings {
   postLogoutRedirectUri: string;
   // The group of the groups claim whose members are administrators.
   administratorsGroup: string;
+  claimNames: ClaimNames;
+  // The resource that the portal asks tokens for (RFC 8707), null for none.
+  resource: string | null;
 }
 
 // What the callback of an authorization request is checked against.
@@ -91,24 +115,30 @@ export class OidcClient {
       code_challenge_method: 'S256',
       state,
       nonce,
+      ...this.#resourceParameters(),
     });
     return { url, checks: { state, codeVerifier, nonce } };
   }
 
   async completeAuthorization(callbackUrl: URL, checks: AuthorizationChecks): Promise<SignInResult> {
     const configuration = await this.#getConfiguration();
-    const tokens = await client.authorizationCodeGrant(configuration, callbackUrl, {
-      pkceCodeVerifier: checks.codeVerifier,
-      expectedState: checks.state,
-      expectedNonce: checks.nonce,
-      idTokenExpected: true,
-    });
+    const tokens = await client.authorizationCodeGrant(
+      configuration,
+      callbackUrl,
+      {
+        pkceCodeVerifier: checks.codeVerifier,
+        expectedState: checks.state,
+        expectedNonce: checks.nonce,
+        idTokenExpected: true,
+      },
+      this.#resourceParameters(),
+    );
     const idClaims = tokens.claims();
     if (idClaims === undefined) {
       throw new Error('The IdP returned no ID token');
     }
     return {
-      user: toUserIdentity(idClaims.sub, idClaims, this.#settings.administratorsGroup),
+      user: toUserIdentity(idClaims.sub, idClaims, this.#settings.claimNames, this.#settings.administratorsGroup),
       tokens: {
         accessToken: tokens.access_token,
         refreshToken: tokens.refresh_token ?? null,
@@ -122,7 +152,7 @@ export class OidcClient {
   // renew them: the previous ones then stay valid.
   async refreshTokens(refreshToken: string, idToken: string | null): Promise<SessionTokens> {
     const configuration = await this.#getConfiguration();
-    const tokens = await client.refreshTokenGrant(configuration, refreshToken);
+    const tokens = await client.refreshTokenGrant(configuration, refreshToken, this.#resourceParameters());
     return {
       accessToken: tokens.access_token,
       refreshToken: tokens.refresh_token ?? refreshToken,
@@ -138,6 +168,11 @@ export class OidcClient {
       parameters.id_token_hint = idToken;
     }
     return client.buildEndSessionUrl(configuration, parameters);
+  }
+
+  // The resource that the requests name, when the settings give one.
+  #resourceParameters(): Record<string, string> {
+    return this.#settings.resource === null ? {} : { resource: this.#settings.resource };
   }
 
   // Discovery happens on first use and is retried after a failure, so the
@@ -188,13 +223,13 @@ function expiryOf(accessToken: string, expiresIn: number | undefined): number | 
   }
 }
 
-function toUserIdentity(subject: string, claims: Record<string, unknown>, administratorsGroup: string): UserIdentity {
-  const username = stringClaim(claims, 'preferred_username');
-  const email = stringClaim(claims, 'email');
-  const groups = groupsClaim(claims.groups);
+function toUserIdentity(subject: string, claims: Record<string, unknown>, names: ClaimNames, administratorsGroup: string): UserIdentity {
+  const username = stringClaim(claims, names.username);
+  const email = stringClaim(claims, names.email);
+  const groups = groupsClaim(claims[names.groups]);
   return {
     id: subject,
-    name: stringClaim(claims, 'name') ?? username ?? email ?? subject,
+    name: stringClaim(claims, names.name) ?? username ?? email ?? subject,
     email,
     username,
     groups,

@@ -1,6 +1,14 @@
 import path from 'node:path';
 import { tokenSettingsFrom } from '@dcs/pkcs11';
-import { type ClientCredentials, isTokenEndpointAuthMethod, type OidcSettings, TOKEN_ENDPOINT_AUTH_METHODS } from './auth/oidc.ts';
+import {
+  type ClaimNames,
+  type ClientCredentials,
+  isTokenEndpointAuthMethod,
+  type OidcSettings,
+  STANDARD_CLAIM_NAMES,
+  TOKEN_ENDPOINT_AUTH_METHODS,
+  URI_CLAIM_NAMES,
+} from './auth/oidc.ts';
 import { EDITOR_LANGUAGES, type EditorLanguage, isEditorLanguage } from './editor-config.ts';
 import type { JournalDatabaseSettings } from './journal.ts';
 
@@ -80,6 +88,8 @@ export function loadConfig(env: NodeJS.ProcessEnv): PortalConfig {
       redirectUri: `${portalPublicUrl}/auth/callback`,
       postLogoutRedirectUri: `${portalPublicUrl}/`,
       administratorsGroup: readAdministratorsGroup(env),
+      claimNames: readClaimNames(env),
+      resource: env.OIDC_RESOURCE || null,
     },
     journalDatabase: {
       host: env.JOURNAL_DB_HOST ?? 'postgres',
@@ -146,6 +156,24 @@ function readClientCredentials(env: NodeJS.ProcessEnv): ClientCredentials {
     return { method, token: tokenSettingsFrom(env, 'portal'), keyLabel, publishedKeyLabels };
   }
   return { method, secret: requireEnv(env, 'OIDC_CLIENT_SECRET') };
+}
+
+// The names of the claims the portal reads: those OIDC_CLAIM_NAMES gives,
+// standard unless set, or uri; each of OIDC_NAME_CLAIM, OIDC_EMAIL_CLAIM,
+// OIDC_USERNAME_CLAIM and OIDC_GROUPS_CLAIM, when set, names its claim
+// instead.
+function readClaimNames(env: NodeJS.ProcessEnv): ClaimNames {
+  const preset = env.OIDC_CLAIM_NAMES || 'standard';
+  if (preset !== 'standard' && preset !== 'uri') {
+    throw new Error('OIDC_CLAIM_NAMES must be standard or uri');
+  }
+  const names = preset === 'uri' ? URI_CLAIM_NAMES : STANDARD_CLAIM_NAMES;
+  return {
+    name: env.OIDC_NAME_CLAIM || names.name,
+    email: env.OIDC_EMAIL_CLAIM || names.email,
+    username: env.OIDC_USERNAME_CLAIM || names.username,
+    groups: env.OIDC_GROUPS_CLAIM || names.groups,
+  };
 }
 
 // Unset or empty, the group the standalone IdP registers, as the policy
