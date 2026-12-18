@@ -286,8 +286,10 @@ describe('a binding that another tool signed', () => {
         reason,
       );
     }
-    // A signature without a certificate, which xmlsec1 cannot trust either.
-    const keyless = await signedByOtherTool({ ...OTHER_TOOL, keyInfo: '<KeyValue/>' });
+    // A signature without a certificate, which xmlsec1 cannot trust either:
+    // its key named alone, as xmlsec1 1.2, which writes no EC key value,
+    // signs one too.
+    const keyless = await signedByOtherTool({ ...OTHER_TOOL, keyInfo: '<KeyName>Fictional other tool</KeyName>' });
     assert.deepEqual(
       [await verdictOf(keyless), await uploadSignatureOf(keyless), await verdictOf(await withChangedText(keyless))],
       [notValidated('The signature carries no certificate'), 'signed-by-another-tool', notValidated('The signature carries no certificate')],
