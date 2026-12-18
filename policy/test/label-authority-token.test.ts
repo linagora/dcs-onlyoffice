@@ -538,6 +538,16 @@ describe('The label authority keys in a PKCS#11 token', () => {
     }
   });
 
+  it('does not start the policy service with a setting of fetching certificate status that is neither true nor false', async () => {
+    for (const fetching of ['allowed', 'yes']) {
+      await assert.rejects(startedService(KEY_LABELS, { BINDING_STATUS_FETCH: fetching }), (error: unknown) => {
+        assert.equal(exitCodeOf(error), 1);
+        assert.match(stderrOf(error), /BINDING_STATUS_FETCH must be true or false/);
+        return true;
+      });
+    }
+  });
+
   it('does not start the policy service with an algorithm setting for a use it does not govern yet, with its token or without', async () => {
     const setting = JSON.stringify({ identityTokenSignatures: { accept: { signatures: ['rsa-sha384'] } } });
     const withTokenOrWithout: Record<string, string>[] = [{}, { PKCS11_MODULE: '' }];

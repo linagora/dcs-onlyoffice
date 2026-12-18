@@ -62,12 +62,16 @@ export type UntrustedReason =
 export type RevokedReason = 'The signing certificate was revoked' | 'An authority on the certification path was revoked';
 
 // Why the status of a certificate on a certification path is unknown: no
-// source gives it, or none fresh enough.
+// source gives it, or none fresh enough; or the sources the certificate
+// names, its distribution points and OCSP responders, could not be reached
+// or gave none.
 export type StatusUnknownReason =
   | 'No revocation list gives the certificate status'
   | 'The revocation list that gives the certificate status is not yet valid'
   | 'The revocation list that gives the certificate status is past its next update'
-  | 'The revocation list that gives the certificate status is older than the maximum age';
+  | 'The revocation list that gives the certificate status is older than the maximum age'
+  | 'The source that the certificate names could not be reached'
+  | 'No source that the certificate names gives its status';
 
 // Why the certificate a binding signature was made with is not trusted: no
 // certification path that holds leads from it to a trust anchor; or its
@@ -84,9 +88,10 @@ export type Distrust =
 export type CertificateStatus = { status: 'good' } | { status: 'revoked' } | { status: 'unknown'; reason: StatusUnknownReason };
 
 // The certificate status that one source gives, behind one interface
-// whatever the source: revocation lists given by hand, for one.
+// whatever the source: revocation lists given by hand, or those and the
+// answers of OCSP responders that the certificates name, fetched.
 export interface CertificateStatuses {
-  statusOf(certificate: X509Certificate, issuer: X509Certificate, at: Date): CertificateStatus;
+  statusOf(certificate: X509Certificate, issuer: X509Certificate, at: Date): Promise<CertificateStatus>;
 }
 
 // What binding signatures are trusted by, behind one interface whatever
@@ -96,7 +101,7 @@ export interface SignatureTrust {
   // null when it is. The signature carries the `carried` certificates
   // besides, from which a certification path is built. A signature that
   // gives no signing time is made outside every validity.
-  distrustOf(certificate: X509Certificate, carried: readonly X509Certificate[], signingTime: Date | null): Distrust | null;
+  distrustOf(certificate: X509Certificate, carried: readonly X509Certificate[], signingTime: Date | null): Promise<Distrust | null>;
 }
 
 // A path from a certificate up to and excluding a trust anchor, and that
@@ -127,8 +132,8 @@ export function distinguishedName(lines: string): string {
 // signature, through the certificates it carries and the `kept` ones.
 export function signatureTrust(paths: CertificationPaths, kept: readonly X509Certificate[]): SignatureTrust {
   return {
-    distrustOf: (certificate, carried, signingTime) => {
-      const validated = paths.validated(certificate, [...carried, ...kept], signingTime);
+    distrustOf: async (certificate, carried, signingTime) => {
+      const validated = await paths.validated(certificate, [...carried, ...kept], signingTime);
       if (!validated.ok) {
         return validated.distrust;
       }
@@ -165,10 +170,10 @@ export class CertificationPaths {
 
   // The certification path of `certificate` through the `pool` of other
   // certificates, at `at`, whatever their validity when null.
-  validated(certificate: X509Certificate, pool: readonly X509Certificate[], at: Date | null): Validation {
+  async validated(certificate: X509Certificate, pool: readonly X509Certificate[], at: Date | null): Promise<Validation> {
     let failure: { distrust: Distrust; path: CertificationPath } | null = null;
     for (const path of this.#pathsFrom(certificate, pool)) {
-      const distrust = this.#flawOf(path, at);
+      const distrust = await this.#flawOf(path, at);
       if (distrust === null) {
         return { ok: true, path };
       }
@@ -219,7 +224,7 @@ export class CertificationPaths {
   // process, the authorities' right to issue certificates, the signing
   // certificate's to sign, revocation, validity, then a status unknown, the
   // signing certificate's before those of the authorities.
-  #flawOf({ certificates, anchor }: CertificationPath, at: Date | null): Distrust | null {
+  async #flawOf({ certificates, anchor }: CertificationPath, at: Date | null): Promise<Distrust | null> {
     const [signer, ...authorities] = certificates;
     if (signer === undefined) {
       return NO_PATH;
@@ -234,7 +239,11 @@ export class CertificationPaths {
       return { status: 'untrusted', reason: 'The signing certificate may not sign' };
     }
     const now = this.#now();
-    const statuses = certificates.map((certificate, index) => ({ certificate, said: this.#statuses.statusOf(certificate, certificates[index + 1] ?? anchor, now) }));
+    // Each status is asked at once: a source to fetch from is waited for
+    // once.
+    const statuses = await Promise.all(
+      certificates.map(async (certificate, index) => ({ certificate, said: await this.#statuses.statusOf(certificate, certificates[index + 1] ?? anchor, now) })),
+    );
     if (statuses[0]?.said.status === 'revoked') {
       return { status: 'revoked', reason: 'The signing certificate was revoked' };
     }

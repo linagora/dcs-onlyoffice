@@ -110,4 +110,36 @@ spec:
         {{- toYaml . | nindent 8 }}
     {{- end }}
 {{- end }}
+{{- if and .Values.policy.statusFetch .Values.networkPolicy.statusSources }}
+---
+# The sources of certificate status that the PKI publishes, over HTTP, HTTPS
+# and LDAP, from the policy service.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: {{ .Release.Name }}-to-status-sources
+  labels:
+    {{- include "dcs.labels" (dict "root" $root "name" "network") | nindent 4 }}
+spec:
+  podSelector:
+    matchExpressions:
+      - key: app.kubernetes.io/instance
+        operator: In
+        values: [{{ .Release.Name | quote }}]
+      - key: app.kubernetes.io/name
+        operator: In
+        values: [policy]
+  policyTypes:
+    - Egress
+  egress:
+    - to:
+        {{- toYaml .Values.networkPolicy.statusSources | nindent 8 }}
+      ports:
+        - port: 80
+          protocol: TCP
+        - port: 443
+          protocol: TCP
+        - port: 389
+          protocol: TCP
+{{- end }}
 {{- end }}

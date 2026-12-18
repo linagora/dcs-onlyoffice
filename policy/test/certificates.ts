@@ -183,14 +183,32 @@ export async function intermediate(by: Authority, serialNumber: string, issuance
 }
 
 // What a signing certificate is issued with, when not the defaults: its
-// validity, the curve of its key, its key usage, and critical extensions
-// besides.
+// validity, the curve of its key, its key usage, critical extensions
+// besides, the sources of its status it names: the addresses of its CRL
+// distribution points and of its OCSP responders, and its extended key
+// usage.
 export interface Issuance {
   notBefore?: Date;
   notAfter?: Date;
   namedCurve?: 'P-256' | 'P-384' | 'P-521';
   keyUsage?: KeyUsage[];
   critical?: CriticalExtension[];
+  distributionPoints?: string[];
+  ocspResponders?: string[];
+  extendedKeyUsage?: string[];
+}
+
+// The extensions that name the sources of a certificate's status, and its
+// extended key usage, none when it has none.
+function sourceExtensions(issuance: Issuance): x509.Extension[] {
+  const points = issuance.distributionPoints ?? [];
+  const responders = issuance.ocspResponders ?? [];
+  const usages = issuance.extendedKeyUsage ?? [];
+  return [
+    ...(points.length === 0 ? [] : [new x509.CRLDistributionPointsExtension(points)]),
+    ...(responders.length === 0 ? [] : [new x509.AuthorityInfoAccessExtension({ ocsp: responders })]),
+    ...(usages.length === 0 ? [] : [new x509.ExtendedKeyUsageExtension(usages)]),
+  ];
 }
 
 // A signing certificate the authority issues, for a P-256 key valid from a
@@ -239,7 +257,7 @@ export async function certificateFor(by: Authority, serialNumber: string, public
     signingAlgorithm: by.signingAlgorithm,
     publicKey: publicKey.export({ type: 'spki', format: 'der' }),
     signingKey: by.keys.privateKey,
-    extensions: [keyUsagesExtension(issuance.keyUsage ?? ['digitalSignature']), ...criticalExtensions(issuance.critical)],
+    extensions: [keyUsagesExtension(issuance.keyUsage ?? ['digitalSignature']), ...criticalExtensions(issuance.critical), ...sourceExtensions(issuance)],
   });
   return certificate.toString('pem');
 }
@@ -262,10 +280,34 @@ export const STALE: Required<ListDates> = { thisUpdate: new Date(NOW.getTime() -
 // A time the day after the lists fresh on the tests' clock are due again.
 export const PAST_NEXT_UPDATE = new Date(freshAround(NOW).nextUpdate.getTime() + DAY_MS);
 
+// The issuing distribution point of a list: the distribution point it names,
+// whether it covers some revocation reasons only, and whether it covers the
+// certificates of end entities or of authorities only.
+export interface ListScope {
+  distributionPoint?: string;
+  someReasons?: boolean;
+  only?: 'end entities' | 'authorities';
+}
+
+// The configuration of OpenSSL's certificate authority that writes a list's
+// issuing distribution point, none without a scope.
+function scopeConfiguration(scope: ListScope | null): string {
+  if (scope === null) {
+    return '';
+  }
+  const fields = [
+    ...(scope.distributionPoint === undefined ? [] : [`fullname = URI:${scope.distributionPoint}`]),
+    ...(scope.someReasons === true ? ['onlysomereasons = keyCompromise'] : []),
+    ...(scope.only === 'end entities' ? ['onlyuser = TRUE'] : scope.only === 'authorities' ? ['onlyCA = TRUE'] : []),
+  ];
+  return `crl_extensions = crl_ext\n[ crl_ext ]\nissuingDistributionPoint = critical, @idp\n[ idp ]\n${fields.join('\n')}\n`;
+}
+
 // A certificate revocation list the authority signs, made by OpenSSL's
 // certificate authority rather than by the library that the service reads
-// lists with, fresh on the tests' clock unless the dates say otherwise.
-export async function revocationList(by: Authority, serialNumbers: string[], dates: ListDates = {}): Promise<string> {
+// lists with, fresh on the tests' clock unless the dates say otherwise, with
+// an issuing distribution point when a scope is given.
+export async function revocationList(by: Authority, serialNumbers: string[], dates: ListDates = {}, scope: ListScope | null = null): Promise<string> {
   const directory = await mkdtemp(path.join(tmpdir(), 'revocation-list-'));
   try {
     await writeFile(path.join(directory, 'authority.key'), by.privateKey);
@@ -274,7 +316,7 @@ export async function revocationList(by: Authority, serialNumbers: string[], dat
     // expiry and the tests' clock as their revocation time.
     await writeFile(path.join(directory, 'index.txt'), serialNumbers.map((serialNumber) => `R\t491231235959Z\t260928090000Z\t${serialNumber}\tunknown\t/CN=Revoked\n`).join(''));
     await writeFile(path.join(directory, 'crlnumber'), '01\n');
-    await writeFile(path.join(directory, 'ca.cnf'), '[ ca ]\ndefault_ca = test\n[ test ]\ndatabase = index.txt\ncrlnumber = crlnumber\ndefault_md = sha256\n');
+    await writeFile(path.join(directory, 'ca.cnf'), `[ ca ]\ndefault_ca = test\n[ test ]\ndatabase = index.txt\ncrlnumber = crlnumber\ndefault_md = sha256\n${scopeConfiguration(scope)}`);
     const fresh = freshAround(NOW);
     const thisUpdate = dates.thisUpdate ?? fresh.thisUpdate;
     const nextUpdate = dates.nextUpdate ?? fresh.nextUpdate;

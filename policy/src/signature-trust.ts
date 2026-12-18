@@ -14,6 +14,7 @@ import {
   signatureTrust,
   type UntrustedReason,
 } from './certification-paths.ts';
+import { FetchedStatuses, type SourceFailure } from './fetched-statuses.ts';
 import { expectedPemBlocks, pemBlocks } from './pem.ts';
 import { revocationListsFrom } from './revocation-lists.ts';
 
@@ -28,6 +29,10 @@ export interface TrustSettings {
   revocationLists: string;
   previousCertificates: string;
   statusMaxAgeMs: number | null;
+  // Whether the status of a certificate is also fetched from the
+  // distribution points and the OCSP responders it names, besides the lists
+  // given by hand.
+  fetchStatuses: boolean;
 }
 
 // The label authority's keys, as its token keeps them: the certificate of
@@ -54,8 +59,11 @@ export interface LabelAuthorityTrust {
   // while its certification path holds, its status known: a reader then
   // warns about the bound labels that the others signed, as about any the
   // label authority did not sign.
-  vouchedBoundLabelCertificates: () => X509Certificate[];
+  vouchedBoundLabelCertificates: () => Promise<X509Certificate[]>;
   unknownStatuses: UnknownOwnStatus[];
+  // Fetches again the statuses fetched that are due, null when none is
+  // fetched.
+  refreshStatuses: (() => Promise<void>) | null;
 }
 
 // One of the label authority's own certificates whose certificate status was
@@ -78,8 +86,14 @@ export interface UnknownOwnStatus {
 // service, which does more than sign, starts. It throws on a revocation list
 // that no trust anchor, and no authority whose certificate the token keeps,
 // signed, which would revoke nothing. Without trust anchors, the binding
-// signing certificate alone is trusted, and no status is asked.
-export function labelAuthorityTrust(keys: LabelAuthorityKeys, settings: TrustSettings, now: () => Date): LabelAuthorityTrust {
+// signing certificate alone is trusted, and no status is asked. A source of
+// status that fails is reported.
+export async function labelAuthorityTrust(
+  keys: LabelAuthorityKeys,
+  settings: TrustSettings,
+  now: () => Date,
+  reportSourceFailure: (failure: SourceFailure) => void,
+): Promise<LabelAuthorityTrust> {
   const binding = new X509Certificate(keys.binding);
   const boundLabel = new X509Certificate(keys.boundLabel);
   const kept = keys.tokenCertificates.map((pem) => new X509Certificate(pem));
@@ -88,20 +102,23 @@ export function labelAuthorityTrust(keys: LabelAuthorityKeys, settings: TrustSet
     // Without trust anchors, no list can revoke anything.
     revocationListsFrom(settings.revocationLists, [], settings.statusMaxAgeMs);
     return {
-      trust: { distrustOf: (certificate) => (sameCertificate(certificate, binding) ? null : NO_PATH) },
+      trust: { distrustOf: (certificate) => Promise.resolve(sameCertificate(certificate, binding) ? null : NO_PATH) },
       bindingChain: pemOf(withoutRoots(chainAmong(kept, binding))),
-      previous: previousCertificatesFrom(settings.previousCertificates, () => 'No certificate authority is trusted to have issued it'),
-      vouchedBoundLabelCertificates: () => [boundLabel],
+      previous: await previousCertificatesFrom(settings.previousCertificates, () => Promise.resolve('No certificate authority is trusted to have issued it')),
+      vouchedBoundLabelCertificates: () => Promise.resolve([boundLabel]),
       unknownStatuses: [],
+      refreshStatuses: null,
     };
   }
   const issuers = [...anchors, ...kept.filter(mayIssueRevocationLists)];
-  const paths = new CertificationPaths(anchors, revocationListsFrom(settings.revocationLists, issuers, settings.statusMaxAgeMs), now);
+  const handLists = revocationListsFrom(settings.revocationLists, issuers, settings.statusMaxAgeMs);
+  const fetched = settings.fetchStatuses ? new FetchedStatuses(handLists, anchors, settings.statusMaxAgeMs, now, reportSourceFailure) : null;
+  const paths = new CertificationPaths(anchors, fetched ?? handLists, now);
   const unknownStatuses: UnknownOwnStatus[] = [];
-  const bindingPath = ownPath(paths, binding, kept, 'binding signing certificate', now(), unknownStatuses);
-  ownPath(paths, boundLabel, kept, 'bound label signing certificate', now(), unknownStatuses);
-  const previous = previousCertificatesFrom(settings.previousCertificates, (certificate) => {
-    const validated = paths.validated(certificate, kept, null);
+  const bindingPath = await ownPath(paths, binding, kept, 'binding signing certificate', now(), unknownStatuses);
+  await ownPath(paths, boundLabel, kept, 'bound label signing certificate', now(), unknownStatuses);
+  const previous = await previousCertificatesFrom(settings.previousCertificates, async (certificate) => {
+    const validated = await paths.validated(certificate, kept, null);
     // A status unknown now may come back: the certificate is kept, and
     // published only while its status is known.
     return validated.ok || validated.distrust.status === 'certificate-status-unknown' ? null : SET_ASIDE_REASONS[validated.distrust.reason];
@@ -111,8 +128,13 @@ export function labelAuthorityTrust(keys: LabelAuthorityKeys, settings: TrustSet
     bindingChain: pemOf(carriedChain(bindingPath, [...kept, ...anchors])),
     previous,
     // Bound labels carry no signing time: validity is not checked.
-    vouchedBoundLabelCertificates: () => [boundLabel, ...previous.kept].filter((certificate) => paths.validated(certificate, kept, null).ok),
+    vouchedBoundLabelCertificates: async () => {
+      const certificates = [boundLabel, ...previous.kept];
+      const validated = await Promise.all(certificates.map((certificate) => paths.validated(certificate, kept, null)));
+      return certificates.filter((_certificate, index) => validated[index]?.ok === true);
+    },
     unknownStatuses,
+    refreshStatuses: fetched === null ? null : () => fetched.refreshDue(),
   };
 }
 
@@ -120,15 +142,15 @@ export function labelAuthorityTrust(keys: LabelAuthorityKeys, settings: TrustSet
 // certificates its token keeps. It throws when none holds, saying why,
 // unless what fails is a certificate status unknown, which it adds to
 // `unknown`.
-function ownPath(
+async function ownPath(
   paths: CertificationPaths,
   certificate: X509Certificate,
   kept: readonly X509Certificate[],
   key: UnknownOwnStatus['key'],
   now: Date,
   unknown: UnknownOwnStatus[],
-): CertificationPath {
-  const validated = paths.validated(certificate, kept, now);
+): Promise<CertificationPath> {
+  const validated = await paths.validated(certificate, kept, now);
   if (validated.ok) {
     return validated.path;
   }
@@ -232,13 +254,17 @@ export interface PreviousCertificates {
 // certificate alone is trusted. One that cannot be read is set aside rather
 // than thrown on: a previous signing certificate never stops the policy
 // service from starting.
-function previousCertificatesFrom(pem: string, untrustedBecause: (certificate: X509Certificate) => SetAsideReason | null): PreviousCertificates {
+async function previousCertificatesFrom(
+  pem: string,
+  untrustedBecause: (certificate: X509Certificate) => Promise<SetAsideReason | null>,
+): Promise<PreviousCertificates> {
   const blocks = pemBlocks(pem, 'CERTIFICATE');
   // A text without any PEM certificate counts as one that cannot be read.
   const certificates: (X509Certificate | null)[] = blocks.length === 0 && pem.trim() !== '' ? [null] : blocks.map(readableCertificate);
   const previous: PreviousCertificates = { kept: [], setAside: [] };
   for (const [index, certificate] of certificates.entries()) {
-    const reason = certificate === null ? 'It cannot be read' : (untrustedBecause(certificate) ?? (isP256Key(certificate.publicKey) ? null : 'Its key is not an EC P-256 key, which ES256 needs'));
+    const reason =
+      certificate === null ? 'It cannot be read' : ((await untrustedBecause(certificate)) ?? (isP256Key(certificate.publicKey) ? null : 'Its key is not an EC P-256 key, which ES256 needs'));
     if (reason !== null) {
       previous.setAside.push({ position: index + 1, certificate, reason });
     } else if (certificate !== null) {

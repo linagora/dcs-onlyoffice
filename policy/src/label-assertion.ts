@@ -18,7 +18,7 @@ export interface LabelAssertionOptions {
   // may check bindings now: the signer's first, then the previous ones that
   // the deployment's trust keeps, in their order, each while its
   // certification path holds and its certificate status is known.
-  vouchedCertificates: () => readonly X509Certificate[];
+  vouchedCertificates: () => Promise<readonly X509Certificate[]>;
   // Why the caller may not have the label of that ADatP-4774 XML bound to an
   // envelope, null when they may.
   refusalOf: (request: FastifyRequest, labelXml: string) => Promise<AssertionRefusal | null>;
@@ -67,7 +67,7 @@ export function registerLabelAssertions(app: FastifyInstance, options: LabelAsse
   // unknown, so that readers warn about what it signed, and possibly no key
   // at all.
   app.get('/labels/assertion-keys', async () => ({
-    keys: options.vouchedCertificates().map((certificate) => ({ alg: 'ES256', publicKey: certificate.publicKey.export({ type: 'spki', format: 'pem' }).toString() })),
+    keys: (await options.vouchedCertificates()).map((certificate) => ({ alg: 'ES256', publicKey: certificate.publicKey.export({ type: 'spki', format: 'pem' }).toString() })),
   }));
 
   app.post('/labels/assertion-signature', async (request, reply) => {

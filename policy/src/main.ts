@@ -62,6 +62,14 @@ if (statusMaxAgeHours !== '' && !(Number(statusMaxAgeHours) > 0)) {
   throw new Error('BINDING_STATUS_MAX_AGE_HOURS must be a positive number of hours, or empty for no maximum age');
 }
 
+// The status of a certificate is also fetched from the distribution points
+// and the OCSP responders it names, unless BINDING_STATUS_FETCH is false, for
+// a deployment that cannot reach them or will not. Unset or empty, it is.
+const statusFetch = process.env.BINDING_STATUS_FETCH || 'true';
+if (statusFetch !== 'true' && statusFetch !== 'false') {
+  throw new Error('BINDING_STATUS_FETCH must be true or false');
+}
+
 // The service signs document label bindings and bound labels with the label
 // authority's two keys, which a PKCS#11 token keeps with their certificates,
 // never a setting (ADR 0012, ADR 0013). Without the token's library, or the
@@ -86,6 +94,7 @@ if (pkcs11Module !== '' && signatureSecret !== '') {
     revocationLists: decodedPem(process.env.BINDING_REVOCATION_LISTS ?? ''),
     previousCertificates: decodedPem(process.env.BINDING_PREVIOUS_CERTIFICATES ?? ''),
     statusMaxAgeMs: statusMaxAgeHours === '' ? null : Number(statusMaxAgeHours) * 60 * 60 * 1000,
+    fetchStatuses: statusFetch === 'true',
   };
 }
 
