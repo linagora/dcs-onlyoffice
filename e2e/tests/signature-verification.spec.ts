@@ -2,7 +2,7 @@ import { randomBytes } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
 import type { Page } from '@playwright/test';
 import JSZip from 'jszip';
-import { bindingCertificate, documentLogEntries, newBindingKey, storeDocument, withPolicySettings } from './support/deployment.ts';
+import { bindingCertificate, documentLogEntries, newBindingKey, storeDocument, withPolicySettings, withUnreachableToken } from './support/deployment.ts';
 import { openDocument, openNewDocument } from './support/documents.ts';
 import { BINDING_NAMESPACE, DOCX_TYPE, inspectDocx } from './support/docx.ts';
 import { expect, test } from './support/fixtures.ts';
@@ -19,7 +19,7 @@ import {
   staleDemoRevocationList,
   verifyBindingSignature,
 } from './support/signature.ts';
-import { uploadedDocumentId } from './support/uploads.ts';
+import { upload, uploadedDocumentId } from './support/uploads.ts';
 
 const DIFFUSION_RESTREINTE = 'DIFFUSION RESTREINTE';
 const SPECIAL_FRANCE = 'DIFFUSION RESTREINTE – SPÉCIAL FRANCE';
@@ -150,6 +150,31 @@ test('a file stored before signing existed is logged as unsigned, opens, and is 
   const saved = await forceSavedDocx(page, documentId, (docx) => docx.bindings[0]?.signed === true);
   const parts = saved.bindableParts.length;
   expect(await verifyBindingSignature(await storedFile(page, documentId), demoAuthorityCertificate())).toEqual({ status: 0, manifest: `${parts}/${parts}` });
+});
+
+test('a save that the token cannot sign is stored with a binding that references every part, unsigned, the failure logged, and the next save is signed', async ({ page }) => {
+  const documentId = await uploadedSignedDocument(page);
+  await openDocument(page, documentId);
+  await expect(pluginPanel(page).getByTestId('document-label-marking')).toHaveText(DIFFUSION_RESTREINTE);
+
+  await withUnreachableToken(async () => {
+    const since = new Date();
+    // The panel writes the binding again, with its six parts.
+    await pluginPanel(page).getByLabel('Base label').selectOption({ label: SPECIAL_FRANCE });
+
+    const saved = await forceSavedDocx(page, documentId, (docx) => docx.baseLabel === SPECIAL_FRANCE_CODE && docx.bindings[0]?.signed === false);
+    expect([...(saved.bindings[0]?.references ?? [])].sort()).toEqual(saved.bindableParts.map((part) => `pack:///${encodeURI(part)}`).sort());
+    expect(documentLogEntries(since, 'The binding of a save could not be signed', documentId)).not.toEqual([]);
+
+    // An upload is refused meanwhile, not stored unsigned: its uploader still
+    // has the file.
+    const home = await page.context().newPage();
+    expect(await upload(home, { name: 'Fictional exercise report.docx', mimeType: DOCX_TYPE, buffer: await readFile(TEMPLATE) }, { marking: DIFFUSION_RESTREINTE })).toBe(503);
+    await home.close();
+  });
+
+  await pluginPanel(page).getByLabel('Base label').selectOption({ label: DIFFUSION_RESTREINTE });
+  await forceSavedDocx(page, documentId, (docx) => docx.baseLabel === DIFFUSION_RESTREINTE_CODE && docx.bindings[0]?.signed === true);
 });
 
 // Anyone able to edit a document can write its binding and have a save

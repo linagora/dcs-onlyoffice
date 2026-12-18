@@ -30,8 +30,12 @@ interface SignedPart extends WrittenPart {
   signatureValue: string;
 }
 
+// What the policy service answers when asked to sign a package's binding:
+// the binding signed, none for a package without labels, or, when its token
+// could not sign, the binding written again unsigned, with why.
 interface SignatureAnswer {
   signed: SignedPart | null;
+  unsigned: { binding: WrittenPart; reason: string } | null;
   // The other parts the policy service wrote, such as the custom properties
   // that hold the sensitivity label (ADR 0005).
   parts: WrittenPart[];
@@ -125,9 +129,12 @@ export interface UploadRefusal {
 // serves a stored file. The policy service first computes the document label
 // again from the labels in clear, and replaces a different one, which the
 // portal logs. A save whose binding cannot be signed is stored unsigned, and
-// the failure logged: a save is never lost. An uploaded file, which the
-// policy service prepares first, is refused instead: its uploader still has
-// it.
+// the failure logged: a save is never lost. Its binding is the one that the
+// policy service wrote all the same, unsigned, when its token could not sign,
+// and the one the save held otherwise: when the policy service could not be
+// reached, or refused to sign, as it does labels in clear that name no valid
+// label. An uploaded file, which the policy service prepares first, is
+// refused instead: its uploader still has it.
 export class BindingSignatures {
   #policyUrl: string;
   #secret: string;
@@ -156,7 +163,7 @@ export class BindingSignatures {
   // the label the stored file's binding holds while it stays the same.
   async signed(file: Uint8Array, document: DocumentRef, stored: Uint8Array | null): Promise<SignedFile> {
     const headers = stored === null ? {} : await this.#storedFileHeaders(stored, document.id);
-    return (await this.#signedOrNull(file, document, headers, 'The binding of a save could not be signed')) ?? { content: file, signatureValue: null };
+    return (await this.#withWrittenBinding(file, document, headers, 'The binding of a save could not be signed')) ?? { content: file, signatureValue: null };
   }
 
   // The label an uploaded file carries, where it comes from, and whether its
@@ -209,16 +216,19 @@ export class BindingSignatures {
   // A prepared upload with its binding signed; null when the policy service
   // could not sign it.
   async signedUpload(prepared: PreparedUpload, documentId: string): Promise<SignedFile | null> {
-    return this.#signedOrNull(prepared.file, { id: documentId, format: prepared.format }, {}, 'The binding of an upload could not be signed');
+    const written = await this.#withWrittenBinding(prepared.file, { id: documentId, format: prepared.format }, {}, 'The binding of an upload could not be signed');
+    return written === null || written.signatureValue === null ? null : written;
   }
 
-  // The file with the parts the policy service wrote, its signed binding
-  // among them, signed for the document; null when it signed none, the
-  // failure then logged.
-  async #signedOrNull(file: Uint8Array, document: DocumentRef, headers: Record<string, string>, failure: string): Promise<SignedFile | null> {
+  // Asks the policy service to write and sign the file's binding, and gives
+  // the file with the parts it wrote, its binding among them: signed for the
+  // document, or unsigned when its token could not sign, the failure then
+  // logged. Null when it wrote no binding, for a package without labels, or
+  // could not answer, the failure then logged.
+  async #withWrittenBinding(file: Uint8Array, document: DocumentRef, headers: Record<string, string>, failure: string): Promise<SignedFile | null> {
     let answer: SignatureAnswer;
     try {
-      answer = await this.#ask('/bindings/sign', file, document.format, readSignatureAnswer, { ...headers, [DOCUMENT_ID_HEADER]: document.id });
+      answer = await this.#ask('/bindings/sign', file, document.format, readSignatureAnswer, { ...headers, [DOCUMENT_ID_HEADER]: document.id }, readUnsignedAnswer);
     } catch (error: unknown) {
       this.#log.error({ documentId: document.id, err: error }, failure);
       return null;
@@ -226,14 +236,18 @@ export class BindingSignatures {
     if (answer.replacement !== null) {
       this.#log.warn({ documentId: document.id, ...answer.replacement }, 'Document label replaced at save');
     }
-    if (answer.signed === null) {
+    if (answer.unsigned !== null) {
+      this.#log.error({ documentId: document.id, err: new Error(`The policy service answered ${SIGNER_UNAVAILABLE}: ${answer.unsigned.reason}`) }, failure);
+    }
+    const binding = answer.signed ?? answer.unsigned?.binding ?? null;
+    if (binding === null) {
       return null;
     }
     const zip = await JSZip.loadAsync(file);
-    for (const written of [...answer.parts, answer.signed]) {
+    for (const written of [...answer.parts, binding]) {
       zip.file(written.part, written.xml);
     }
-    return { content: await zip.generateAsync({ type: 'uint8array', compression: 'DEFLATE' }), signatureValue: answer.signed.signatureValue };
+    return { content: await zip.generateAsync({ type: 'uint8array', compression: 'DEFLATE' }), signatureValue: answer.signed?.signatureValue ?? null };
   }
 
   // Checks a stored file being served, aside: it is served all the same. A
@@ -345,10 +359,20 @@ export class BindingSignatures {
     return { [STORED_DOCUMENT_LABEL_HEADER]: encoded };
   }
 
-  async #ask<T>(route: string, file: Uint8Array, format: DocumentFormat, read: (body: unknown) => T | null, headers: Record<string, string> = {}): Promise<T> {
+  // The policy service's answer to a route, as `read` reads it, or, for an
+  // answer that says it failed, as `readFailure` does; it throws on any
+  // answer they cannot read.
+  async #ask<T>(
+    route: string,
+    file: Uint8Array,
+    format: DocumentFormat,
+    read: (body: unknown) => T | null,
+    headers: Record<string, string> = {},
+    readFailure: (status: number, body: unknown) => T | null = () => null,
+  ): Promise<T> {
     const response = await this.#post(route, file, format, headers);
     const body: unknown = await response.json();
-    const answer = response.ok ? read(body) : null;
+    const answer = response.ok ? read(body) : readFailure(response.status, body);
     if (answer === null) {
       const reason = typeof body === 'object' && body !== null && 'error' in body && typeof body.error === 'string' ? body.error : 'an unexpected answer';
       throw new Error(`The policy service answered ${response.status}: ${reason}`);
@@ -406,17 +430,46 @@ function readCertificateName(value: unknown): CertificateName | null {
 }
 
 function readSignatureAnswer(body: unknown): SignatureAnswer | null {
-  if (typeof body !== 'object' || body === null || !('signed' in body) || !('parts' in body) || !('replacement' in body)) {
+  if (typeof body !== 'object' || body === null || !('signed' in body)) {
     return null;
   }
-  const { signed, parts, replacement } = body;
+  const { signed } = body;
   const written = writtenPartOf(signed);
   const signatureValue: unknown = typeof signed === 'object' && signed !== null && 'signatureValue' in signed ? signed.signatureValue : null;
   const signedPart = written === null || typeof signatureValue !== 'string' ? null : { ...written, signatureValue };
-  if (!Array.isArray(parts)) {
+  const others = readOtherParts(body);
+  if ((signed !== null && signedPart === null) || others === null) {
     return null;
   }
+  return { signed: signedPart, unsigned: null, ...others };
+}
+
+// The status of the policy service's answer when its token could not sign.
+const SIGNER_UNAVAILABLE = 503;
+
+// The policy service's answer when its token could not sign: the binding
+// written again unsigned, and why; null for any other failure.
+function readUnsignedAnswer(status: number, body: unknown): SignatureAnswer | null {
+  if (status !== SIGNER_UNAVAILABLE || typeof body !== 'object' || body === null || !('unsigned' in body) || !('error' in body) || typeof body.error !== 'string') {
+    return null;
+  }
+  const binding = writtenPartOf(body.unsigned);
+  const others = readOtherParts(body);
+  if (binding === null || others === null) {
+    return null;
+  }
+  return { signed: null, unsigned: { binding, reason: body.error }, ...others };
+}
+
+// The parts other than the binding that a signing answer gives, and the label
+// it replaced; null when they do not read as such.
+function readOtherParts(body: object): Pick<SignatureAnswer, 'parts' | 'replacement'> | null {
+  if (!('parts' in body) || !('replacement' in body) || !Array.isArray(body.parts)) {
+    return null;
+  }
+  const { parts, replacement } = body;
   const writtenParts: WrittenPart[] = [];
+  // SAFETY: Array.isArray found an array; its elements are read as unknown.
   for (const part of parts as unknown[]) {
     const written = writtenPartOf(part);
     if (written === null) {
@@ -433,10 +486,10 @@ function readSignatureAnswer(body: unknown): SignatureAnswer | null {
     typeof replacement.after === 'string'
       ? { before: replacement.before, after: replacement.after }
       : null;
-  if ((signed !== null && signedPart === null) || (replacement !== null && replaced === null)) {
+  if (replacement !== null && replaced === null) {
     return null;
   }
-  return { signed: signedPart, parts: writtenParts, replacement: replaced };
+  return { parts: writtenParts, replacement: replaced };
 }
 
 function writtenPartOf(value: unknown): WrittenPart | null {

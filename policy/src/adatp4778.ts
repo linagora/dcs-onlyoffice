@@ -11,8 +11,9 @@ export const DOCUMENT_BINDING_ID = 'mb-document';
 
 // Parts a DOCX or an XLSX saved by ONLYOFFICE always contains among those of
 // ADatP-4778.2 Tables 12 and 13, which the binding the panel writes
-// references. Signing a binding references the parts the package holds
-// instead; a binding that could not be signed keeps these.
+// references. The label authority's binding references the parts the package
+// holds instead, signed or, when its token cannot sign, unsigned; a save
+// stored without the label authority keeps the panel's.
 export const DEFAULT_DOCUMENT_PARTS: Readonly<Record<PackageKind, readonly string[]>> = {
   'text-document': ['word/document.xml', 'word/styles.xml', 'word/footnotes.xml', 'word/endnotes.xml', 'docProps/core.xml', 'docProps/app.xml'],
   workbook: ['xl/workbook.xml', 'xl/styles.xml', 'xl/sharedStrings.xml', 'xl/worksheets/sheet1.xml', 'docProps/core.xml', 'docProps/app.xml'],
