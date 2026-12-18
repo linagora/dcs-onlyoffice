@@ -37,6 +37,9 @@ import { registerSealedCopies } from './sealed-copies.ts';
 import { type ReadLabel, registerUploads } from './uploads.ts';
 
 const DEFAULT_PORTION_LOCK_LEASE_MS = 5 * 60 * 1000;
+// How often the certificate statuses fetched are checked for those due to be
+// fetched again.
+const STATUS_REFRESH_INTERVAL_MS = 5 * 60 * 1000;
 
 export interface PolicyServerOptions {
   spifDirectory: string;
@@ -54,7 +57,9 @@ export interface PolicyServerOptions {
   // trusted. The previous certificates of the key that signs bound labels,
   // as PEM, one after the other, still check the bound labels they signed.
   // A revocation list is trusted up to its next update, and up to
-  // `statusMaxAgeMs` after it was issued when given.
+  // `statusMaxAgeMs` after it was issued when given. Unless `fetchStatuses`
+  // is false, the status of a certificate is also fetched from the
+  // distribution points and the OCSP responders it names.
   bindingSignature?: {
     signer: KeySigner;
     boundLabelSigner: KeySigner;
@@ -64,6 +69,7 @@ export interface PolicyServerOptions {
     revocationLists?: string;
     previousCertificates?: string;
     statusMaxAgeMs?: number | null;
+    fetchStatuses?: boolean;
   };
   // The algorithm setting, as JSON, which narrows the algorithms that sign
   // bindings and those accepted in them; without it, Version 2's tables
@@ -544,7 +550,7 @@ export async function buildPolicyServer(options: PolicyServerOptions): Promise<F
       const code = labelCode(base.policy, result.label);
       return { ok: true, code, labelXml: originatorLabelXml(base.policy, result.label, labelAuthority, storedDates(storedLabelXml, code)) };
     };
-    const { trust, bindingChain, previous, vouchedBoundLabelCertificates, unknownStatuses } = labelAuthorityTrust(
+    const { trust, bindingChain, previous, vouchedBoundLabelCertificates, unknownStatuses, refreshStatuses } = await labelAuthorityTrust(
       {
         binding: bindingSignature.signer.certificate,
         boundLabel: bindingSignature.boundLabelSigner.certificate,
@@ -555,9 +561,26 @@ export async function buildPolicyServer(options: PolicyServerOptions): Promise<F
         revocationLists: bindingSignature.revocationLists ?? '',
         previousCertificates: bindingSignature.previousCertificates ?? '',
         statusMaxAgeMs: bindingSignature.statusMaxAgeMs ?? null,
+        fetchStatuses: bindingSignature.fetchStatuses ?? true,
       },
       now,
+      ({ address, reason, error }) => {
+        app.log.warn({ source: address, reason, err: error }, 'Certificate status could not be fetched');
+      },
     );
+    // The statuses fetched stay fresh while their sources answer, whether
+    // or not a verification asks for them meanwhile.
+    if (refreshStatuses !== null) {
+      const refresher = setInterval(() => {
+        refreshStatuses().catch((error: unknown) => {
+          app.log.warn({ err: error }, 'The certificate statuses could not be fetched again');
+        });
+      }, STATUS_REFRESH_INTERVAL_MS);
+      refresher.unref();
+      app.addHook('onClose', () => {
+        clearInterval(refresher);
+      });
+    }
     // The service starts without the status of its own certificates, which
     // may come back: its signatures read as not verified meanwhile.
     for (const { key, certificate, reason } of unknownStatuses) {

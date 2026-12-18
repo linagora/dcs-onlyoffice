@@ -349,13 +349,13 @@ export interface BindableParts {
 // for it. Only a package that matches its signature is then checked for trust
 // in its signing certificate, at the signing time its properties give. A
 // package that no longer matches reads as altered, whoever signed it.
-export function verifyDocumentBinding(
+export async function verifyDocumentBinding(
   bindingXml: string,
   parts: ReadonlyMap<string, Uint8Array>,
   bindable: BindableParts,
   trust: BindingTrust,
   served: ServedDocument,
-): BindingVerification {
+): Promise<BindingVerification> {
   const parsed = parseXml(bindingXml);
   if (!parsed.ok) {
     return bindingAltered('The binding is not well-formed XML');
@@ -422,7 +422,7 @@ export function verifyDocumentBinding(
   if (served.latestSignature !== null && signatureValueOf(signature) !== served.latestSignature) {
     return bindingAltered('Not the latest signed version');
   }
-  const distrust = trust.certificates.distrustOf(
+  const distrust = await trust.certificates.distrustOf(
     certificate,
     carried.filter((other) => other !== certificate),
     signingTimeOf(properties),
