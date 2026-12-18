@@ -1,5 +1,5 @@
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
-import { renderMessagePage } from '../pages.ts';
+import { acceptsPage, renderMessagePage } from '../pages.ts';
 import type { OidcClient } from './oidc.ts';
 import type { Session, SessionStore } from './sessions.ts';
 
@@ -102,7 +102,9 @@ export function requireSession(request: FastifyRequest): Session {
 }
 
 async function rejectAnonymous(request: FastifyRequest, reply: FastifyReply): Promise<FastifyReply> {
-  const wantsPage = request.method === 'GET' && (request.headers.accept ?? '').includes('text/html');
+  // A page that a browser navigates to leads to the sign-in; any other call
+  // is refused.
+  const wantsPage = request.method === 'GET' && acceptsPage(request);
   if (wantsPage) {
     return reply.redirect(`/auth/login?returnTo=${encodeURIComponent(request.url)}`, 303);
   }

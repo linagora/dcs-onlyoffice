@@ -1,3 +1,4 @@
+import type { FastifyReply, FastifyRequest } from 'fastify';
 import { isAdministrator } from './auth/administrators.ts';
 import type { UserIdentity } from './auth/sessions.ts';
 import type { DocumentDecision, Marking } from './document-access.ts';
@@ -436,6 +437,17 @@ export function renderMessagePage(title: string, message: string): string {
   <p><a href="/">Back to the portal</a></p>
 </main>`,
   );
+}
+
+// A page that says one thing, answered with that status.
+export function sendMessagePage(reply: FastifyReply, status: number, title: string, message: string): FastifyReply {
+  return reply.code(status).type('text/html; charset=utf-8').send(renderMessagePage(title, message));
+}
+
+// Whether a request comes from a browser that shows pages, rather than from
+// a script, which reads JSON.
+export function acceptsPage(request: FastifyRequest): boolean {
+  return (request.headers.accept ?? '').includes('text/html');
 }
 
 // A workbook's page shows its screen marking above and below the editor,
