@@ -184,11 +184,14 @@ export async function signedByAnotherTool(docx: Uint8Array): Promise<Buffer> {
       ['req', '-x509', '-newkey', 'ec', '-pkeyopt', 'ec_paramgen_curve:P-384', '-nodes', '-keyout', 'key.pem', '-out', 'certificate.pem', '-subj', '/CN=Fictional other tool', '-days', '1'],
       { cwd: directory, stdio: 'ignore' },
     );
+    // xmlsec1 1.3 signs with the key given only once told to search keys
+    // laxly; 1.2 does so always, and knows no --lax-key-search.
+    const laxKeySearch = isXmlsec12() ? [] : ['--lax-key-search'];
     const result = spawnSync(
       'xmlsec1',
       [
         '--sign',
-        '--lax-key-search',
+        ...laxKeySearch,
         '--privkey-pem',
         `${path.join(directory, 'key.pem')},${path.join(directory, 'certificate.pem')}`,
         '--id-attr:Id',
@@ -212,6 +215,12 @@ export async function signedByAnotherTool(docx: Uint8Array): Promise<Buffer> {
   }
 }
 
+// Whether the xmlsec1 at hand is of the 1.2 series, as the CI's is, whose
+// options differ from those of 1.3.
+function isXmlsec12(): boolean {
+  return /xmlsec1 1\.2\./.test(execFileSync('xmlsec1', ['--version'], { encoding: 'utf8' }));
+}
+
 // Verifies the signature of a DOCX package's document label binding with
 // xmlsec1, the independent verifier, against a certificate: xmlsec1 exits
 // with 0 when the signature and the references of its SignedInfo hold, and
@@ -229,7 +238,7 @@ export async function verifyBindingSignature(docx: Buffer, certificate: string):
     await writeFile(path.join(directory, 'certificate.pem'), certificate);
     // xmlsec1 1.3 prints its Manifest report only when verbose; 1.2 always
     // does, and knows no --verbose.
-    const verbose = /xmlsec1 1\.2\./.test(execFileSync('xmlsec1', ['--version'], { encoding: 'utf8' })) ? [] : ['--verbose'];
+    const verbose = isXmlsec12() ? [] : ['--verbose'];
     const result = spawnSync(
       'xmlsec1',
       [

@@ -47,7 +47,7 @@ export async function verifyWithXmlsec(
     await writeFile(path.join(directory, 'certificate.pem'), certificate);
     // xmlsec1 1.3 prints its Manifest report only when verbose; 1.2 always
     // does, and knows no --verbose.
-    const verbose = /xmlsec1 1\.2\./.test(execFileSync('xmlsec1', ['--version'], { encoding: 'utf8' })) ? [] : ['--verbose'];
+    const verbose = isXmlsec12() ? [] : ['--verbose'];
     const result = spawnSync(
       'xmlsec1',
       [
@@ -82,11 +82,14 @@ export async function signedWithXmlsec(docx: Uint8Array, template: string, key: 
     await writeFile(path.join(directory, 'template.xml'), template);
     await writeFile(path.join(directory, 'key.pem'), key.privateKey);
     await writeFile(path.join(directory, 'certificate.pem'), key.certificate);
+    // xmlsec1 1.3 signs with the key given only once told to search keys
+    // laxly; 1.2 does so always, and knows no --lax-key-search.
+    const laxKeySearch = isXmlsec12() ? [] : ['--lax-key-search'];
     const result = spawnSync(
       'xmlsec1',
       [
         '--sign',
-        '--lax-key-search',
+        ...laxKeySearch,
         '--privkey-pem',
         `${path.join(directory, 'key.pem')},${path.join(directory, 'certificate.pem')}`,
         ...ID_ATTRIBUTES,
@@ -106,6 +109,12 @@ export async function signedWithXmlsec(docx: Uint8Array, template: string, key: 
   } finally {
     await rm(directory, { recursive: true, force: true });
   }
+}
+
+// Whether the xmlsec1 at hand is of the 1.2 series, as the CI's is, whose
+// options differ from those of 1.3.
+function isXmlsec12(): boolean {
+  return /xmlsec1 1\.2\./.test(execFileSync('xmlsec1', ['--version'], { encoding: 'utf8' }));
 }
 
 // The pack:/// addresses that a binding's references name, in its Manifests
