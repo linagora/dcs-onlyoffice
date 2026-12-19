@@ -1,8 +1,8 @@
 import { createHash, randomBytes, verify } from 'node:crypto';
 import pkcs11js from 'pkcs11js';
-import type { Handle } from 'pkcs11js';
-import { type SigningHash, signingCurveOf } from './curves.ts';
-import { certificateLabelled, closeSession, loaded, loggedIn, objectLabelled, slotOf, type TokenSettings } from './token.ts';
+import { ecCurveOf, type SigningHash } from './curves.ts';
+import { HeldKey } from './held-key.ts';
+import type { TokenSettings } from './token.ts';
 
 // A key, with the certificate, as PEM, that says whose key it is. It signs
 // with ECDSA over the digest of what it is given that its key's curve pairs
@@ -23,35 +23,19 @@ export class SignerUnavailable extends Error {
 }
 
 // A key in a PKCS#11 token. It signs the digest that its key's curve pairs
-// with. Some tokens drop a session they keep idle: a signature that fails
-// opens a new session and tries once more. A token that cannot sign then,
-// out of reach, fails the signature with SignerUnavailable.
+// with. A token that cannot sign, out of reach even in a new session, fails
+// the signature with SignerUnavailable.
 class TokenKey implements KeySigner {
   readonly certificate: string;
-  readonly #pkcs11: pkcs11js.PKCS11;
-  readonly #settings: TokenSettings;
-  readonly #keyLabel: string;
+  readonly #key: HeldKey;
   readonly #hash: SigningHash;
-  #opened: { session: Handle; key: Handle } | null = null;
 
   constructor(settings: TokenSettings, keyLabel: string) {
-    this.#settings = settings;
-    this.#keyLabel = keyLabel;
-    this.#pkcs11 = loaded(settings.module);
-    let session: Handle;
+    this.#key = new HeldKey(settings, keyLabel);
     try {
-      ({ session } = this.#open());
-    } catch (error) {
-      const reason = error instanceof Error ? error.message : String(error);
-      throw new Error(`The ${settings.holder}'s token "${settings.tokenLabel}" could not be opened: ${reason}`, { cause: error });
-    }
-    try {
-      const found = certificateLabelled(this.#pkcs11, session, keyLabel);
-      if (found === null) {
-        throw new Error(`The ${settings.holder}'s token holds no certificate for the key "${keyLabel}": store it in the token beside the key, under the same label`);
-      }
-      this.certificate = found.certificate.toString();
-      const curve = signingCurveOf(found.certificate.publicKey);
+      const { certificate } = this.#key;
+      this.certificate = certificate.toString();
+      const curve = ecCurveOf(certificate.publicKey);
       if (curve === null) {
         throw new Error(`The ${settings.holder} signs with EC P-256, P-384 or P-521 keys only`);
       }
@@ -59,11 +43,11 @@ class TokenKey implements KeySigner {
       // A key that its certificate does not match would sign what every
       // reader takes for altered.
       const probe = randomBytes(32);
-      if (!verify(this.#hash, probe, { key: found.certificate.publicKey, dsaEncoding: 'ieee-p1363' }, this.sign(probe))) {
+      if (!verify(this.#hash, probe, { key: certificate.publicKey, dsaEncoding: 'ieee-p1363' }, this.sign(probe))) {
         throw new Error(`The certificate the ${settings.holder}'s token keeps beside the key "${keyLabel}" is not that key's`);
       }
     } catch (error) {
-      this.#close();
+      this.#key.close();
       throw error;
     }
   }
@@ -71,51 +55,13 @@ class TokenKey implements KeySigner {
   sign(data: Uint8Array): Uint8Array {
     const digest = createHash(this.#hash).update(data).digest();
     try {
-      return this.#signed(digest);
-    } catch {
-      // The token may have dropped the session.
-      this.#close();
-    }
-    try {
-      return this.#signed(digest);
+      // The token signs the digest: CKM_ECDSA gives r and s concatenated.
+      return this.#key.use((pkcs11, session, key) => {
+        pkcs11.C_SignInit(session, { mechanism: pkcs11js.CKM_ECDSA }, key);
+        return pkcs11.C_Sign(session, digest, Buffer.alloc(132));
+      });
     } catch (error) {
-      this.#close();
-      const reason = error instanceof Error ? error.message : String(error);
-      throw new SignerUnavailable(`The ${this.#settings.holder}'s token "${this.#settings.tokenLabel}" could not sign with the key "${this.#keyLabel}": ${reason}`, { cause: error });
-    }
-  }
-
-  // The token signs the digest: CKM_ECDSA gives r and s concatenated.
-  #signed(digest: Buffer): Uint8Array {
-    const { session, key } = this.#opened ?? this.#open();
-    this.#pkcs11.C_SignInit(session, { mechanism: pkcs11js.CKM_ECDSA }, key);
-    return this.#pkcs11.C_Sign(session, digest, Buffer.alloc(132));
-  }
-
-  #open(): { session: Handle; key: Handle } {
-    const { module, tokenLabel, pin } = this.#settings;
-    const slot = slotOf(this.#pkcs11, tokenLabel);
-    if (slot === null) {
-      throw new Error(`no token is labelled "${tokenLabel}" in ${module}`);
-    }
-    const session = loggedIn(this.#pkcs11, slot, pin, 0);
-    try {
-      const key = objectLabelled(this.#pkcs11, session, pkcs11js.CKO_PRIVATE_KEY, this.#keyLabel);
-      if (key === null) {
-        throw new Error(`it holds no private key labelled "${this.#keyLabel}"`);
-      }
-      this.#opened = { session, key };
-      return this.#opened;
-    } catch (error) {
-      closeSession(this.#pkcs11, session);
-      throw error;
-    }
-  }
-
-  #close(): void {
-    if (this.#opened !== null) {
-      closeSession(this.#pkcs11, this.#opened.session);
-      this.#opened = null;
+      throw new SignerUnavailable(this.#key.failureMessage('sign', error), { cause: error });
     }
   }
 }

@@ -1,5 +1,5 @@
 import { createHash, type X509Certificate } from 'node:crypto';
-import { signingCurveOf } from './curves.ts';
+import { ecCurveOf } from './curves.ts';
 import { certificateLabelled, type TokenSettings, withSession } from './token.ts';
 
 // A public key as a key set publishes it (RFC 7517): an EC key that verifies
@@ -23,7 +23,7 @@ export interface PublicKeySet {
 
 // The public key that a certificate certifies, as a key set publishes it.
 export function publicJwkOf(certificate: X509Certificate): PublicJwk {
-  const curve = signingCurveOf(certificate.publicKey);
+  const curve = ecCurveOf(certificate.publicKey);
   const { x, y } = certificate.publicKey.export({ format: 'jwk' });
   if (curve === null || x === undefined || y === undefined) {
     throw new Error('A key set publishes EC P-256, P-384 or P-521 keys only');

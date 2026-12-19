@@ -1,4 +1,4 @@
-export { type SigningCurve, type SigningHash, signingCurveOf } from './curves.ts';
+export { type EcCurve, ecCurveOf, type SigningHash } from './curves.ts';
 export { type PublicJwk, publicJwkOf, type PublicKeySet, publicKeySet } from './key-set.ts';
 export { type KeySigner, SignerUnavailable, tokenSigner } from './signer.ts';
 export {
