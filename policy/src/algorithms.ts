@@ -167,6 +167,12 @@ export function algorithmSettingFrom(json: string): AlgorithmSetting {
     }
     throw error;
   }
+  return algorithmSettingOf(given);
+}
+
+// The algorithm setting, already parsed, such as a mission profile's
+// settings hold it.
+export function algorithmSettingOf(given: unknown): AlgorithmSetting {
   checkFields(given, USES, 'The algorithm setting', 'a use the platform does not govern yet');
   return { bindingSignatures: bindingAlgorithmsFrom(readField(given, 'bindingSignatures')) };
 }

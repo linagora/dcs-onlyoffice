@@ -1,3 +1,5 @@
+import { type AlgorithmSetting, algorithmSettingOf } from '../algorithms.ts';
+import type { LabelRequest } from '../labels.ts';
 import { ProfileError } from './errors.ts';
 
 // The settings of a mission profile, as its mission authority writes them in
@@ -81,12 +83,25 @@ export interface ParticipantSettings {
   keyAccessGroups: KeyAccessGroup[];
 }
 
+export type LabelSyntax = 'xml' | 'json';
+
+export type KeyAccessMode = 'any-of' | 'all-of';
+
 export interface ProfileSettings {
   mission: MissionDefinition;
   policies: PolicyDesignation[];
   issuers: IdentityIssuer[];
   securityOfficers: SecurityOfficer[];
   participants: ParticipantSettings[];
+  labelSyntax: LabelSyntax;
+  // As the policy service's algorithm setting gives them.
+  algorithms: AlgorithmSetting;
+  keyAccessMode: KeyAccessMode;
+  journal: { required: boolean };
+  // The mission's authentication levels, as `acr` values, the weakest first.
+  authenticationLevels: string[];
+  // The profile's own label, under the national policy.
+  label: LabelRequest;
 }
 
 export function readProfileSettings(value: unknown): ProfileSettings {
@@ -142,6 +157,40 @@ function readFields(value: unknown): ProfileSettings {
       return { issuer: url(given, where, 'issuer', ['https:']), subject: text(given, where, 'subject') };
     }),
     participants: nonEmpty(list(member(value, 'settings', 'participants'), 'participants'), 'participants').map((participant, index) => readParticipant(participant, `participants[${index}]`)),
+    labelSyntax: oneOf(record(value, 'settings'), 'settings', 'labelSyntax', ['xml', 'json']),
+    algorithms: readAlgorithms(member(value, 'settings', 'algorithms')),
+    keyAccessMode: oneOf(record(value, 'settings'), 'settings', 'keyAccessMode', ['any-of', 'all-of']),
+    journal: { required: boolean(record(member(value, 'settings', 'journal'), 'journal'), 'journal', 'required') },
+    authenticationLevels: list(member(value, 'settings', 'authenticationLevels'), 'authenticationLevels').map((level, index) => {
+      if (typeof level !== 'string' || level.trim() === '') {
+        throw new ProfileError(`authenticationLevels[${index}] must be a text`);
+      }
+      return level;
+    }),
+    label: readLabel(member(value, 'settings', 'label')),
+  };
+}
+
+function readAlgorithms(value: unknown): AlgorithmSetting {
+  try {
+    return algorithmSettingOf(record(value, 'algorithms'));
+  } catch (error: unknown) {
+    if (error instanceof ProfileError) {
+      throw error;
+    }
+    throw new ProfileError(error instanceof Error ? error.message : String(error), { cause: error });
+  }
+}
+
+function readLabel(value: unknown): LabelRequest {
+  const label = record(value, 'label');
+  return {
+    classification: text(label, 'label', 'classification'),
+    categories: list(member(label, 'label', 'categories'), 'label.categories').map((category, index) => {
+      const where = `label.categories[${index}]`;
+      const given = record(category, where);
+      return { tagSet: text(given, where, 'tagSet'), values: nonEmpty(texts(given, where, 'values'), `${where}.values`) };
+    }),
   };
 }
 

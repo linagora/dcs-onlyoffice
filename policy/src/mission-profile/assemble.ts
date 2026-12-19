@@ -1,4 +1,8 @@
-import { DOMImplementation, type Element, XMLSerializer } from '@xmldom/xmldom';
+import { DOMImplementation, DOMParser, type Element, XMLSerializer } from '@xmldom/xmldom';
+import { serializeOriginatorLabel } from '../adatp4774.ts';
+import { validateLabel } from '../labels.ts';
+import type { SecurityPolicy } from '../spif/model.ts';
+import { ProfileError } from './errors.ts';
 import { CLAIM_ROLES, type ProfileSettings } from './settings.ts';
 
 // Assembles the unsigned mission profile that its settings describe
@@ -9,8 +13,18 @@ export const PROFILE_NAMESPACE = 'urn:linagora:dcs:mission-profile:1';
 export const PROFILE_ID = 'profile';
 
 // `anchors` gives each trust anchor file the settings name as the DER of the
-// certificates it holds, base64-encoded.
-export function assembleProfile(settings: ProfileSettings, anchors: ReadonlyMap<string, readonly string[]>): string {
+// certificates it holds, base64-encoded. The profile's own label is under the
+// national policy, created now and to be reviewed when the mission ends.
+export function assembleProfile(settings: ProfileSettings, anchors: ReadonlyMap<string, readonly string[]>, national: SecurityPolicy, now: Date): string {
+  const validation = validateLabel(national, settings.label);
+  if (!validation.valid) {
+    throw new ProfileError(`The profile's label is not a label of ${national.name}: ${validation.errors.join('; ')}`);
+  }
+  const labelXml = serializeOriginatorLabel(national, validation.label, {
+    creationDateTime: now,
+    reviewDateTime: new Date(settings.mission.validity.notAfter),
+    originator: null,
+  });
   const document = new DOMImplementation().createDocument(PROFILE_NAMESPACE, 'MissionProfile', null);
   const root = document.documentElement;
   if (root === null) {
@@ -87,5 +101,28 @@ export function assembleProfile(settings: ProfileSettings, anchors: ReadonlyMap<
       }
     }
   }
+
+  profile.appendChild(element('LabelSyntax', {}, settings.labelSyntax));
+  const bindings = settings.algorithms.bindingSignatures;
+  const bindingSignatures = profile.appendChild(element('Algorithms')).appendChild(element('BindingSignatures'));
+  bindingSignatures.appendChild(element('SignWith', { signature: bindings.signWith.signature, digest: bindings.signWith.digest }));
+  const accept = bindingSignatures.appendChild(element('Accept'));
+  for (const signature of bindings.accept.signatures) {
+    accept.appendChild(element('Signature', {}, signature));
+  }
+  for (const digest of bindings.accept.digests) {
+    accept.appendChild(element('Digest', {}, digest));
+  }
+  profile.appendChild(element('KeyAccessMode', {}, settings.keyAccessMode));
+  profile.appendChild(element('Journal', { required: String(settings.journal.required) }));
+  const levels = profile.appendChild(element('AuthenticationLevels'));
+  for (const level of settings.authenticationLevels) {
+    levels.appendChild(element('Level', {}, level));
+  }
+  const label = new DOMParser().parseFromString(labelXml, 'application/xml').documentElement;
+  if (label === null) {
+    throw new Error("The profile's label could not be read back");
+  }
+  profile.appendChild(element('Label')).appendChild(document.importNode(label, true));
   return `<?xml version="1.0" encoding="UTF-8"?>\n${new XMLSerializer().serializeToString(document)}\n`;
 }

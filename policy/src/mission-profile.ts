@@ -28,7 +28,7 @@ async function assemble(args: string[]): Promise<void> {
   const anchors = new Map(
     await Promise.all(anchorFiles.map(async (file) => [file, trustAnchorsDer(await readFile(path.resolve(path.dirname(settingsFile), file), 'utf8'), file)] as const)),
   );
-  await writeFile(values.out, assembleProfile(settings, anchors));
+  await writeFile(values.out, assembleProfile(settings, anchors, national.policy, new Date()));
 }
 
 // The certificate authorities' certificates a file holds, each as DER in

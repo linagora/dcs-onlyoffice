@@ -14,6 +14,7 @@ const FIXTURES = path.join(import.meta.dirname, 'fixtures', 'missions');
 const NATIONAL_SPIF = path.join(FIXTURES, 'national.spif.xml');
 const ALLIANCE_SPIF = path.join(FIXTURES, 'alliance.spif.xml');
 const PROFILE_NAMESPACE = 'urn:linagora:dcs:mission-profile:1';
+const ADATP_4774_NAMESPACE = 'urn:nato:stanag:4774:confidentialitymetadatalabel:1:0';
 
 // The fictional policies, as their authorities publish them: OID, version,
 // and the SHA-256 digest of the file, which `shasum -a 256` gives.
@@ -80,6 +81,12 @@ function settings(): Record<string, unknown> {
         keyAccessGroups: [{ id: 'xde-national', authority: 'Fictional Germany', kas: [{ url: 'https://kas.xde.fictional.test/kas', keyFingerprints: [XDE_KAS_KEY] }] }],
       },
     ],
+    labelSyntax: 'json',
+    algorithms: { bindingSignatures: { signWith: { signature: 'ecdsa-sha384', digest: 'sha384' }, accept: { signatures: ['ecdsa-sha384', 'ecdsa-sha512'], digests: ['sha384'] } } },
+    keyAccessMode: 'any-of',
+    journal: { required: true },
+    authenticationLevels: ['urn:fictional:acr:password', 'urn:fictional:acr:smartcard'],
+    label: { classification: 'RESTRICTED', categories: [{ tagSet: 'Context', values: ['NORTHWIND 26'] }] },
   };
 }
 
@@ -268,6 +275,54 @@ describe('the mission profile tool', () => {
         },
       ],
     );
+  });
+
+  it('names the label syntax, the algorithms, the key access mode, the journal rules, the authentication levels and its own label', async () => {
+    const { run: result, profile } = await assembled(settings());
+
+    assert.equal(result.code, 0, result.stderr);
+    assert.ok(profile !== null);
+    assert.equal(only(profile, 'LabelSyntax').textContent, 'json');
+    const bindings = only(only(profile, 'Algorithms'), 'BindingSignatures');
+    const signWith = only(bindings, 'SignWith');
+    assert.deepEqual([signWith.getAttribute('signature'), signWith.getAttribute('digest')], ['ecdsa-sha384', 'sha384']);
+    const accept = only(bindings, 'Accept');
+    assert.deepEqual(
+      [all(accept, 'Signature').map((name) => name.textContent), all(accept, 'Digest').map((name) => name.textContent)],
+      [['ecdsa-sha384', 'ecdsa-sha512'], ['sha384']],
+    );
+    assert.equal(only(profile, 'KeyAccessMode').textContent, 'any-of');
+    assert.equal(only(profile, 'Journal').getAttribute('required'), 'true');
+    assert.deepEqual(
+      all(only(profile, 'AuthenticationLevels'), 'Level').map((level) => level.textContent),
+      ['urn:fictional:acr:password', 'urn:fictional:acr:smartcard'],
+    );
+    const label = only(profile, 'Label');
+    const inLabel = (name: string): Element[] => Array.from(label.getElementsByTagNameNS(ADATP_4774_NAMESPACE, name));
+    assert.equal(inLabel('originatorConfidentialityLabel').length, 1);
+    assert.deepEqual(
+      inLabel('PolicyIdentifier').map((policy) => [policy.getAttribute('URI'), policy.textContent]),
+      [[`urn:oid:${NATIONAL.oid}`, 'DEMO-NATION']],
+    );
+    assert.deepEqual(
+      inLabel('Classification').map((classification) => classification.textContent),
+      ['RESTRICTED'],
+    );
+    assert.deepEqual(
+      inLabel('Category').map((category) => [category.getAttribute('TagName'), category.textContent]),
+      [['Context', 'NORTHWIND 26']],
+    );
+  });
+
+  it('refuses a label for the profile that the national policy does not define', async () => {
+    const unknownLabel = settings();
+    unknownLabel.label = { classification: 'TOP FICTIONAL', categories: [] };
+
+    const { run: result, profile } = await assembled(unknownLabel);
+
+    assert.notEqual(result.code, 0);
+    assert.equal(profile, null);
+    assert.match(result.stderr, /TOP FICTIONAL/);
   });
 
   it('refuses a context value that the national policy does not define', async () => {
