@@ -623,6 +623,62 @@ describe('the mission profile tool', () => {
     assert.doesNotMatch(result.stderr, /\n\s+at /);
   });
 
+  it('shows what a version changes from the one before, field by field', async () => {
+    assert.equal((await assembled(settings())).run.code, 0);
+    const before = path.join(work, 'version-1.xml');
+    await writeFile(before, await readFile(path.join(work, 'profile.xml')));
+    const next = settings();
+    const mission = next.mission as { version: number; validity: { notAfter: string }; release: { nations: string[] } }; // SAFETY: the settings' own shape
+    mission.version = 2;
+    mission.validity.notAfter = '2027-09-30T23:59:59Z';
+    mission.release.nations = ['XFR'];
+    const [xfr] = next.participants as { keyAccessGroups: { kas: { keyFingerprints: string[] }[] }[] }[]; // SAFETY: the settings' own shape
+    xfr?.keyAccessGroups[0]?.kas[1]?.keyFingerprints.push(XFR_KAS_NEXT_KEY);
+    assert.equal((await assembled(next)).run.code, 0);
+
+    const result = await profileTool(['diff', before, path.join(work, 'profile.xml')]);
+
+    assert.equal(result.code, 0, result.stderr);
+    const lines = result.stdout.split('\n');
+    for (const expected of [
+      '- Mission/@version: 1',
+      '+ Mission/@version: 2',
+      '- Mission/Validity/@notAfter: 2027-06-30T23:59:59Z',
+      '+ Mission/Validity/@notAfter: 2027-09-30T23:59:59Z',
+      '- Mission/Release/Nation: XDE',
+      `+ Participants/Participant[xfr]/KeyAccessGroups/KeyAccessGroup[xfr-national]/Kas[https://kas2.xfr.fictional.test/kas]/KeyFingerprint/@sha256: ${XFR_KAS_NEXT_KEY}`,
+    ]) {
+      assert.ok(lines.includes(expected), `the differences hold ${expected}:\n${result.stdout}`);
+    }
+    assert.equal(
+      lines.some((line) => line.includes('Mission/@id') || line.includes('Policies/')),
+      false,
+    );
+  });
+
+  // The authentication levels are ordered, the weakest first.
+  it('shows a change in the order of the authentication levels', async () => {
+    assert.equal((await assembled(settings())).run.code, 0);
+    const before = path.join(work, 'version-1.xml');
+    await writeFile(before, await readFile(path.join(work, 'profile.xml')));
+    const reordered = settings();
+    reordered.authenticationLevels = ['urn:fictional:acr:smartcard', 'urn:fictional:acr:password'];
+    assert.equal((await assembled(reordered)).run.code, 0);
+
+    const result = await profileTool(['diff', before, path.join(work, 'profile.xml')]);
+
+    assert.equal(result.code, 0, result.stderr);
+    const lines = result.stdout.split('\n');
+    for (const expected of [
+      '- AuthenticationLevels/Level[1]: urn:fictional:acr:password',
+      '+ AuthenticationLevels/Level[1]: urn:fictional:acr:smartcard',
+      '- AuthenticationLevels/Level[2]: urn:fictional:acr:smartcard',
+      '+ AuthenticationLevels/Level[2]: urn:fictional:acr:password',
+    ]) {
+      assert.ok(lines.includes(expected), `the differences hold ${expected}:\n${result.stdout}`);
+    }
+  });
+
   it('refuses a context value that the national policy does not define', async () => {
     const unknownContext = settings();
     Object.assign((unknownContext.mission as { context: object }).context, { value: 'ATLANTIC 99' }); // SAFETY: the settings' own shape

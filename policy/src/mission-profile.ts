@@ -7,6 +7,7 @@ import type { CertificateStatuses } from './certification-paths.ts';
 import { FetchedStatuses } from './fetched-statuses.ts';
 import { assembleProfile } from './mission-profile/assemble.ts';
 import { ProfileError } from './mission-profile/errors.ts';
+import { profileDifferences } from './mission-profile/listing.ts';
 import { checkMission, type DesignatedPolicy, designatedPolicies } from './mission-profile/policies.ts';
 import { readProfileSettings } from './mission-profile/settings.ts';
 import { type ProfileRole, signedProfile } from './mission-profile/signatures.ts';
@@ -23,6 +24,7 @@ const USAGE = [
   'Usage: node src/mission-profile.ts assemble <settings.json> --spif <file> [--spif <file>...] --out <profile.xml>',
   '       node src/mission-profile.ts sign|endorse <profile.xml> --key-label <label> [--chain <certificates.pem>] --out <signed.xml>',
   '       node src/mission-profile.ts verify <profile.xml> --mission-anchors <certificates.pem> --endorsing-anchors <certificates.pem> [--revocation-lists <lists.pem>] [--fetch-status]',
+  '       node src/mission-profile.ts diff <before.xml> <after.xml>',
 ].join('\n');
 
 async function assemble(args: string[]): Promise<void> {
@@ -167,6 +169,14 @@ async function main([command, ...args]: string[]): Promise<number> {
         return 0;
       case 'verify':
         return (await verify(args)) ? 0 : 1;
+      case 'diff': {
+        const [before, after] = args;
+        if (before === undefined || after === undefined) {
+          throw new ProfileError(USAGE);
+        }
+        process.stdout.write(`${profileDifferences(await readFile(before, 'utf8'), await readFile(after, 'utf8')).join('\n')}\n`);
+        return 0;
+      }
       default:
         process.stderr.write(`${USAGE}\n`);
         return 2;
