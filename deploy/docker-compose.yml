@@ -16,14 +16,19 @@ x-label-authority-token: &label-authority-token
 
 # The portal's token, which keeps the EC P-256 keys with which the portal
 # signs the assertions that authenticate it to the identity provider, and
-# their certificates: the key it signs with, and those it publishes beside.
-# SoftHSM's, in the portal-token volume, unless deploy/.env names another.
+# decrypts the ID tokens that a provider encrypts to it, and their
+# certificates: the key it signs with, and those it publishes beside; the key
+# it decrypts with, which it publishes, and those that still decrypt after a
+# change of key. SoftHSM's, in the portal-token volume, unless deploy/.env
+# names another.
 x-portal-token: &portal-token
   PKCS11_MODULE: ${PORTAL_PKCS11_MODULE:-/usr/lib/softhsm/libsofthsm2.so}
   PKCS11_TOKEN_LABEL: ${PORTAL_PKCS11_TOKEN_LABEL:-DCS portal}
   PKCS11_PIN: ${PORTAL_PKCS11_PIN:?set PORTAL_PKCS11_PIN in .env}
   CLIENT_ASSERTION_KEY_LABEL: ${CLIENT_ASSERTION_KEY_LABEL:-portal-client}
   CLIENT_ASSERTION_PUBLISHED_KEY_LABELS: ${CLIENT_ASSERTION_PUBLISHED_KEY_LABELS:-}
+  TOKEN_DECRYPTION_KEY_LABEL: ${TOKEN_DECRYPTION_KEY_LABEL:-portal-decryption}
+  TOKEN_DECRYPTION_PREVIOUS_KEY_LABELS: ${TOKEN_DECRYPTION_PREVIOUS_KEY_LABELS:-}
 
 services:
   onlyoffice:
@@ -207,10 +212,13 @@ services:
   # Readies the portal's token, then exits: the key with which the portal
   # signs the assertions that authenticate it to the identity provider, and
   # those it publishes beside, each with its certificate, the one
-  # CLIENT_ASSERTION_CERTIFICATE gives, else one the demo authority issues. It
-  # writes the certificates to its output, and the public key set of those
-  # keys to the public PKI volume, where the local IdP reads it at its start.
-  # Running it again changes nothing.
+  # CLIENT_ASSERTION_CERTIFICATE gives, else one the demo authority issues;
+  # and the key with which it decrypts the ID tokens that a provider encrypts
+  # to it, with the certificate that TOKEN_DECRYPTION_CERTIFICATE gives, else
+  # one the demo authority issues. It writes the certificates to its output,
+  # and the public key set that the portal publishes to the public PKI volume,
+  # where the local IdP reads it at its start. Running it again changes
+  # nothing, and it deletes no key.
   portal-token:
     build:
       context: ..
@@ -221,6 +229,7 @@ services:
       <<: *portal-token
       PKCS11_SO_PIN: ${PORTAL_PKCS11_SO_PIN:?set PORTAL_PKCS11_SO_PIN in .env}
       CLIENT_ASSERTION_CERTIFICATE: ${CLIENT_ASSERTION_CERTIFICATE:-}
+      TOKEN_DECRYPTION_CERTIFICATE: ${TOKEN_DECRYPTION_CERTIFICATE:-}
       BINDING_AUTHORITY_KEY: ${BINDING_AUTHORITY_KEY:-}
       BINDING_TRUST_ANCHORS: ${BINDING_TRUST_ANCHORS:-}
       PUBLIC_KEY_SET: /pki/public/portal/keys.json
@@ -375,7 +384,7 @@ services:
       DCS_OIDC_TOKEN_ENDPOINT_AUTH_METHOD: ${OIDC_TOKEN_ENDPOINT_AUTH_METHOD:-private_key_jwt}
       # The labels of the portal's published keys: a change of key restarts the
       # IdP, which reads their public key set at its start.
-      DCS_PORTAL_KEY_LABELS: ${CLIENT_ASSERTION_KEY_LABEL:-portal-client} ${CLIENT_ASSERTION_PUBLISHED_KEY_LABELS:-}
+      DCS_PORTAL_KEY_LABELS: ${CLIENT_ASSERTION_KEY_LABEL:-portal-client} ${CLIENT_ASSERTION_PUBLISHED_KEY_LABELS:-} ${TOKEN_DECRYPTION_KEY_LABEL:-portal-decryption}
       # The IdP releases the claims under the names the portal reads.
       DCS_OIDC_CLAIM_NAMES: ${OIDC_CLAIM_NAMES:-standard}
       DCS_PROVISIONER_CLIENT_SECRET: ${OPENTDF_PROVISIONER_CLIENT_SECRET:?set OPENTDF_PROVISIONER_CLIENT_SECRET in .env}

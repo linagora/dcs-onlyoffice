@@ -90,13 +90,15 @@ portal:
     # Empty: the cluster's default class.
     storageClassName: ""
   # The portal's token, which keeps the EC P-256 keys it signs its client
-  # assertions with, when oidc.tokenEndpointAuthMethod is private_key_jwt.
-  # With no module, SoftHSM's token, in a volume of its own, which an init
-  # container readies at each start: it generates the keys there, and keeps
-  # beside each the certificate CLIENT_ASSERTION_CERTIFICATE gives, else one
-  # that the demo authority of BINDING_AUTHORITY_KEY issues. The Secret gives
-  # PORTAL_PKCS11_PIN and PORTAL_PKCS11_SO_PIN. Another module, a hardware
-  # token's, must be in the image, and its token readied outside the chart.
+  # assertions with, and decrypts the ID tokens that a provider encrypts to
+  # it with, when oidc.tokenEndpointAuthMethod is private_key_jwt. With no
+  # module, SoftHSM's token, in a volume of its own, which an init container
+  # readies at each start: it generates the keys there, and keeps beside each
+  # the certificate CLIENT_ASSERTION_CERTIFICATE or
+  # TOKEN_DECRYPTION_CERTIFICATE gives, else one that the demo authority of
+  # BINDING_AUTHORITY_KEY issues. The Secret gives PORTAL_PKCS11_PIN and
+  # PORTAL_PKCS11_SO_PIN. Another module, a hardware token's, must be in the
+  # image, and its token readied outside the chart.
   token:
     module: ""
     # At most 32 bytes.
@@ -107,6 +109,11 @@ portal:
     # a change of key, which the init container readies, then the previous
     # one (docs/kubernetes.md).
     publishedKeyLabels: ""
+    # The key the portal decrypts with, which it publishes for encryption.
+    decryptionKeyLabel: portal-decryption
+    # The keys that still decrypt after a change of key, separated with
+    # blanks, which the portal no longer publishes (docs/kubernetes.md).
+    previousDecryptionKeyLabels: ""
     storage:
       size: 1Gi
       # Empty: the cluster's default class.

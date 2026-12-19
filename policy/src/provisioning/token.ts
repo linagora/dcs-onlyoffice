@@ -1,6 +1,6 @@
 import 'reflect-metadata';
 import { createPrivateKey, createPublicKey, type KeyObject, randomBytes, webcrypto, X509Certificate } from 'node:crypto';
-import { bufferAttribute, certificateLabelled, certificatesKept, closeSession, loaded, loggedIn, objectLabelled, slotOf, type TokenSettings } from '@dcs/pkcs11';
+import { bufferAttribute, certificateLabelled, certificatesKept, closeSession, type KeyUse, loaded, loggedIn, objectLabelled, slotOf, type TokenSettings } from '@dcs/pkcs11';
 import * as x509 from '@peculiar/x509';
 import pkcs11js from 'pkcs11js';
 import type { Handle, Template } from 'pkcs11js';
@@ -8,10 +8,10 @@ import { chainAmong, sameCertificate } from '../certification-paths.ts';
 import { certificatesIn } from '../pem.ts';
 import { distinguishedNameOf } from '../signature-trust.ts';
 
-// Readies a token before its holder signs with it, the label authority's
-// (ADR 0012) or the portal's (ADR 0015): the token, its keys, the certificate
-// kept beside each key, and the certificates of the authorities given with
-// it, which certify it.
+// Readies a token before its holder uses it, the label authority's (ADR
+// 0012) or the portal's (ADR 0015, ADR 0016): the token, its keys, the
+// certificate kept beside each key, and the certificates of the authorities
+// given with it, which certify it.
 
 x509.cryptoProvider.set(webcrypto);
 
@@ -39,19 +39,50 @@ const CURVES: Readonly<Record<Curve, { parameters: Buffer; coordinateBytes: numb
 
 const CURVE_NAMES = Object.keys(CURVES) as Curve[]; // SAFETY: the keys of the object just above
 
+// What the token lets a key do, for each of its uses: sign, or agree with
+// another party's public key on a secret (ECDH), with which its holder
+// decrypts what others encrypt to it. The attributes of the key pair that
+// the token generates for that use alone, the attribute that says the key
+// can, the key usage of its certificate, and what the key does, as messages
+// say it.
+const USES: Readonly<Record<KeyUse, { publicKey: Template; privateKey: Template; capability: number; certificateUsage: x509.KeyUsageFlags; does: string }>> = {
+  sig: {
+    publicKey: [{ type: pkcs11js.CKA_VERIFY, value: true }],
+    privateKey: [
+      { type: pkcs11js.CKA_SIGN, value: true },
+      { type: pkcs11js.CKA_DERIVE, value: false },
+    ],
+    capability: pkcs11js.CKA_SIGN,
+    certificateUsage: x509.KeyUsageFlags.digitalSignature,
+    does: 'sign',
+  },
+  enc: {
+    publicKey: [{ type: pkcs11js.CKA_VERIFY, value: false }],
+    privateKey: [
+      { type: pkcs11js.CKA_SIGN, value: false },
+      { type: pkcs11js.CKA_DERIVE, value: true },
+    ],
+    capability: pkcs11js.CKA_DERIVE,
+    certificateUsage: x509.KeyUsageFlags.keyAgreement,
+    does: 'agree on a secret',
+  },
+};
+
 // A key that the token is to hold: the label it keeps the key and its
 // certificate under, and the setting that names that label; the key's curve;
-// what the key signs, as messages name it; the subject of the certificate the
-// demo authority issues for it; the certificate, PEM, that the deployment's
-// own authority issued for it, followed by the chain of that authority as it
-// delivers it, null for none; and what to do with the certificate of a key
-// that the token holds under that label on another curve, which the message
-// then gives, null to say nothing of it.
+// its use, and what for, as messages say it, such as "signs bound labels";
+// the subject of the certificate the demo authority issues for it; the
+// certificate, PEM, that the deployment's own authority issued for it,
+// followed by the chain of that authority as it delivers it, null for none;
+// and what to do with the certificate of a key that the token holds under
+// that label on another curve, which the message then gives, null to say
+// nothing of it.
 export interface KeyProvisioning {
   label: string;
   labelSetting: string;
   curve: Curve;
-  signs: string;
+  use: KeyUse;
+  purpose: string;
   demoSubject: string;
   certificate: string | null;
   heldOnAnotherCurve: string | null;
@@ -117,8 +148,8 @@ function readyToken(pkcs11: pkcs11js.PKCS11, settings: ProvisioningSettings): Ha
 }
 
 // The key pair labelled so, generated in the token on the key's curve when it
-// holds none: the private key never leaves it.
-function readyKeyPair(pkcs11: pkcs11js.PKCS11, session: Handle, { label, curve }: KeyProvisioning): { privateKey: Handle; publicKey: Handle } {
+// holds none, for the key's use alone: the private key never leaves it.
+function readyKeyPair(pkcs11: pkcs11js.PKCS11, session: Handle, { label, curve, use }: KeyProvisioning): { privateKey: Handle; publicKey: Handle } {
   const privateKey = objectLabelled(pkcs11, session, pkcs11js.CKO_PRIVATE_KEY, label);
   if (privateKey === null) {
     const id = randomBytes(8);
@@ -130,13 +161,13 @@ function readyKeyPair(pkcs11: pkcs11js.PKCS11, session: Handle, { label, curve }
     return pkcs11.C_GenerateKeyPair(
       session,
       { mechanism: pkcs11js.CKM_EC_KEY_PAIR_GEN },
-      [...common, { type: pkcs11js.CKA_VERIFY, value: true }, { type: pkcs11js.CKA_EC_PARAMS, value: CURVES[curve].parameters }],
+      [...common, ...USES[use].publicKey, { type: pkcs11js.CKA_EC_PARAMS, value: CURVES[curve].parameters }],
       [
         ...common,
         { type: pkcs11js.CKA_PRIVATE, value: true },
         { type: pkcs11js.CKA_SENSITIVE, value: true },
         { type: pkcs11js.CKA_EXTRACTABLE, value: false },
-        { type: pkcs11js.CKA_SIGN, value: true },
+        ...USES[use].privateKey,
       ],
     );
   }
@@ -145,6 +176,22 @@ function readyKeyPair(pkcs11: pkcs11js.PKCS11, session: Handle, { label, curve }
     throw new Error(`The token holds the private key "${label}" but not its public key`);
   }
   return { privateKey, publicKey };
+}
+
+// Whether the token lets a private key do what that use needs: sign, or
+// derive a secret.
+function allows(pkcs11: pkcs11js.PKCS11, session: Handle, privateKey: Handle, use: KeyUse): boolean {
+  const [attribute] = pkcs11.C_GetAttributeValue(session, privateKey, [{ type: USES[use].capability }]);
+  const value = attribute?.value;
+  return Buffer.isBuffer(value) ? value.some((byte) => byte !== 0) : value === true;
+}
+
+// Why the token cannot keep a key under that label: it holds one there for
+// another use, as a key that signs where the key that decrypts is to be.
+function keyForAnotherUse(key: KeyProvisioning): Error {
+  return new Error(
+    `The token holds under "${key.label}" a key that cannot ${USES[key.use].does}, where the key that ${key.purpose} is to be: set ${key.labelSetting} to a label the token does not hold yet.`,
+  );
 }
 
 // The curve of a key pair in the token, null when it is none of those the
@@ -175,7 +222,7 @@ function keyOnAnotherCurve(pkcs11: pkcs11js.PKCS11, session: Handle, key: KeyPro
   const kept = key.heldOnAnotherCurve === null ? null : certificateLabelled(pkcs11, session, key.label);
   const certificate = kept === null ? '' : ` ${key.heldOnAnotherCurve}:\n${kept.certificate.toString()}`;
   return new Error(
-    `The token holds under "${key.label}" a key ${held === null ? `on none of ${CURVE_NAMES.join(', ')}` : `on ${held}`}, where the key that signs ${key.signs} must be on ${key.curve}: set ${key.labelSetting} to a label the token does not hold yet.${certificate}`,
+    `The token holds under "${key.label}" a key ${held === null ? `on none of ${CURVE_NAMES.join(', ')}` : `on ${held}`}, where the key that ${key.purpose} must be on ${key.curve}: set ${key.labelSetting} to a label the token does not hold yet.${certificate}`,
   );
 }
 
@@ -184,8 +231,9 @@ function certifies(certificate: X509Certificate, key: KeyObject): boolean {
 }
 
 // The certificate the demo authority issues for the key, with the extensions
-// of a signing certificate: a digital signature key, no authority. The demo
-// authority signs with its EC P-256 key, whatever the key's curve.
+// of an end entity's certificate: a key for digital signatures, or for key
+// agreement, no authority. The demo authority signs with its EC P-256 key,
+// whatever the key's curve.
 async function demoCertificate(publicKey: KeyObject, key: KeyProvisioning, authority: DemoAuthority): Promise<X509Certificate> {
   const authorityKey = createPrivateKey(authority.privateKey);
   if (authorityKey.asymmetricKeyDetails?.namedCurve !== 'prime256v1') {
@@ -206,7 +254,7 @@ async function demoCertificate(publicKey: KeyObject, key: KeyProvisioning, autho
     signingKey,
     extensions: [
       new x509.BasicConstraintsExtension(false, undefined, true),
-      new x509.KeyUsagesExtension(x509.KeyUsageFlags.digitalSignature, true),
+      new x509.KeyUsagesExtension(USES[key.use].certificateUsage, true),
       await x509.SubjectKeyIdentifierExtension.create(subjectKey),
       await x509.AuthorityKeyIdentifierExtension.create(issuer),
     ],
@@ -217,7 +265,7 @@ async function demoCertificate(publicKey: KeyObject, key: KeyProvisioning, autho
 // What to do with a key that has no certificate: have an authority certify
 // its public key.
 function toCertify(key: KeyProvisioning, publicKey: KeyObject): string {
-  return `Have your certificate authority certify the public key of "${key.label}", which signs ${key.signs}, then give the certificate it issues, and the token keeps it beside the key:\n${publicKey.export({ type: 'spki', format: 'pem' }).toString()}`;
+  return `Have your certificate authority certify the public key of "${key.label}", which ${key.purpose}, then give the certificate it issues, and the token keeps it beside the key:\n${publicKey.export({ type: 'spki', format: 'pem' }).toString()}`;
 }
 
 // The certificate to keep beside the key: the one the deployment's authority
@@ -271,6 +319,9 @@ function keepChain(pkcs11: pkcs11js.PKCS11, session: Handle, given: string | nul
 // PEM, or what to do to have one when nothing certifies it.
 async function provisionedKey(pkcs11: pkcs11js.PKCS11, session: Handle, key: KeyProvisioning, authority: DemoAuthority | null): Promise<{ certificate: string } | { toCertify: string }> {
   const { privateKey, publicKey: publicKeyHandle } = readyKeyPair(pkcs11, session, key);
+  if (!allows(pkcs11, session, privateKey, key.use)) {
+    throw keyForAnotherUse(key);
+  }
   const held = curveOf(pkcs11, session, publicKeyHandle);
   if (held !== key.curve) {
     throw keyOnAnotherCurve(pkcs11, session, key, held);
@@ -293,13 +344,14 @@ async function provisionedKey(pkcs11: pkcs11js.PKCS11, session: Handle, key: Key
   return { certificate: certificate.toString() };
 }
 
-// Readies the label authority's token, then gives the certificate of each of
-// its keys, as PEM, in their order: initialises the token when no token has
-// its label and a free slot can become it; generates each key in it when it
-// holds none under its label; and, when it holds no certificate of that key,
-// keeps the one given, or one the demo authority issues, beside the key. It
-// readies every key before it says which public keys to certify. Running it
-// again changes nothing.
+// Readies the token, then gives the certificate of each of its keys, as PEM,
+// in their order: initialises the token when no token has its label and a
+// free slot can become it; generates each key in it when it holds none under
+// its label, and refuses a key it holds there for another use; and, when it
+// holds no certificate of that key, keeps the one given, or one the demo
+// authority issues, beside the key. It readies every key before it says which
+// public keys to certify. Running it again changes nothing, and it deletes no
+// key.
 export async function provisionedCertificates(settings: ProvisioningSettings): Promise<ProvisionedKey[]> {
   const pkcs11 = loaded(settings.module);
   const slot = readyToken(pkcs11, settings);

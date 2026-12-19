@@ -1,5 +1,5 @@
 import path from 'node:path';
-import { tokenSettingsFrom } from '@dcs/pkcs11';
+import { portalKeyLabelsFrom, tokenSettingsFrom } from '@dcs/pkcs11';
 import {
   type ClaimNames,
   type ClientCredentials,
@@ -138,22 +138,19 @@ function readCopyGuard(env: NodeJS.ProcessEnv): boolean {
   return setting === 'true';
 }
 
-// Unset or empty, private_key_jwt: the portal's key, which its token keeps
-// (PKCS11_MODULE, PKCS11_TOKEN_LABEL, PKCS11_PIN) under
-// CLIENT_ASSERTION_KEY_LABEL, portal-client unless set, signs an assertion;
-// the portal publishes it beside the keys that
-// CLIENT_ASSERTION_PUBLISHED_KEY_LABELS names, separated with blanks.
-// client_secret_basic or client_secret_post send OIDC_CLIENT_SECRET instead,
-// to a provider that cannot do better.
+// Unset or empty, private_key_jwt: the portal's keys, which its token keeps
+// (PKCS11_MODULE, PKCS11_TOKEN_LABEL, PKCS11_PIN) under the labels that the
+// settings give (portalKeyLabelsFrom), sign its assertions and decrypt the ID
+// tokens that a provider encrypts to it. client_secret_basic or
+// client_secret_post send OIDC_CLIENT_SECRET instead, to a provider that
+// cannot do better; the portal then decrypts nothing.
 function readClientCredentials(env: NodeJS.ProcessEnv): ClientCredentials {
   const method = env.OIDC_TOKEN_ENDPOINT_AUTH_METHOD || 'private_key_jwt';
   if (!isTokenEndpointAuthMethod(method)) {
     throw new Error(`OIDC_TOKEN_ENDPOINT_AUTH_METHOD must be one of ${TOKEN_ENDPOINT_AUTH_METHODS.join(', ')}`);
   }
   if (method === 'private_key_jwt') {
-    const keyLabel = env.CLIENT_ASSERTION_KEY_LABEL || 'portal-client';
-    const publishedKeyLabels = (env.CLIENT_ASSERTION_PUBLISHED_KEY_LABELS ?? '').split(/\s+/).filter((label) => label !== '' && label !== keyLabel);
-    return { method, token: tokenSettingsFrom(env, 'portal'), keyLabel, publishedKeyLabels };
+    return { method, token: tokenSettingsFrom(env, 'portal'), keys: portalKeyLabelsFrom(env) };
   }
   return { method, secret: requireEnv(env, 'OIDC_CLIENT_SECRET') };
 }

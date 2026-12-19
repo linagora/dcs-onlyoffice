@@ -34,11 +34,31 @@ test('the portal signs in at a provider that takes the client secret in the requ
   });
 });
 
-// The keys that the portal publishes at its jwks_uri.
-async function publishedKeys(page: Page): Promise<unknown[]> {
+// The keys that the portal publishes at its jwks_uri for that use: those
+// that verify its assertions, or the one that providers encrypt to.
+async function publishedKeys(page: Page, use: 'sig' | 'enc'): Promise<unknown[]> {
   const answer = await page.request.get(`${PORTAL}/.well-known/jwks.json`);
   expect(answer.status()).toBe(200);
-  return arrayField(await answer.json(), 'keys');
+  return arrayField(await answer.json(), 'keys').filter((key) => field(key, 'use') === use);
+}
+
+// A published key as the certificate that it carries certifies it, and the
+// members that should match: computed with Node's own export of the key, and
+// jose's thumbprint (RFC 7638).
+async function certifiedKey(key: unknown): Promise<{ published: Record<string, unknown>; certified: Record<string, unknown> }> {
+  const certificate = Buffer.from(String(arrayField(key, 'x5c')[0] ?? ''), 'base64');
+  const { x = '', y = '' } = new X509Certificate(certificate).publicKey.export({ format: 'jwk' });
+  return {
+    published: { kty: field(key, 'kty'), crv: field(key, 'crv'), x: field(key, 'x'), y: field(key, 'y'), kid: field(key, 'kid'), thumbprint: field(key, 'x5t#S256') },
+    certified: {
+      kty: 'EC',
+      crv: 'P-256',
+      x,
+      y,
+      kid: await calculateJwkThumbprint({ kty: 'EC', crv: 'P-256', x, y }),
+      thumbprint: createHash('sha256').update(certificate).digest('base64url'),
+    },
+  };
 }
 
 // The portal authenticates at the token endpoint with an assertion that its
@@ -46,30 +66,28 @@ async function publishedKeys(page: Page): Promise<unknown[]> {
 // that the job that readies the portal's token wrote: every sign-in shows
 // that the IdP checked the assertion.
 test('the portal publishes the key it signs its assertions with, which its certificate certifies', async ({ page }) => {
-  const [key, ...others] = await publishedKeys(page);
+  const [key, ...others] = await publishedKeys(page, 'sig');
 
   expect(others).toEqual([]);
-  const certificate = Buffer.from(String(arrayField(key, 'x5c')[0] ?? ''), 'base64');
-  const { x = '', y = '' } = new X509Certificate(certificate).publicKey.export({ format: 'jwk' });
-  expect({
-    kty: field(key, 'kty'),
-    crv: field(key, 'crv'),
-    alg: field(key, 'alg'),
-    use: field(key, 'use'),
-    x: field(key, 'x'),
-    y: field(key, 'y'),
-    kid: field(key, 'kid'),
-    thumbprint: field(key, 'x5t#S256'),
-  }).toEqual({
-    kty: 'EC',
-    crv: 'P-256',
-    alg: 'ES256',
-    use: 'sig',
-    x,
-    y,
-    kid: await calculateJwkThumbprint({ kty: 'EC', crv: 'P-256', x, y }),
-    thumbprint: createHash('sha256').update(certificate).digest('base64url'),
-  });
+  expect(field(key, 'alg')).toBe('ES256');
+  const { published, certified } = await certifiedKey(key);
+  expect(published).toEqual(certified);
+  await signIn(page, DEMO_ACCOUNTS.alice);
+});
+
+// The portal decrypts the ID tokens that a provider encrypts to it, with a
+// key of its token that it publishes for encryption. The local IdP takes the
+// key with the rest of the key set, and encrypts nothing
+// (docs/research/lemonldap-ng-local-idp.md): people still sign in.
+test('the portal publishes a key of its own that providers encrypt ID tokens to, which its certificate certifies', async ({ page }) => {
+  const [key, ...others] = await publishedKeys(page, 'enc');
+  const [signingKey] = await publishedKeys(page, 'sig');
+
+  expect(others).toEqual([]);
+  expect(field(key, 'alg')).toBe('ECDH-ES');
+  const { published, certified } = await certifiedKey(key);
+  expect(published).toEqual(certified);
+  expect(field(key, 'kid')).not.toBe(field(signingKey, 'kid'));
   await signIn(page, DEMO_ACCOUNTS.alice);
 });
 
@@ -80,13 +98,27 @@ test('the portal publishes the key it signs its assertions with, which its certi
 // which the IdP has not signed in yet.
 test('the portal publishes its next key before it signs with it, and people sign in all along', async ({ page, browser }) => {
   await withPortalKeys({ CLIENT_ASSERTION_PUBLISHED_KEY_LABELS: 'portal-client-next' }, async () => {
-    expect(await publishedKeys(page)).toHaveLength(2);
+    expect(await publishedKeys(page, 'sig')).toHaveLength(2);
     await signIn(page, DEMO_ACCOUNTS.alice);
   });
   await withPortalKeys({ CLIENT_ASSERTION_KEY_LABEL: 'portal-client-next', CLIENT_ASSERTION_PUBLISHED_KEY_LABELS: 'portal-client' }, async () => {
-    expect(await publishedKeys(page)).toHaveLength(2);
+    expect(await publishedKeys(page, 'sig')).toHaveLength(2);
     const bob = await signedInPage(browser, DEMO_ACCOUNTS.bob);
     await bob.context().close();
+  });
+});
+
+// A change of the key that the portal decrypts with: the job readies the new
+// key, which the portal publishes alone, while it still decrypts with the
+// previous one. People sign in all along.
+test('after a change of the key it decrypts with, the portal publishes the new key alone, and people sign in all along', async ({ page }) => {
+  const [previous] = await publishedKeys(page, 'enc');
+
+  await withPortalKeys({ TOKEN_DECRYPTION_KEY_LABEL: 'portal-decryption-next', TOKEN_DECRYPTION_PREVIOUS_KEY_LABELS: 'portal-decryption' }, async () => {
+    const [next, ...others] = await publishedKeys(page, 'enc');
+    expect(others).toEqual([]);
+    expect(field(next, 'kid')).not.toBe(field(previous, 'kid'));
+    await signIn(page, DEMO_ACCOUNTS.alice);
   });
 });
 

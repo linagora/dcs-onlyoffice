@@ -1,53 +1,61 @@
 import { writeFile } from 'node:fs/promises';
-import { publicKeySet, tokenSettingsFrom } from '@dcs/pkcs11';
+import { portalKeyLabelsFrom, portalKeySet, tokenSettingsFrom } from '@dcs/pkcs11';
 import { givenCertificate, provisioningSettingsFrom, writeCertificates } from './provisioning/job-settings.ts';
-import { provisionedCertificates } from './provisioning/token.ts';
+import { type KeyProvisioning, provisionedCertificates } from './provisioning/token.ts';
 
 // Readies the portal's token, then exits, as the job of the label authority's
-// token does for its own: the keys with which the portal signs the assertions
-// that authenticate it to the identity provider (private_key_jwt, RFC 7523),
-// EC P-256 keys generated in the token, each with its certificate beside it.
+// token does for its own: EC P-256 keys generated in the token, each with its
+// certificate beside it. Some keys sign the assertions that authenticate the
+// portal to the identity provider (private_key_jwt, RFC 7523):
 // CLIENT_ASSERTION_KEY_LABEL names the key the portal signs with,
 // portal-client unless set, and CLIENT_ASSERTION_PUBLISHED_KEY_LABELS, which
 // separates labels with blanks, the keys it publishes beside: the next key
 // before a change of key, which the job readies, the previous one after it.
-// A key the token holds no certificate for gets the one that
-// CLIENT_ASSERTION_CERTIFICATE gives among those it holds, which the
+// Another key agrees on the secrets with which the portal decrypts the ID
+// tokens that providers encrypt to it (ADR 0016): TOKEN_DECRYPTION_KEY_LABEL
+// names it, portal-decryption unless set. A key the token holds no
+// certificate for gets the one that CLIENT_ASSERTION_CERTIFICATE, or
+// TOKEN_DECRYPTION_CERTIFICATE, gives among those it holds, which the
 // deployment's own authority issued, else one the demo authority issues;
 // without either, the job names the public key to certify. It writes each
 // certificate, PEM, to its output, after a line that names its key; and, to
-// the file that PUBLIC_KEY_SET names if set, the public key set of those
-// keys, which an identity provider that does not read the portal's jwks_uri
-// takes instead. Running it again changes nothing.
-
-const DEFAULT_KEY_LABEL = 'portal-client';
+// the file that PUBLIC_KEY_SET names if set, the public key set that the
+// portal publishes, which an identity provider that does not read the
+// portal's jwks_uri takes instead. Running it again changes nothing, and it
+// deletes no key: the keys that decrypted before a change of key still
+// decrypt.
 
 try {
   const token = tokenSettingsFrom(process.env, 'portal');
-  const keyLabel = process.env.CLIENT_ASSERTION_KEY_LABEL || DEFAULT_KEY_LABEL;
-  const publishedKeyLabels = (process.env.CLIENT_ASSERTION_PUBLISHED_KEY_LABELS ?? '').split(/\s+/).filter((label) => label !== '' && label !== keyLabel);
-  const certificate = givenCertificate(process.env, 'CLIENT_ASSERTION_CERTIFICATE');
-  writeCertificates(
-    await provisionedCertificates({
-      ...token,
-      keys: [
-        { label: keyLabel, labelSetting: 'CLIENT_ASSERTION_KEY_LABEL' },
-        ...publishedKeyLabels.map((label) => ({ label, labelSetting: 'CLIENT_ASSERTION_PUBLISHED_KEY_LABELS' })),
-      ].map(({ label, labelSetting }) => ({
-        label,
-        labelSetting,
-        curve: 'P-256',
-        signs: "the portal's client assertions",
-        demoSubject: 'CN=DCS ONLYOFFICE demo portal client',
-        certificate,
-        heldOnAnotherCurve: null,
-      })),
-      ...provisioningSettingsFrom(process.env),
-    }),
-  );
+  const labels = portalKeyLabelsFrom(process.env);
+  const assertionCertificate = givenCertificate(process.env, 'CLIENT_ASSERTION_CERTIFICATE');
+  const signingKeys: KeyProvisioning[] = [
+    { label: labels.assertionKey, labelSetting: 'CLIENT_ASSERTION_KEY_LABEL' },
+    ...labels.publishedAssertionKeys.map((label) => ({ label, labelSetting: 'CLIENT_ASSERTION_PUBLISHED_KEY_LABELS' })),
+  ].map(({ label, labelSetting }) => ({
+    label,
+    labelSetting,
+    curve: 'P-256',
+    use: 'sig',
+    purpose: "signs the portal's client assertions",
+    demoSubject: 'CN=DCS ONLYOFFICE demo portal client',
+    certificate: assertionCertificate,
+    heldOnAnotherCurve: null,
+  }));
+  const decryptionKey: KeyProvisioning = {
+    label: labels.decryptionKey,
+    labelSetting: 'TOKEN_DECRYPTION_KEY_LABEL',
+    curve: 'P-256',
+    use: 'enc',
+    purpose: 'decrypts the ID tokens that providers encrypt to the portal',
+    demoSubject: 'CN=DCS ONLYOFFICE demo portal decryption',
+    certificate: givenCertificate(process.env, 'TOKEN_DECRYPTION_CERTIFICATE'),
+    heldOnAnotherCurve: null,
+  };
+  writeCertificates(await provisionedCertificates({ ...token, keys: [...signingKeys, decryptionKey], ...provisioningSettingsFrom(process.env) }));
   const keySetFile = process.env.PUBLIC_KEY_SET ?? '';
   if (keySetFile !== '') {
-    await writeFile(keySetFile, `${JSON.stringify(publicKeySet(token, [keyLabel, ...publishedKeyLabels]), null, 2)}\n`);
+    await writeFile(keySetFile, `${JSON.stringify(portalKeySet(token, labels), null, 2)}\n`);
   }
 } catch (error) {
   process.stderr.write(`${error instanceof Error ? error.message : String(error)}\n`);

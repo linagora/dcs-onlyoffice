@@ -204,8 +204,9 @@ holds "key: POLICY_CLIENT_SECRET"
 render_template "OpenTDF's provisioning job" opentdf.yaml
 holds "key: POLICY_CLIENT_SECRET"
 
-# The portal signs its client assertions with its key in SoftHSM's token, in
-# a volume of its own that an init container readies, which the node user may
+# The portal signs its client assertions with its key in SoftHSM's token, and
+# decrypts the ID tokens that a provider encrypts to it with another, in a
+# volume of its own that an init container readies, which the node user may
 # write to; with a shared secret, it has no token.
 render_template "the portal" portal.yaml
 holds "claimName: portal-token" \
@@ -213,6 +214,8 @@ holds "claimName: portal-token" \
   "mountPath: /var/lib/softhsm/tokens" \
   'value: "private_key_jwt"' \
   'value: "portal-client"' \
+  'value: "portal-decryption"' \
+  "key: TOKEN_DECRYPTION_CERTIFICATE" \
   "key: PORTAL_PKCS11_PIN" \
   "key: PORTAL_PKCS11_SO_PIN" \
   "fsGroup: 1000"

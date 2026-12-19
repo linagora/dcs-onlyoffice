@@ -108,7 +108,7 @@ What the portal authenticates with at the identity provider's token endpoint (`p
 _Avoid_: client secret (the policy service's), signed request, JWT (alone)
 
 **Portal's token**:
-The PKCS#11 token that keeps the portal's keys, with which it signs its client assertions, each with its certificate beside it under the same key label: the key it signs with, and those it publishes beside, the next one before a change of key, the previous one after it. A token of its own, never the label authority's: the portal holds no PIN of the label authority's token.
+The PKCS#11 token that keeps the portal's keys, each with its certificate beside it under the same key label: those with which it signs its client assertions, the key it signs with, and those it publishes beside, the next one before a change of key, the previous one after it; and those with which it decrypts the ID tokens that a provider encrypts to it, the key it publishes for encryption, and the previous ones, which still decrypt after a change of key. A token of its own, never the label authority's: the portal holds no PIN of the label authority's token.
 _Avoid_: portal keystore, portal HSM
 
 **Trust anchor**:

@@ -4,7 +4,7 @@ import { createPrivateKey, createPublicKey, KeyObject, randomBytes, sign, webcry
 import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
-import { type KeySigner, signingCurveOf } from '@dcs/pkcs11';
+import { ecCurveOf, type KeySigner } from '@dcs/pkcs11';
 import { AsnConvert } from '@peculiar/asn1-schema';
 import { GeneralName, GeneralSubtree, GeneralSubtrees, id_ce_nameConstraints, NameConstraints } from '@peculiar/asn1-x509';
 import * as x509 from '@peculiar/x509';
@@ -97,7 +97,7 @@ export interface PemSigner {
 export function bindingSigner({ privateKey, certificate }: PemSigner): KeySigner {
   const key = createPrivateKey(privateKey);
   const hashOf = (): string => {
-    const curve = signingCurveOf(key);
+    const curve = ecCurveOf(key);
     if (curve === null) {
       throw new Error('The label authority signs with EC P-256, P-384 or P-521 keys only');
     }
