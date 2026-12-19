@@ -9,7 +9,7 @@ import { parsePackageXml } from './xml.ts';
 // own, and each portion's label in its portion's part (DOCUMENT_NAMESPACE and
 // PORTION_NAMESPACE in plugin/src/portions.ts).
 const DOCUMENT_NAMESPACE = 'urn:linagora:dcs:document:1';
-const PORTION_NAMESPACE = 'urn:linagora:dcs:portion:1';
+export const PORTION_NAMESPACE = 'urn:linagora:dcs:portion:1';
 
 // A portion's label in clear, in its part and in its placeholder's tag;
 // null where the file holds none. A workbook's placeholder, a user protected
@@ -66,7 +66,7 @@ export async function storedPortionPartOf(file: Uint8Array, portionId: string): 
 }
 
 // The id of the portion whose part a document is, null for any other part.
-function portionIdOf(document: Document): string | null {
+export function portionIdOf(document: Document): string | null {
   const root = document.documentElement;
   return root?.namespaceURI === PORTION_NAMESPACE && root.localName === 'portion' ? root.getAttribute('id') : null;
 }
