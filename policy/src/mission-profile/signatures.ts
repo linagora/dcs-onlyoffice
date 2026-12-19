@@ -2,9 +2,9 @@ import { X509Certificate } from 'node:crypto';
 import type { KeySigner } from '@dcs/pkcs11';
 import { SignedXml } from 'xml-crypto';
 import { DIGEST_ALGORITHMS, SIGNATURE_ALGORITHMS } from '../algorithms.ts';
-import { EXCLUSIVE_C14N, HASH_ALGORITHMS, SIGNATURE_NAMESPACE, signingAlgorithmWith } from '../binding-signature.ts';
-import { childrenNamed, parseXml } from '../xml.ts';
+import { EXCLUSIVE_C14N, HASH_ALGORITHMS, signingAlgorithmWith } from '../binding-signature.ts';
 import { PROFILE_ID } from './assemble.ts';
+import { profileDocument } from './document.ts';
 import { ProfileError } from './errors.ts';
 
 // The two signatures that close a mission profile, in ecdsa-sha384 with
@@ -62,9 +62,5 @@ export function signedProfile(xml: string, role: ProfileRole, signer: KeySigner,
 }
 
 function signatureIdsIn(xml: string): string[] {
-  const parsed = parseXml(xml);
-  if (!parsed.ok) {
-    throw new ProfileError(`The profile is not XML: ${parsed.error}`);
-  }
-  return childrenNamed(parsed.root, SIGNATURE_NAMESPACE, 'Signature').map((signature) => signature.getAttribute('Id') ?? '');
+  return profileDocument(xml).signatures.map((signature) => signature.getAttribute('Id') ?? '');
 }

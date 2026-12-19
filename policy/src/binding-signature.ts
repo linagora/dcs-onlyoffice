@@ -622,7 +622,7 @@ function signatureHolds(verifier: SignedXml, signatureXml: string, bindingXml: s
 // their order, whatever else it holds; null when one does not read as a
 // certificate. No more are read than a certification path holds: a
 // signature that carries more, to slow the verifier down, gets no further.
-function carriedCertificatesOf(signature: Element): X509Certificate[] | null {
+export function carriedCertificatesOf(signature: Element): X509Certificate[] | null {
   const elements = certificateElementsOf(signature).slice(0, MAX_PATH_CERTIFICATES);
   try {
     return elements.map((element) => new X509Certificate(Buffer.from(element.textContent ?? '', 'base64')));
@@ -637,7 +637,7 @@ function carriedCertificatesOf(signature: Element): X509Certificate[] | null {
 // The verifier of a signature that holds, and the certificate, among those it
 // carries, whose key it holds with; null when it holds with none. Annex B.8
 // sets no order on the certificates of an X509Data.
-function signingVerifierOf(carried: readonly X509Certificate[], signatureXml: string, bindingXml: string): { verifier: SignedXml; certificate: X509Certificate } | null {
+export function signingVerifierOf(carried: readonly X509Certificate[], signatureXml: string, bindingXml: string): { verifier: SignedXml; certificate: X509Certificate } | null {
   for (const certificate of carried) {
     const verifier = new SignedXml({ publicCert: certificate.toString(), getCertFromKeyInfo: () => null });
     verifier.SignatureAlgorithms = VERIFYING_ALGORITHMS;

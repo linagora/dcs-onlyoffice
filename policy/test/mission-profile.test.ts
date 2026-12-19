@@ -6,9 +6,11 @@ import path from 'node:path';
 import { after, before, describe, it } from 'node:test';
 import { promisify } from 'node:util';
 import { softHsmConfiguration, softHsmModule } from '@dcs/pkcs11/testing';
-import { type Document, DOMParser, type Element } from '@xmldom/xmldom';
+import { type Document, DOMParser, type Element, XMLSerializer } from '@xmldom/xmldom';
+import { SignedXml } from 'xml-crypto';
+import { HASH_ALGORITHMS, signingAlgorithmWith } from '../src/binding-signature.ts';
 import { provisionedCertificates } from '../src/provisioning/token.ts';
-import { type Authority, authority } from './certificates.ts';
+import { type Authority, authority, bindingSigner, freshAround, intermediate, issued, revocationList, type Signer } from './certificates.ts';
 
 const run = promisify(execFile);
 const TOOL = path.join(import.meta.dirname, '..', 'src', 'mission-profile.ts');
@@ -99,6 +101,10 @@ function derOf(pem: string): string {
 
 const SIGNATURE_NAMESPACE = 'http://www.w3.org/2000/09/xmldsig#';
 const ECDSA_SHA384 = 'http://www.w3.org/2001/04/xmldsig-more#ecdsa-sha384';
+const SHA384 = 'http://www.w3.org/2001/04/xmldsig-more#sha384';
+const EXCLUSIVE_C14N = 'http://www.w3.org/2001/10/xml-exc-c14n#';
+const INCLUSIVE_C14N = 'http://www.w3.org/TR/2001/REC-xml-c14n-20010315';
+const ENVELOPED_SIGNATURE = 'http://www.w3.org/2000/09/xmldsig#enveloped-signature';
 const PIN = 'fictional-profile-user-pin';
 const SO_PIN = 'fictional-profile-security-officer-pin';
 
@@ -140,6 +146,18 @@ function xmlsecVerifies(profileFile: string, trustedRoot: string, signatureId: s
   return result.status === 0;
 }
 
+// The mission authority's signature over a profile as another tool might
+// make it, with a key the test keeps, in that canonicalization and with
+// those transforms.
+function signedElsewhere(xml: string, signer: Signer, canonicalization: string, transforms: readonly string[]): string {
+  const signature = new SignedXml({ privateKey: Buffer.alloc(0), publicCert: signer.certificate, signatureAlgorithm: ECDSA_SHA384, canonicalizationAlgorithm: canonicalization });
+  signature.HashAlgorithms = HASH_ALGORITHMS;
+  signature.SignatureAlgorithms = { [ECDSA_SHA384]: signingAlgorithmWith('ecdsa-sha384', bindingSigner(signer)) };
+  signature.addReference({ xpath: "//*[@Id='profile']", transforms: [...transforms], digestAlgorithm: SHA384 });
+  signature.computeSignature(xml, { attrs: { Id: 'mission-authority' }, location: { reference: '/*', action: 'append' } });
+  return signature.getSignedXml();
+}
+
 function all(parent: Element | Document, localName: string): Element[] {
   return Array.from(parent.getElementsByTagNameNS(PROFILE_NAMESPACE, localName));
 }
@@ -159,6 +177,10 @@ describe('the mission profile tool', () => {
   let endorsingRoot: Authority;
   let missionToken: Record<string, string>;
   let endorsingToken: Record<string, string>;
+  // A mission authority certified by an intermediate authority under the
+  // mission authorities' root.
+  let regionalAuthority: Authority;
+  let regionalToken: Record<string, string>;
 
   // A token that keeps a P-384 key, certified by `root`, under `keyLabel`.
   async function readiedToken(tokenLabel: string, keyLabel: string, root: Authority, configuration: string): Promise<Record<string, string>> {
@@ -203,6 +225,9 @@ describe('the mission profile tool', () => {
     process.env.SOFTHSM2_CONF = configuration;
     missionToken = await readiedToken('Fictional mission authority', 'mission-authority', missionRoot, configuration);
     endorsingToken = await readiedToken('Fictional accreditation', 'endorsement', endorsingRoot, configuration);
+    regionalAuthority = await intermediate(missionRoot, '0b01');
+    await writeFile(path.join(work, 'regional.pem'), regionalAuthority.pem);
+    regionalToken = await readiedToken('Fictional regional authority', 'mission-authority', regionalAuthority, configuration);
   });
 
   after(async () => {
@@ -413,6 +438,189 @@ describe('the mission profile tool', () => {
     );
     assert.equal(xmlsecVerifies(signed, path.join(work, 'mission-root.pem'), 'mission-authority'), true);
     assert.equal(xmlsecVerifies(signed, path.join(work, 'endorsing-root.pem'), 'mission-authority'), false);
+  });
+
+  // The profile the tool assembled, then signed by the mission authority:
+  // the file of each step.
+  async function signedByMissionAuthority(): Promise<{ profile: string; signed: string }> {
+    assert.equal((await assembled(settings())).run.code, 0);
+    const profile = path.join(work, 'profile.xml');
+    const signed = path.join(work, 'signed.xml');
+    const result = await profileTool(['sign', profile, '--key-label', 'mission-authority', '--out', signed], missionToken);
+    assert.equal(result.code, 0, result.stderr);
+    return { profile, signed };
+  }
+
+  it("endorses a signed profile through PKCS#11, over the profile and the mission authority's signature, both of which xmlsec1 verifies", async () => {
+    const { signed } = await signedByMissionAuthority();
+    const endorsed = path.join(work, 'endorsed.xml');
+
+    const result = await profileTool(['endorse', signed, '--key-label', 'endorsement', '--out', endorsed], endorsingToken);
+
+    assert.equal(result.code, 0, result.stderr);
+    const signatures = Array.from(new DOMParser().parseFromString(await readFile(endorsed, 'utf8'), 'application/xml').getElementsByTagNameNS(SIGNATURE_NAMESPACE, 'Signature'));
+    assert.deepEqual(
+      signatures.map((signature) => signature.getAttribute('Id')),
+      ['mission-authority', 'endorsement'],
+    );
+    assert.deepEqual(
+      Array.from(signatures[1]?.getElementsByTagNameNS(SIGNATURE_NAMESPACE, 'Reference') ?? []).map((reference) => reference.getAttribute('URI')),
+      ['#profile', '#mission-authority'],
+    );
+    assert.equal(xmlsecVerifies(endorsed, path.join(work, 'endorsing-root.pem'), 'endorsement'), true);
+    assert.equal(xmlsecVerifies(endorsed, path.join(work, 'mission-root.pem'), 'mission-authority'), true);
+    assert.equal(xmlsecVerifies(endorsed, path.join(work, 'mission-root.pem'), 'endorsement'), false);
+  });
+
+  it('endorses only a profile that the mission authority signed, and signs a profile once', async () => {
+    const { profile, signed } = await signedByMissionAuthority();
+
+    const unsigned = await profileTool(['endorse', profile, '--key-label', 'endorsement', '--out', path.join(work, 'refused.xml')], endorsingToken);
+    const twice = await profileTool(['sign', signed, '--key-label', 'mission-authority', '--out', path.join(work, 'refused.xml')], missionToken);
+
+    assert.notEqual(unsigned.code, 0);
+    assert.match(unsigned.stderr, /mission authority's signature/);
+    assert.notEqual(twice.code, 0);
+    assert.match(twice.stderr, /signed already/);
+  });
+
+  // A profile signed and endorsed, and the revocation lists of both roots,
+  // fresh now, since the tool checks the signatures at the time it runs.
+  async function endorsedProfile(): Promise<string> {
+    const { signed } = await signedByMissionAuthority();
+    const endorsed = path.join(work, 'endorsed.xml');
+    const result = await profileTool(['endorse', signed, '--key-label', 'endorsement', '--out', endorsed], endorsingToken);
+    assert.equal(result.code, 0, result.stderr);
+    const lists = await Promise.all([missionRoot, endorsingRoot].map((root) => revocationList(root, [], freshAround(new Date()))));
+    await writeFile(path.join(work, 'lists.pem'), lists.join(''));
+    return endorsed;
+  }
+
+  function verified(profile: string, anchors: { mission: string; endorsing: string }, lists: string[] = ['--revocation-lists', path.join(work, 'lists.pem')]): Promise<ToolRun> {
+    return profileTool(['verify', profile, '--mission-anchors', path.join(work, anchors.mission), '--endorsing-anchors', path.join(work, anchors.endorsing), ...lists]);
+  }
+
+  it('verifies both signatures by path validation, from the anchors of each role', async () => {
+    const endorsed = await endorsedProfile();
+
+    const result = await verified(endorsed, { mission: 'mission-root.pem', endorsing: 'endorsing-root.pem' });
+
+    assert.equal(result.code, 0, result.stderr);
+    assert.match(result.stdout, /mission authority/i);
+    assert.match(result.stdout, /CN=Fictional mission authority/);
+    assert.match(result.stdout, /CN=Fictional accreditation/);
+  });
+
+  it('refuses a profile whose signatures do not lead to the anchors of their own role', async () => {
+    const endorsed = await endorsedProfile();
+
+    const result = await verified(endorsed, { mission: 'endorsing-root.pem', endorsing: 'mission-root.pem' });
+
+    assert.notEqual(result.code, 0);
+    assert.match(result.stderr, /not trusted/);
+  });
+
+  // Certificate status fails closed (ADR 0014).
+  it('refuses a profile whose certificates have no known status', async () => {
+    const endorsed = await endorsedProfile();
+
+    const result = await verified(endorsed, { mission: 'mission-root.pem', endorsing: 'endorsing-root.pem' }, []);
+
+    assert.notEqual(result.code, 0);
+    assert.match(result.stderr, /status/);
+  });
+
+  it('refuses a profile changed after it was signed', async () => {
+    const endorsed = await endorsedProfile();
+    await writeFile(endorsed, (await readFile(endorsed, 'utf8')).replace('<Nation>XDE</Nation>', '<Nation>XIT</Nation>'));
+
+    const result = await verified(endorsed, { mission: 'mission-root.pem', endorsing: 'endorsing-root.pem' });
+
+    assert.notEqual(result.code, 0);
+    assert.match(result.stderr, /does not hold/);
+  });
+
+  // Signature wrapping: the profile a reader takes must be the one that the
+  // signatures cover.
+  it('refuses a profile whose first body is not the one the signatures cover', async () => {
+    const endorsed = await endorsedProfile();
+    const document = new DOMParser().parseFromString(await readFile(endorsed, 'utf8'), 'application/xml');
+    const root = document.documentElement;
+    assert.ok(root !== null);
+    const signedBody = only(document, 'Profile');
+    const forged = signedBody.cloneNode(true) as Element; // SAFETY: the clone of an element is an element
+    forged.removeAttribute('Id');
+    const nation = document.createElementNS(PROFILE_NAMESPACE, 'Nation');
+    nation.appendChild(document.createTextNode('XIT'));
+    only(forged, 'Release').appendChild(nation);
+    root.insertBefore(forged, signedBody);
+    root.appendChild(signedBody);
+    await writeFile(endorsed, new XMLSerializer().serializeToString(document));
+
+    const result = await verified(endorsed, { mission: 'mission-root.pem', endorsing: 'endorsing-root.pem' });
+
+    assert.notEqual(result.code, 0);
+    assert.match(result.stderr, /not a mission profile/);
+  });
+
+  it('refuses a signature canonicalized or transformed otherwise than in exclusive XML canonicalization', async () => {
+    const signer = await issued(missionRoot, '0a01', { namedCurve: 'P-384' });
+    const verifiedSignedElsewhere = async (canonicalization: string, transforms: readonly string[]): Promise<ToolRun> => {
+      assert.equal((await assembled(settings())).run.code, 0);
+      const signed = path.join(work, 'signed.xml');
+      await writeFile(signed, signedElsewhere(await readFile(path.join(work, 'profile.xml'), 'utf8'), signer, canonicalization, transforms));
+      const endorsed = path.join(work, 'endorsed.xml');
+      const endorsement = await profileTool(['endorse', signed, '--key-label', 'endorsement', '--out', endorsed], endorsingToken);
+      assert.equal(endorsement.code, 0, endorsement.stderr);
+      const lists = await Promise.all([missionRoot, endorsingRoot].map((by) => revocationList(by, [], freshAround(new Date()))));
+      await writeFile(path.join(work, 'lists.pem'), lists.join(''));
+      return verified(endorsed, { mission: 'mission-root.pem', endorsing: 'endorsing-root.pem' });
+    };
+
+    const exclusive = await verifiedSignedElsewhere(EXCLUSIVE_C14N, [EXCLUSIVE_C14N]);
+    const inclusive = await verifiedSignedElsewhere(INCLUSIVE_C14N, [INCLUSIVE_C14N]);
+    const enveloped = await verifiedSignedElsewhere(EXCLUSIVE_C14N, [ENVELOPED_SIGNATURE, EXCLUSIVE_C14N]);
+
+    assert.equal(exclusive.code, 0, exclusive.stderr);
+    for (const refused of [inclusive, enveloped]) {
+      assert.notEqual(refused.code, 0);
+      assert.match(refused.stderr, /exclusive XML canonicalization/);
+    }
+  });
+
+  // As a ministry's PKI does: the signature carries the intermediate
+  // authority's certificate, which signs the list of what it issued.
+  it("verifies a signature whose certificate an intermediate authority issued, with that authority's revocation list", async () => {
+    assert.equal((await assembled(settings())).run.code, 0);
+    const signed = path.join(work, 'signed.xml');
+    const signing = await profileTool(
+      ['sign', path.join(work, 'profile.xml'), '--key-label', 'mission-authority', '--chain', path.join(work, 'regional.pem'), '--out', signed],
+      regionalToken,
+    );
+    assert.equal(signing.code, 0, signing.stderr);
+    const endorsed = path.join(work, 'endorsed.xml');
+    const endorsement = await profileTool(['endorse', signed, '--key-label', 'endorsement', '--out', endorsed], endorsingToken);
+    assert.equal(endorsement.code, 0, endorsement.stderr);
+    const lists = await Promise.all([missionRoot, regionalAuthority, endorsingRoot].map((by) => revocationList(by, [], freshAround(new Date()))));
+    await writeFile(path.join(work, 'lists.pem'), lists.join(''));
+
+    const result = await verified(endorsed, { mission: 'mission-root.pem', endorsing: 'endorsing-root.pem' });
+
+    assert.equal(result.code, 0, result.stderr);
+    assert.match(result.stdout, /CN=Fictional regional authority/);
+  });
+
+  it('says that no anchor, and no authority a signature carries, signed a revocation list it is given', async () => {
+    const endorsed = await endorsedProfile();
+    const stranger = await authority('Fictional Stranger Authority');
+    const lists = await Promise.all([missionRoot, endorsingRoot, stranger].map((by) => revocationList(by, [], freshAround(new Date()))));
+    await writeFile(path.join(work, 'lists.pem'), lists.join(''));
+
+    const result = await verified(endorsed, { mission: 'mission-root.pem', endorsing: 'endorsing-root.pem' });
+
+    assert.equal(result.code, 1);
+    assert.match(result.stderr, /revocation list/);
+    assert.doesNotMatch(result.stderr, /\n\s+at /);
   });
 
   it('refuses a context value that the national policy does not define', async () => {
