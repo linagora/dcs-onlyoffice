@@ -24,9 +24,10 @@ jobs:
       - run: pnpm install --frozen-lockfile
       # The independent verifier of the document label binding's signature, and
       # SoftHSM, the token that the tests of the policy service and of the
-      # portal's sign-in client sign with.
-      - name: Install xmlsec1 and SoftHSM
-        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends xmlsec1 softhsm2
+      # portal's sign-in client sign with; xmllint, which checks mission
+      # profiles against their published schema.
+      - name: Install xmlsec1, SoftHSM and xmllint
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends xmlsec1 softhsm2 libxml2-utils
       - run: pnpm typecheck
       - run: pnpm test
       # The Kubernetes chart renders with the settings it requires, network
