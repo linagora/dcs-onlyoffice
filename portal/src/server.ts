@@ -14,6 +14,7 @@ import { registerClearanceAdmin } from './clearance-admin.ts';
 import type { PortalConfig } from './config.ts';
 import { Journal } from './journal.ts';
 import { registerJournalAdmin } from './journal-admin.ts';
+import { registerMissionAdmin } from './mission-admin.ts';
 import { type CopyPlace, LabelJournal, type PortionState } from './label-journal.ts';
 import { type DocumentDecision, DocumentAccessCheck } from './document-access.ts';
 import { StoredLabels, storedPortionPartOf } from './document-labels.ts';
@@ -180,6 +181,12 @@ export function buildServer(config: PortalConfig): FastifyInstance {
     administrationSecret: config.directoryAdministrationSecret,
     journal,
     editingSessions,
+  });
+  registerMissionAdmin(app, {
+    policyService,
+    portalPublicUrl: config.portalPublicUrl,
+    administrationSecret: config.directoryAdministrationSecret,
+    journal,
   });
   registerJournalAdmin(app, journal);
   registerOpentdfRelay(app, { opentdfInternalUrl: config.opentdfInternalUrl, accessTokens: new AccessTokens(oidc, sessions) });
