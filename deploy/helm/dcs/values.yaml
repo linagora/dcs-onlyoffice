@@ -181,6 +181,12 @@ policy:
     limits: {memory: 1Gi}
 
 opentdf:
+  # The KAS key that new envelopes are sealed for, which the provisioning job
+  # creates. A new identifier, of 1 to 36 letters, digits, dots, underscores
+  # or hyphens, rotates the key at the next release: the key it replaces stays
+  # for the envelopes it sealed, and an identifier of a key rotated out
+  # changes nothing (docs/kubernetes.md).
+  kasKeyId: hybrid-1
   resources:
     requests: {cpu: 100m, memory: 256Mi}
     limits: {memory: 1Gi}
