@@ -92,17 +92,6 @@ export type SigningCurve = (typeof SIGNING_CURVES)[SigningHash];
 
 const SIGNING_HASHES = Object.keys(SIGNING_CURVES) as SigningHash[]; // SAFETY: the keys of the object just above
 
-// The digest a key signs over, as its curve pairs them. It throws for any
-// other key, which the label authority does not sign with.
-export function signingHashOf(key: KeyObject): SigningHash {
-  const curve = key.asymmetricKeyType === 'ec' ? key.asymmetricKeyDetails?.namedCurve : null;
-  const hash = SIGNING_HASHES.find((paired) => SIGNING_CURVES[paired].nodeName === curve) ?? null;
-  if (hash === null) {
-    throw new Error('The label authority signs with EC P-256, P-384 or P-521 keys only');
-  }
-  return hash;
-}
-
 // The curve of the key that signs document label bindings with an
 // algorithm, the one its digest pairs with. It throws for an algorithm the
 // label authority does not sign with: any but ecdsa-sha256, ecdsa-sha384 and

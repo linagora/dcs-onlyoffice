@@ -1,15 +1,31 @@
 import { createHash, randomBytes, verify } from 'node:crypto';
 import pkcs11js from 'pkcs11js';
 import type { Handle } from 'pkcs11js';
-import { type SigningHash, signingHashOf } from './algorithms.ts';
-import { type KeySigner, SignerUnavailable } from './binding-signature.ts';
-import { certificateLabelled, closeSession, loaded, loggedIn, objectLabelled, slotOf, type TokenSettings } from './label-authority-token.ts';
+import { type SigningHash, signingCurveOf } from './curves.ts';
+import { certificateLabelled, closeSession, loaded, loggedIn, objectLabelled, slotOf, type TokenSettings } from './token.ts';
 
-// A key of the label authority in its token. It signs the digest that its
-// key's curve pairs with. Some tokens drop a session they keep idle: a
-// signature that fails opens a new session and tries once more. A token that
-// cannot sign then, out of reach, fails the signature, and the portal stores
-// the save unsigned (ADR 0012).
+// A key, with the certificate, as PEM, that says whose key it is. It signs
+// with ECDSA over the digest of what it is given that its key's curve pairs
+// with, SHA-256 for P-256, SHA-384 for P-384 and SHA-512 for P-521, and gives
+// r and s concatenated, as both XML Signature 1.1 (section 6.4.3) and JWS
+// (RFC 7518, section 3.4) carry them. It throws SignerUnavailable when its
+// key cannot sign.
+export interface KeySigner {
+  certificate: string;
+  sign(data: Uint8Array): Uint8Array;
+}
+
+// Why a signer could not sign, as when its token is out of reach.
+export class SignerUnavailable extends Error {
+  // A request that ends with this error is answered with this status, and a
+  // generic message.
+  readonly statusCode = 503;
+}
+
+// A key in a PKCS#11 token. It signs the digest that its key's curve pairs
+// with. Some tokens drop a session they keep idle: a signature that fails
+// opens a new session and tries once more. A token that cannot sign then,
+// out of reach, fails the signature with SignerUnavailable.
 class TokenKey implements KeySigner {
   readonly certificate: string;
   readonly #pkcs11: pkcs11js.PKCS11;
@@ -27,20 +43,24 @@ class TokenKey implements KeySigner {
       ({ session } = this.#open());
     } catch (error) {
       const reason = error instanceof Error ? error.message : String(error);
-      throw new Error(`The label authority's token "${settings.tokenLabel}" could not be opened: ${reason}`, { cause: error });
+      throw new Error(`The ${settings.holder}'s token "${settings.tokenLabel}" could not be opened: ${reason}`, { cause: error });
     }
     try {
       const found = certificateLabelled(this.#pkcs11, session, keyLabel);
       if (found === null) {
-        throw new Error(`The label authority's token holds no certificate for the key "${keyLabel}": store it in the token beside the key, under the same label`);
+        throw new Error(`The ${settings.holder}'s token holds no certificate for the key "${keyLabel}": store it in the token beside the key, under the same label`);
       }
       this.certificate = found.certificate.toString();
-      this.#hash = signingHashOf(found.certificate.publicKey);
-      // A key that its certificate does not match would sign bindings that
-      // every reader takes for altered ones.
+      const curve = signingCurveOf(found.certificate.publicKey);
+      if (curve === null) {
+        throw new Error(`The ${settings.holder} signs with EC P-256, P-384 or P-521 keys only`);
+      }
+      this.#hash = curve.hash;
+      // A key that its certificate does not match would sign what every
+      // reader takes for altered.
       const probe = randomBytes(32);
       if (!verify(this.#hash, probe, { key: found.certificate.publicKey, dsaEncoding: 'ieee-p1363' }, this.sign(probe))) {
-        throw new Error(`The certificate the label authority's token keeps beside the key "${keyLabel}" is not that key's`);
+        throw new Error(`The certificate the ${settings.holder}'s token keeps beside the key "${keyLabel}" is not that key's`);
       }
     } catch (error) {
       this.#close();
@@ -61,7 +81,7 @@ class TokenKey implements KeySigner {
     } catch (error) {
       this.#close();
       const reason = error instanceof Error ? error.message : String(error);
-      throw new SignerUnavailable(`The label authority's token "${this.#settings.tokenLabel}" could not sign with the key "${this.#keyLabel}": ${reason}`, { cause: error });
+      throw new SignerUnavailable(`The ${this.#settings.holder}'s token "${this.#settings.tokenLabel}" could not sign with the key "${this.#keyLabel}": ${reason}`, { cause: error });
     }
   }
 

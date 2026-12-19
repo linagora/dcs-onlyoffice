@@ -26,10 +26,14 @@ interface CallbackQuery {
 
 export const SESSION_COOKIE = 'dcs_session';
 
+// The public keys of the portal's own keys: a provider that registers the
+// portal by its key set reads them there (jwks_uri).
+export const KEY_SET_PATH = '/.well-known/jwks.json';
+
 // The Document Server calls /internal by the portal's internal address, and
 // these routes answer it alone (document-server-routes.ts). The editor
 // fetches the plugin's files without credentials.
-const PUBLIC_PATH_PREFIXES = ['/healthz', '/static/', '/plugin/', '/auth/', '/internal/'];
+const PUBLIC_PATH_PREFIXES = ['/healthz', '/static/', '/plugin/', '/auth/', '/internal/', KEY_SET_PATH];
 
 export function registerAuth(app: FastifyInstance, deps: AuthDependencies): FastifyInstance {
   app.decorateRequest('session', null);
@@ -44,6 +48,8 @@ export function registerAuth(app: FastifyInstance, deps: AuthDependencies): Fast
     }
     request.session = session;
   });
+
+  app.get(KEY_SET_PATH, async (_request, reply) => reply.type('application/json').send(deps.oidc.publishedKeySet()));
 
   app.get<{ Querystring: LoginQuery }>('/auth/login', async (request, reply) => {
     const authorization = await deps.oidc.startAuthorization();

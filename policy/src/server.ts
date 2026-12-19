@@ -1,11 +1,12 @@
 import { randomUUID } from 'node:crypto';
+import type { KeySigner } from '@dcs/pkcs11';
 import { fastify, type FastifyInstance, type FastifyRequest } from 'fastify';
 import { accessDecision } from './access.ts';
 import { type DesignatedLabel, type LabelDates, type Originator, readOriginatorLabel, reviewDateFor, serializeOriginatorLabel } from './adatp4774.ts';
 import { DEFAULT_DOCUMENT_PARTS, serializeDocumentBinding } from './adatp4778.ts';
 import { registerErrorHandler } from './errors.ts';
 import { algorithmSettingFrom } from './algorithms.ts';
-import { type BindingSigner, type BindingTrust, certificateNameOf, type KeySigner } from './binding-signature.ts';
+import { type BindingSigner, type BindingTrust, certificateNameOf } from './binding-signature.ts';
 import { callerEmail, callerIsAdministrator } from './caller.ts';
 import { HEALTH_ROUTE, registerCallerCheck } from './callers.ts';
 import { registerDirectoryAdministration } from './directory/administration.ts';

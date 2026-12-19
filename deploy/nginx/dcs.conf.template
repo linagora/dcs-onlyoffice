@@ -1,10 +1,15 @@
 # nginx site for a hosted DCS ONLYOFFICE stack. Render it with envsubst:
 #   DOMAIN=example.org UPSTREAM_HOST=10.0.0.5 PORTAL_PORT=6140 DOCS_PORT=6141 \
-#   TDF_PORT=6142 CERTIFICATE_DIR=/etc/letsencrypt/live/example.org \
-#   envsubst '$DOMAIN $UPSTREAM_HOST $PORTAL_PORT $DOCS_PORT $TDF_PORT $CERTIFICATE_DIR' \
+#   TDF_PORT=6142 CERTIFICATES_DIR=/etc/letsencrypt/live \
+#   envsubst '$DOMAIN $UPSTREAM_HOST $PORTAL_PORT $DOCS_PORT $TDF_PORT $CERTIFICATES_DIR' \
 #     < dcs.conf.template > /etc/nginx/sites-enabled/dcs
-# It needs a certificate covering portail.$DOMAIN, docs.$DOMAIN and tdf.$DOMAIN
-# (for instance *.$DOMAIN), and this map in the http block:
+# It needs a certificate for each of portail.$DOMAIN, docs.$DOMAIN and
+# tdf.$DOMAIN, in a folder of CERTIFICATES_DIR named after it, as certbot
+# keeps them: one per name, never a wildcard certificate, whose key would
+# answer for every name of the domain. It accepts TLS 1.3 only; a network
+# that requires TLS 1.2 beside it takes, in each server, the two lines
+# commented out instead, with ECDHE key exchange and AES-GCM only. It needs
+# this map in the http block:
 #   map $http_upgrade $connection_upgrade { default upgrade; "" close; }
 # No authentication gate may sit in front of these sites: the editor's
 # websockets and the token-authenticated OpenTDF calls would break.
@@ -35,8 +40,11 @@ server {
     listen 443 ssl;
     listen [::]:443 ssl;
     server_name portail.${DOMAIN};
-    ssl_certificate ${CERTIFICATE_DIR}/fullchain.pem;
-    ssl_certificate_key ${CERTIFICATE_DIR}/privkey.pem;
+    ssl_certificate ${CERTIFICATES_DIR}/portail.${DOMAIN}/fullchain.pem;
+    ssl_certificate_key ${CERTIFICATES_DIR}/portail.${DOMAIN}/privkey.pem;
+    ssl_protocols TLSv1.3;
+    # ssl_protocols TLSv1.2 TLSv1.3;
+    # ssl_ciphers ECDHE-ECDSA-AES128-GCM-SHA256:ECDHE-RSA-AES128-GCM-SHA256:ECDHE-ECDSA-AES256-GCM-SHA384:ECDHE-RSA-AES256-GCM-SHA384;
 
     client_max_body_size 100M;
 
@@ -61,8 +69,11 @@ server {
     listen 443 ssl;
     listen [::]:443 ssl;
     server_name docs.${DOMAIN};
-    ssl_certificate ${CERTIFICATE_DIR}/fullchain.pem;
-    ssl_certificate_key ${CERTIFICATE_DIR}/privkey.pem;
+    ssl_certificate ${CERTIFICATES_DIR}/docs.${DOMAIN}/fullchain.pem;
+    ssl_certificate_key ${CERTIFICATES_DIR}/docs.${DOMAIN}/privkey.pem;
+    ssl_protocols TLSv1.3;
+    # ssl_protocols TLSv1.2 TLSv1.3;
+    # ssl_ciphers ECDHE-ECDSA-AES128-GCM-SHA256:ECDHE-RSA-AES128-GCM-SHA256:ECDHE-ECDSA-AES256-GCM-SHA384:ECDHE-RSA-AES256-GCM-SHA384;
 
     client_max_body_size 100M;
     proxy_read_timeout 3600s;
@@ -86,8 +97,11 @@ server {
     listen 443 ssl;
     listen [::]:443 ssl;
     server_name tdf.${DOMAIN};
-    ssl_certificate ${CERTIFICATE_DIR}/fullchain.pem;
-    ssl_certificate_key ${CERTIFICATE_DIR}/privkey.pem;
+    ssl_certificate ${CERTIFICATES_DIR}/tdf.${DOMAIN}/fullchain.pem;
+    ssl_certificate_key ${CERTIFICATES_DIR}/tdf.${DOMAIN}/privkey.pem;
+    ssl_protocols TLSv1.3;
+    # ssl_protocols TLSv1.2 TLSv1.3;
+    # ssl_ciphers ECDHE-ECDSA-AES128-GCM-SHA256:ECDHE-RSA-AES128-GCM-SHA256:ECDHE-ECDSA-AES256-GCM-SHA384:ECDHE-RSA-AES256-GCM-SHA384;
 
     # Browsers use Connect over HTTP/1.1; gRPC clients would need grpc_pass.
     location / {

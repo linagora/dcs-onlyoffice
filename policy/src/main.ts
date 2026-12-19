@@ -1,8 +1,8 @@
+import { certificatesInToken, tokenSigner } from '@dcs/pkcs11';
 import { PostgresClearanceStore } from './directory/store.ts';
-import { certificatesInToken, labelAuthorityKeys } from './label-authority-token.ts';
+import { labelAuthorityKeys } from './label-authority-token.ts';
 import { isRollupRule, ROLLUP_RULES } from './rollup.ts';
 import { buildPolicyServer, type PolicyServerOptions } from './server.ts';
-import { tokenSigner } from './token-signer.ts';
 
 const rollupRule = process.env.ROLLUP_RULE ?? 'clear-parts';
 if (!isRollupRule(rollupRule)) {

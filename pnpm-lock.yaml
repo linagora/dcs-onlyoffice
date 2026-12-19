@@ -34,9 +34,31 @@ importers:
       '@xmldom/xmldom':
         specifier: 0.9.12
         version: 0.9.12
+      jose:
+        specifier: 6.2.12
+        version: 6.2.12
       jszip:
         specifier: 3.10.2
         version: 3.10.2
+      typescript:
+        specifier: 7.0.2
+        version: 7.0.2
+
+  pkcs11:
+    dependencies:
+      pkcs11js:
+        specifier: 2.1.7
+        version: 2.1.7
+    devDependencies:
+      '@peculiar/x509':
+        specifier: 2.1.0
+        version: 2.1.0
+      '@types/node':
+        specifier: ^22.0.0
+        version: 22.20.4
+      reflect-metadata:
+        specifier: 0.2.2
+        version: 0.2.2
       typescript:
         specifier: 7.0.2
         version: 7.0.2
@@ -62,6 +84,9 @@ importers:
 
   policy:
     dependencies:
+      '@dcs/pkcs11':
+        specifier: workspace:*
+        version: link:../pkcs11
       '@noble/post-quantum':
         specifier: 0.6.1
         version: 0.6.1
@@ -108,12 +133,18 @@ importers:
       '@types/pg':
         specifier: 8.23.1
         version: 8.23.1
+      jose:
+        specifier: 6.2.12
+        version: 6.2.12
       typescript:
         specifier: 7.0.2
         version: 7.0.2
 
   portal:
     dependencies:
+      '@dcs/pkcs11':
+        specifier: workspace:*
+        version: link:../pkcs11
       '@fastify/cookie':
         specifier: 11.1.2
         version: 11.1.2

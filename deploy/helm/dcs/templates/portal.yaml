@@ -1,4 +1,27 @@
 {{- $root := . -}}
+{{- /* With private_key_jwt, the portal signs its client assertions with a key of its token: SoftHSM's lives in a volume of its own, which an init container readies. */ -}}
+{{- $keyed := eq .Values.oidc.tokenEndpointAuthMethod "private_key_jwt" -}}
+{{- $softhsm := and $keyed (not .Values.portal.token.module) -}}
+{{- if $softhsm }}
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: portal-token
+  labels:
+    {{- include "dcs.labels" (dict "root" $root "name" "portal") | nindent 4 }}
+  annotations:
+    # Kept by helm uninstall: the portal's key outlives the release.
+    helm.sh/resource-policy: keep
+spec:
+  accessModes: ["ReadWriteOnce"]
+  {{- with .Values.portal.token.storage.storageClassName }}
+  storageClassName: {{ . }}
+  {{- end }}
+  resources:
+    requests:
+      storage: {{ .Values.portal.token.storage.size }}
+---
+{{- end }}
 apiVersion: v1
 kind: PersistentVolumeClaim
 metadata:
@@ -82,6 +105,28 @@ spec:
             - name: documents
               mountPath: /data/documents
         {{- end }}
+        {{- if $softhsm }}
+        # Readies SoftHSM's token, as the portal-token job of
+        # deploy/docker-compose.yml does: initialises it, generates the keys
+        # in it, and keeps beside each the certificate the Secret gives, else
+        # one the demo authority issues. Running it again changes nothing.
+        - name: portal-token
+          image: {{ include "dcs.image" (dict "root" $root "name" "policy") }}
+          imagePullPolicy: {{ .Values.images.pullPolicy }}
+          command: ["node", "src/provision-portal-token.ts"]
+          env:
+            {{- include "dcs.portalTokenEnv" . | nindent 12 }}
+            {{- include "dcs.secretEnv" (dict "root" $root "env" "PKCS11_SO_PIN" "key" "PORTAL_PKCS11_SO_PIN") | nindent 12 }}
+            {{- include "dcs.secretEnv" (dict "root" $root "env" "CLIENT_ASSERTION_CERTIFICATE" "optional" true) | nindent 12 }}
+            {{- include "dcs.secretEnv" (dict "root" $root "env" "BINDING_AUTHORITY_KEY" "optional" true) | nindent 12 }}
+            {{- include "dcs.secretEnv" (dict "root" $root "env" "BINDING_TRUST_ANCHORS" "optional" true) | nindent 12 }}
+          resources:
+            requests: {cpu: 10m, memory: 64Mi}
+            limits: {memory: 256Mi}
+          volumeMounts:
+            - name: portal-token
+              mountPath: /var/lib/softhsm/tokens
+        {{- end }}
       containers:
         - name: portal
           image: {{ include "dcs.image" (dict "root" $root "name" "portal") }}
@@ -114,11 +159,26 @@ spec:
               value: {{ include "dcs.issuer" . | quote }}
             - name: OIDC_CLIENT_ID
               value: {{ .Values.oidc.clientId | quote }}
-            {{- include "dcs.secretEnv" (dict "root" $root "env" "OIDC_CLIENT_SECRET") | nindent 12 }}
+            {{- include "dcs.secretEnv" (dict "root" $root "env" "OIDC_CLIENT_SECRET" "optional" $keyed) | nindent 12 }}
             - name: OIDC_TOKEN_ENDPOINT_AUTH_METHOD
               value: {{ .Values.oidc.tokenEndpointAuthMethod | quote }}
+            {{- if $keyed }}
+            {{- include "dcs.portalTokenEnv" . | nindent 12 }}
+            {{- end }}
             - name: OIDC_SCOPES
               value: {{ .Values.oidc.scopes | quote }}
+            - name: OIDC_RESOURCE
+              value: {{ .Values.oidc.resource | default .Values.oidc.audience | default (printf "https://tdf.%s" (include "dcs.domain" .)) | quote }}
+            - name: OIDC_CLAIM_NAMES
+              value: {{ .Values.oidc.claimNames | quote }}
+            - name: OIDC_NAME_CLAIM
+              value: {{ .Values.oidc.nameClaim | quote }}
+            - name: OIDC_EMAIL_CLAIM
+              value: {{ .Values.oidc.emailClaim | quote }}
+            - name: OIDC_USERNAME_CLAIM
+              value: {{ .Values.oidc.usernameClaim | quote }}
+            - name: OIDC_GROUPS_CLAIM
+              value: {{ .Values.oidc.groupsClaim | quote }}
             - name: POLICY_INTERNAL_URL
               value: http://policy:3001
             - name: OPENTDF_INTERNAL_URL
@@ -152,7 +212,16 @@ spec:
           volumeMounts:
             - name: documents
               mountPath: /data/documents
+            {{- if $softhsm }}
+            - name: portal-token
+              mountPath: /var/lib/softhsm/tokens
+            {{- end }}
       volumes:
         - name: documents
           persistentVolumeClaim:
             claimName: documents
+        {{- if $softhsm }}
+        - name: portal-token
+          persistentVolumeClaim:
+            claimName: portal-token
+        {{- end }}

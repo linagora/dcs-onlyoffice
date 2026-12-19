@@ -103,6 +103,14 @@ _Avoid_: client credential, portal secret (the provisioning job holds it too), O
 The PKCS#11 token that keeps the label authority's two keys, which never leave it, each with its certificate beside it under the same key label: the EC P-384 key that signs document label bindings and the EC P-256 key that signs bound labels. It also keeps the certificates of the authorities above them, as the deployment's PKI delivered them. SoftHSM's in the stack, a hardware security module's or a smart card's where a deployment has one.
 _Avoid_: HSM (which names hardware only), keystore
 
+**Client assertion**:
+What the portal authenticates with at the identity provider's token endpoint (`private_key_jwt`): a JWT that the portal's key signs, naming the portal as issuer and subject and the provider as audience, whose header names the key and the thumbprint of its certificate. The provider verifies it with the public keys that the portal publishes in its key set, or that it registered.
+_Avoid_: client secret (the policy service's), signed request, JWT (alone)
+
+**Portal's token**:
+The PKCS#11 token that keeps the portal's keys, with which it signs its client assertions, each with its certificate beside it under the same key label: the key it signs with, and those it publishes beside, the next one before a change of key, the previous one after it. A token of its own, never the label authority's: the portal holds no PIN of the label authority's token.
+_Avoid_: portal keystore, portal HSM
+
 **Trust anchor**:
 A certificate authority that a deployment trusts as it configures it, whatever its own validity and extensions, and from which certification paths lead to the certificates that sign bindings. A deployment may configure several, such as its national PKI's root and a partner's.
 _Avoid_: trusted CA, trust store, root (an intermediate authority can be a trust anchor too)

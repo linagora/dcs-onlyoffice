@@ -1,16 +1,17 @@
 import 'reflect-metadata';
 import { createPrivateKey, createPublicKey, type KeyObject, randomBytes, webcrypto, X509Certificate } from 'node:crypto';
+import { bufferAttribute, certificateLabelled, certificatesKept, closeSession, loaded, loggedIn, objectLabelled, slotOf, type TokenSettings } from '@dcs/pkcs11';
 import * as x509 from '@peculiar/x509';
 import pkcs11js from 'pkcs11js';
 import type { Handle, Template } from 'pkcs11js';
 import { chainAmong, sameCertificate } from '../certification-paths.ts';
-import { bufferAttribute, certificateLabelled, certificatesKept, closeSession, loaded, loggedIn, objectLabelled, slotOf, type TokenSettings } from '../label-authority-token.ts';
 import { certificatesIn } from '../pem.ts';
 import { distinguishedNameOf } from '../signature-trust.ts';
 
-// Readies the label authority's token before the policy service signs with it
-// (ADR 0012): the token, its keys, the certificate kept beside each key, and
-// the certificates of the authorities given with it, which certify it.
+// Readies a token before its holder signs with it, the label authority's
+// (ADR 0012) or the portal's (ADR 0015): the token, its keys, the certificate
+// kept beside each key, and the certificates of the authorities given with
+// it, which certify it.
 
 x509.cryptoProvider.set(webcrypto);
 
@@ -21,10 +22,11 @@ export interface DemoAuthority {
   certificate: string;
 }
 
-// The curves of the label authority's keys (ADR 0013): the key that signs
-// document label bindings is on the curve its signing algorithm pairs with,
-// P-384 for ecdsa-sha384 by default, P-256 for ecdsa-sha256, P-521 for
-// ecdsa-sha512; the key that signs bound labels with ES256 is on P-256.
+// The curves of the keys: the label authority's key that signs document
+// label bindings is on the curve its signing algorithm pairs with, P-384 for
+// ecdsa-sha384 by default, P-256 for ecdsa-sha256, P-521 for ecdsa-sha512;
+// its key that signs bound labels with ES256 is on P-256 (ADR 0013), as the
+// portal's keys are.
 export type Curve = 'P-256' | 'P-384' | 'P-521';
 
 // A curve as CKA_EC_PARAMS gives it, the DER of its object identifier, and
@@ -37,12 +39,14 @@ const CURVES: Readonly<Record<Curve, { parameters: Buffer; coordinateBytes: numb
 
 const CURVE_NAMES = Object.keys(CURVES) as Curve[]; // SAFETY: the keys of the object just above
 
-// A key of the label authority that the token is to hold: the label it keeps
-// the key and its certificate under, and the setting that names that label;
-// the key's curve; what the key signs, as messages name it; the subject of
-// the certificate the demo authority issues for it; and the certificate,
-// PEM, that the deployment's own authority issued for it, followed by the
-// chain of that authority as it delivers it, null for none.
+// A key that the token is to hold: the label it keeps the key and its
+// certificate under, and the setting that names that label; the key's curve;
+// what the key signs, as messages name it; the subject of the certificate the
+// demo authority issues for it; the certificate, PEM, that the deployment's
+// own authority issued for it, followed by the chain of that authority as it
+// delivers it, null for none; and what to do with the certificate of a key
+// that the token holds under that label on another curve, which the message
+// then gives, null to say nothing of it.
 export interface KeyProvisioning {
   label: string;
   labelSetting: string;
@@ -50,6 +54,7 @@ export interface KeyProvisioning {
   signs: string;
   demoSubject: string;
   certificate: string | null;
+  heldOnAnotherCurve: string | null;
 }
 
 // What readying the token needs besides: the security officer's PIN, with
@@ -161,16 +166,14 @@ function publicKeyOf(pkcs11: pkcs11js.PKCS11, session: Handle, publicKey: Handle
 }
 
 // Why the token cannot keep a key under that label: it holds one on another
-// curve than the key's, as the one key of earlier versions, which signed both
-// document label bindings and bound labels, under the label of the key that
-// now signs document label bindings. It gives the certificate kept beside
-// that key, which the previous certificates keep when it signed bound labels.
+// curve than the key's, as the one key of earlier versions of the label
+// authority's token, which signed both document label bindings and bound
+// labels, under the label of the key that now signs document label
+// bindings. When the key says what to do with the certificate kept beside
+// that key, it gives the certificate after that.
 function keyOnAnotherCurve(pkcs11: pkcs11js.PKCS11, session: Handle, key: KeyProvisioning, held: Curve | null): Error {
-  const kept = certificateLabelled(pkcs11, session, key.label);
-  const certificate =
-    kept === null
-      ? ''
-      : ` If that key signed bound labels, as the one key of earlier versions did, add its certificate to BINDING_PREVIOUS_CERTIFICATES, so that the portions it sealed still open without a warning:\n${kept.certificate.toString()}`;
+  const kept = key.heldOnAnotherCurve === null ? null : certificateLabelled(pkcs11, session, key.label);
+  const certificate = kept === null ? '' : ` ${key.heldOnAnotherCurve}:\n${kept.certificate.toString()}`;
   return new Error(
     `The token holds under "${key.label}" a key ${held === null ? `on none of ${CURVE_NAMES.join(', ')}` : `on ${held}`}, where the key that signs ${key.signs} must be on ${key.curve}: set ${key.labelSetting} to a label the token does not hold yet.${certificate}`,
   );

@@ -1,31 +1,63 @@
+import { publicKeySet, type PublicKeySet, type TokenSettings, tokenSigner } from '@dcs/pkcs11';
 import { decodeJwt, errors } from 'jose';
 import * as client from 'openid-client';
+import { signedClientAssertion } from './client-assertion.ts';
 import type { SessionTokens, UserIdentity } from './sessions.ts';
 
 // How the portal authenticates at the provider's token endpoint, under the
 // names of OpenID Connect's client metadata.
-export type TokenEndpointAuthMethod = 'client_secret_basic' | 'client_secret_post';
+export type TokenEndpointAuthMethod = 'private_key_jwt' | 'client_secret_basic' | 'client_secret_post';
 
-export const TOKEN_ENDPOINT_AUTH_METHODS: readonly TokenEndpointAuthMethod[] = ['client_secret_basic', 'client_secret_post'];
+export const TOKEN_ENDPOINT_AUTH_METHODS: readonly TokenEndpointAuthMethod[] = ['private_key_jwt', 'client_secret_basic', 'client_secret_post'];
 
 export function isTokenEndpointAuthMethod(value: unknown): value is TokenEndpointAuthMethod {
   const methods: readonly unknown[] = TOKEN_ENDPOINT_AUTH_METHODS;
   return methods.includes(value);
 }
 
+// What the portal authenticates with at the token endpoint: an assertion
+// that its own key signs, which its token keeps under that label, beside the
+// keys it publishes too, the next one before a change of key, the previous
+// one after it; or a secret it shares with the provider. HTTP Basic carries
+// the client ID and secret form-encoded, as RFC 6749 asks, which some
+// providers do not decode: those take them in the request body instead.
+export type ClientCredentials =
+  | { method: 'private_key_jwt'; token: TokenSettings; keyLabel: string; publishedKeyLabels: string[] }
+  | { method: 'client_secret_basic' | 'client_secret_post'; secret: string };
+
+// The names of the claims that give a person's name, e-mail address, user
+// name and groups.
+export interface ClaimNames {
+  name: string;
+  email: string;
+  username: string;
+  groups: string;
+}
+
+// The names that OpenID Connect gives them, and the groups claim of the
+// local identity provider.
+export const STANDARD_CLAIM_NAMES: ClaimNames = { name: 'name', email: 'email', username: 'preferred_username', groups: 'groups' };
+
+// The URIs by which some providers name them, as WS-Federation's claim types.
+export const URI_CLAIM_NAMES: ClaimNames = {
+  name: 'http://schemas.xmlsoap.org/ws/2005/05/identity/claims/name',
+  email: 'http://schemas.xmlsoap.org/ws/2005/05/identity/claims/emailaddress',
+  username: 'http://schemas.xmlsoap.org/claims/CommonName',
+  groups: 'http://schemas.xmlsoap.org/claims/Group',
+};
+
 export interface OidcSettings {
   issuer: string;
   clientId: string;
-  clientSecret: string;
-  // HTTP Basic carries the client ID and secret form-encoded, as RFC 6749
-  // asks, which some providers do not decode: those take them in the request
-  // body instead.
-  tokenEndpointAuthMethod: TokenEndpointAuthMethod;
+  credentials: ClientCredentials;
   scopes: string;
   redirectUri: string;
   postLogoutRedirectUri: string;
   // The group of the groups claim whose members are administrators.
   administratorsGroup: string;
+  claimNames: ClaimNames;
+  // The resource that the portal asks tokens for (RFC 8707), null for none.
+  resource: string | null;
 }
 
 // What the callback of an authorization request is checked against.
@@ -45,12 +77,30 @@ export interface SignInResult {
   tokens: SessionTokens;
 }
 
+// The portal's sign-in client. It checks the signature of every ID token
+// against the keys the provider publishes, rather than trusting TLS alone,
+// and takes the person from the ID token, never from UserInfo.
 export class OidcClient {
-  #settings: OidcSettings;
+  readonly #settings: OidcSettings;
+  readonly #clientAuth: client.ClientAuth;
+  readonly #keySet: PublicKeySet;
+  readonly #fetch: client.CustomFetch | null;
   #configuration: Promise<client.Configuration> | null = null;
 
-  constructor(settings: OidcSettings) {
+  // A key in a token is opened now: a token out of reach stops the portal at
+  // its start. The fetch, when given, carries every request to the provider.
+  constructor(settings: OidcSettings, fetch: client.CustomFetch | null = null) {
     this.#settings = settings;
+    this.#fetch = fetch;
+    ({ clientAuth: this.#clientAuth, keySet: this.#keySet } = clientAuthentication(settings.credentials));
+  }
+
+  // The public keys of the portal's own keys, which a provider that
+  // registers the portal by its key set reads at its jwks_uri: the key it
+  // signs with, and those it publishes beside; none when the portal
+  // authenticates with a shared secret.
+  publishedKeySet(): PublicKeySet {
+    return this.#keySet;
   }
 
   async startAuthorization(): Promise<AuthorizationRequest> {
@@ -65,26 +115,30 @@ export class OidcClient {
       code_challenge_method: 'S256',
       state,
       nonce,
+      ...this.#resourceParameters(),
     });
     return { url, checks: { state, codeVerifier, nonce } };
   }
 
   async completeAuthorization(callbackUrl: URL, checks: AuthorizationChecks): Promise<SignInResult> {
     const configuration = await this.#getConfiguration();
-    const tokens = await client.authorizationCodeGrant(configuration, callbackUrl, {
-      pkceCodeVerifier: checks.codeVerifier,
-      expectedState: checks.state,
-      expectedNonce: checks.nonce,
-      idTokenExpected: true,
-    });
+    const tokens = await client.authorizationCodeGrant(
+      configuration,
+      callbackUrl,
+      {
+        pkceCodeVerifier: checks.codeVerifier,
+        expectedState: checks.state,
+        expectedNonce: checks.nonce,
+        idTokenExpected: true,
+      },
+      this.#resourceParameters(),
+    );
     const idClaims = tokens.claims();
     if (idClaims === undefined) {
       throw new Error('The IdP returned no ID token');
     }
-    const userInfo = await client.fetchUserInfo(configuration, tokens.access_token, idClaims.sub);
-    const claims: Record<string, unknown> = { ...idClaims, ...userInfo };
     return {
-      user: toUserIdentity(idClaims.sub, claims, this.#settings.administratorsGroup),
+      user: toUserIdentity(idClaims.sub, idClaims, this.#settings.claimNames, this.#settings.administratorsGroup),
       tokens: {
         accessToken: tokens.access_token,
         refreshToken: tokens.refresh_token ?? null,
@@ -98,7 +152,7 @@ export class OidcClient {
   // renew them: the previous ones then stay valid.
   async refreshTokens(refreshToken: string, idToken: string | null): Promise<SessionTokens> {
     const configuration = await this.#getConfiguration();
-    const tokens = await client.refreshTokenGrant(configuration, refreshToken);
+    const tokens = await client.refreshTokenGrant(configuration, refreshToken, this.#resourceParameters());
     return {
       accessToken: tokens.access_token,
       refreshToken: tokens.refresh_token ?? refreshToken,
@@ -116,16 +170,19 @@ export class OidcClient {
     return client.buildEndSessionUrl(configuration, parameters);
   }
 
+  // The resource that the requests name, when the settings give one.
+  #resourceParameters(): Record<string, string> {
+    return this.#settings.resource === null ? {} : { resource: this.#settings.resource };
+  }
+
   // Discovery happens on first use and is retried after a failure, so the
   // portal can start before the IdP is reachable.
   async #getConfiguration(): Promise<client.Configuration> {
     if (this.#configuration === null) {
-      const discovery = client.discovery(
-        new URL(this.#settings.issuer),
-        this.#settings.clientId,
-        undefined,
-        clientAuthentication(this.#settings.tokenEndpointAuthMethod, this.#settings.clientSecret),
-      );
+      const discovery = client.discovery(new URL(this.#settings.issuer), this.#settings.clientId, undefined, this.#clientAuth, {
+        execute: [client.enableNonRepudiationChecks],
+        ...(this.#fetch === null ? {} : { [client.customFetch]: this.#fetch }),
+      });
       discovery.catch(() => {
         this.#configuration = null;
       });
@@ -135,12 +192,17 @@ export class OidcClient {
   }
 }
 
-function clientAuthentication(method: TokenEndpointAuthMethod, clientSecret: string): client.ClientAuth {
-  switch (method) {
+function clientAuthentication(credentials: ClientCredentials): { clientAuth: client.ClientAuth; keySet: PublicKeySet } {
+  switch (credentials.method) {
+    case 'private_key_jwt':
+      return {
+        clientAuth: signedClientAssertion(tokenSigner(credentials.token, credentials.keyLabel)),
+        keySet: publicKeySet(credentials.token, [credentials.keyLabel, ...credentials.publishedKeyLabels]),
+      };
     case 'client_secret_basic':
-      return client.ClientSecretBasic(clientSecret);
+      return { clientAuth: client.ClientSecretBasic(credentials.secret), keySet: { keys: [] } };
     case 'client_secret_post':
-      return client.ClientSecretPost(clientSecret);
+      return { clientAuth: client.ClientSecretPost(credentials.secret), keySet: { keys: [] } };
   }
 }
 
@@ -161,13 +223,13 @@ function expiryOf(accessToken: string, expiresIn: number | undefined): number | 
   }
 }
 
-function toUserIdentity(subject: string, claims: Record<string, unknown>, administratorsGroup: string): UserIdentity {
-  const username = stringClaim(claims, 'preferred_username');
-  const email = stringClaim(claims, 'email');
-  const groups = groupsClaim(claims.groups);
+function toUserIdentity(subject: string, claims: Record<string, unknown>, names: ClaimNames, administratorsGroup: string): UserIdentity {
+  const username = stringClaim(claims, names.username);
+  const email = stringClaim(claims, names.email);
+  const groups = groupsClaim(claims[names.groups]);
   return {
     id: subject,
-    name: stringClaim(claims, 'name') ?? username ?? email ?? subject,
+    name: stringClaim(claims, names.name) ?? username ?? email ?? subject,
     email,
     username,
     groups,

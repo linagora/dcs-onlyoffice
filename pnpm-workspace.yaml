@@ -1,11 +1,12 @@
 packages:
   - portal
   - policy
+  - pkcs11
   - plugin
   - e2e
   - deploy/demo
 
-# pkcs11js, which reaches the label authority's token, is a native addon
-# that compiles when it installs.
+# pkcs11js, which reaches the tokens that keep the platform's keys, is a
+# native addon that compiles when it installs.
 onlyBuiltDependencies:
   - pkcs11js

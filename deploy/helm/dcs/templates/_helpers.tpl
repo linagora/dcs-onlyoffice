@@ -61,6 +61,20 @@ https://tdf.{{ include "dcs.domain" . }}/kas
 {{ include "dcs.secretEnv" (dict "root" . "env" "PKCS11_PIN") }}
 {{- end }}
 
+{{/* The portal's token and its keys, for the portal and the init container that readies it: SoftHSM's unless another module is named. */}}
+{{- define "dcs.portalTokenEnv" -}}
+{{- $token := .Values.portal.token -}}
+- name: PKCS11_MODULE
+  value: {{ $token.module | default "/usr/lib/softhsm/libsofthsm2.so" | quote }}
+- name: PKCS11_TOKEN_LABEL
+  value: {{ $token.label | quote }}
+- name: CLIENT_ASSERTION_KEY_LABEL
+  value: {{ $token.keyLabel | quote }}
+- name: CLIENT_ASSERTION_PUBLISHED_KEY_LABELS
+  value: {{ $token.publishedKeyLabels | quote }}
+{{ include "dcs.secretEnv" (dict "root" . "env" "PKCS11_PIN" "key" "PORTAL_PKCS11_PIN") }}
+{{- end }}
+
 {{/* Node selection and pull secrets of a pod, on the nodes of scheduling.nodeSelector. */}}
 {{- define "dcs.podScheduling" -}}
 {{- include "dcs.podSchedulingOn" (dict "root" . "nodeSelector" .Values.scheduling.nodeSelector) }}

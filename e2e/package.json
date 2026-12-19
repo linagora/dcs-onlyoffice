@@ -15,6 +15,7 @@
     "@playwright/test": "1.63.0",
     "@types/node": "^22.0.0",
     "@xmldom/xmldom": "0.9.12",
+    "jose": "6.2.12",
     "jszip": "3.10.2",
     "typescript": "7.0.2"
   }

@@ -1,7 +1,8 @@
+import type { KeySigner } from '@dcs/pkcs11';
 import type { FastifyInstance, FastifyRequest } from 'fastify';
 import type JSZip from 'jszip';
 import { LABEL_NAMESPACE } from './adatp4774.ts';
-import type { BindingTrust, KeySigner, ServedDocument } from './binding-signature.ts';
+import type { BindingTrust, ServedDocument } from './binding-signature.ts';
 import { hasExactly, readField, readTextField } from './guards.ts';
 import { decodedBase64url, es256Signature, es256Signer, parsedJson, signingInputRefusal } from './label-assertion.ts';
 import { bindingLabelXml, bindingVerdict, packageOf, readPackageLabels, servedDocumentOf } from './package-signing.ts';

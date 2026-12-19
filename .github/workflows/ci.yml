@@ -23,7 +23,8 @@ jobs:
           cache: pnpm
       - run: pnpm install --frozen-lockfile
       # The independent verifier of the document label binding's signature, and
-      # SoftHSM, the token the policy service's tests sign with.
+      # SoftHSM, the token that the tests of the policy service and of the
+      # portal's sign-in client sign with.
       - name: Install xmlsec1 and SoftHSM
         run: sudo apt-get update && sudo apt-get install -y --no-install-recommends xmlsec1 softhsm2
       - run: pnpm typecheck

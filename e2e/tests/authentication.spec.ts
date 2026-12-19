@@ -1,8 +1,10 @@
-import { expect, test } from '@playwright/test';
-import { DEMO_ACCOUNTS, fillIdpLoginForm, signIn } from './support/accounts.ts';
-import { portalLogEntries, withSignInSettings } from './support/deployment.ts';
+import { createHash, X509Certificate } from 'node:crypto';
+import { expect, type Page, test } from '@playwright/test';
+import { calculateJwkThumbprint } from 'jose';
+import { DEMO_ACCOUNTS, fillIdpLoginForm, signedInPage, signIn } from './support/accounts.ts';
+import { PORTAL, portalLogEntries, withPortalKeys, withSignInSettings } from './support/deployment.ts';
 import { editorPageConfig, waitForEditorReady, watchEditorLoads } from './support/documents.ts';
-import { field } from './support/json.ts';
+import { arrayField, field } from './support/json.ts';
 
 test('an anonymous visitor signs in at the IdP and lands on the page they asked for', async ({ page }) => {
   await page.goto('/documents/exercise-northwind/edit');
@@ -29,6 +31,77 @@ test('a signed-in user opens a document under their own name', async ({ page }) 
 test('the portal signs in at a provider that takes the client secret in the request body', async ({ page }) => {
   await withSignInSettings({ OIDC_TOKEN_ENDPOINT_AUTH_METHOD: 'client_secret_post' }, async () => {
     await signIn(page, DEMO_ACCOUNTS.alice);
+  });
+});
+
+// The keys that the portal publishes at its jwks_uri.
+async function publishedKeys(page: Page): Promise<unknown[]> {
+  const answer = await page.request.get(`${PORTAL}/.well-known/jwks.json`);
+  expect(answer.status()).toBe(200);
+  return arrayField(await answer.json(), 'keys');
+}
+
+// The portal authenticates at the token endpoint with an assertion that its
+// key signs, and the local IdP requires it of the portal, with the key set
+// that the job that readies the portal's token wrote: every sign-in shows
+// that the IdP checked the assertion.
+test('the portal publishes the key it signs its assertions with, which its certificate certifies', async ({ page }) => {
+  const [key, ...others] = await publishedKeys(page);
+
+  expect(others).toEqual([]);
+  const certificate = Buffer.from(String(arrayField(key, 'x5c')[0] ?? ''), 'base64');
+  const { x = '', y = '' } = new X509Certificate(certificate).publicKey.export({ format: 'jwk' });
+  expect({
+    kty: field(key, 'kty'),
+    crv: field(key, 'crv'),
+    alg: field(key, 'alg'),
+    use: field(key, 'use'),
+    x: field(key, 'x'),
+    y: field(key, 'y'),
+    kid: field(key, 'kid'),
+    thumbprint: field(key, 'x5t#S256'),
+  }).toEqual({
+    kty: 'EC',
+    crv: 'P-256',
+    alg: 'ES256',
+    use: 'sig',
+    x,
+    y,
+    kid: await calculateJwkThumbprint({ kty: 'EC', crv: 'P-256', x, y }),
+    thumbprint: createHash('sha256').update(certificate).digest('base64url'),
+  });
+  await signIn(page, DEMO_ACCOUNTS.alice);
+});
+
+// A change of key: the job readies the next key, which the portal publishes
+// beside its own, and the local IdP takes at its start, before the portal
+// signs with it; then the portal signs with it, still publishing the
+// previous one. People sign in all along, each in a browser of their own,
+// which the IdP has not signed in yet.
+test('the portal publishes its next key before it signs with it, and people sign in all along', async ({ page, browser }) => {
+  await withPortalKeys({ CLIENT_ASSERTION_PUBLISHED_KEY_LABELS: 'portal-client-next' }, async () => {
+    expect(await publishedKeys(page)).toHaveLength(2);
+    await signIn(page, DEMO_ACCOUNTS.alice);
+  });
+  await withPortalKeys({ CLIENT_ASSERTION_KEY_LABEL: 'portal-client-next', CLIENT_ASSERTION_PUBLISHED_KEY_LABELS: 'portal-client' }, async () => {
+    expect(await publishedKeys(page)).toHaveLength(2);
+    const bob = await signedInPage(browser, DEMO_ACCOUNTS.bob);
+    await bob.context().close();
+  });
+});
+
+// A provider may name the claims by URI, as WS-Federation's claim types do:
+// the portal reads them under those names when its settings say so.
+test('the portal reads the claims under the URIs that a provider names them by', async ({ page }) => {
+  await withSignInSettings({ OIDC_CLAIM_NAMES: 'uri' }, async () => {
+    await signIn(page, DEMO_ACCOUNTS.alice);
+
+    const me: unknown = await (await page.request.get(`${PORTAL}/api/me`)).json();
+    expect({ name: field(me, 'name'), email: field(me, 'email'), groups: arrayField(me, 'groups').toSorted() }).toEqual({
+      name: 'Alice Martin',
+      email: 'alice.martin@dcs.test',
+      groups: ['dcs-maquette', 'dcs-maquette-admin'],
+    });
   });
 });
 

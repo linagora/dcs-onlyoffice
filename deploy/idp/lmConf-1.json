@@ -31,10 +31,19 @@
       "groups": "groups;string;always",
       "name": "cn",
       "preferred_username": "uid"
+    },
+    "dcs-tests": {
+      "email": "mail",
+      "family_name": "sn",
+      "given_name": "givenName",
+      "groups": "groups;string;always",
+      "name": "cn",
+      "preferred_username": "uid"
     }
   },
   "oidcRPMetaDataMacros": {
-    "dcs-maquette": {}
+    "dcs-maquette": {},
+    "dcs-tests": {}
   },
   "oidcRPMetaDataOptions": {
     "dcs-maquette": {
@@ -46,8 +55,8 @@
       "oidcRPMetaDataOptionsAdditionalAudiences": "https://tdf.__DOMAIN__",
       "oidcRPMetaDataOptionsAllowClientCredentialsGrant": 0,
       "oidcRPMetaDataOptionsAllowOffline": 0,
-      "oidcRPMetaDataOptionsAllowPasswordGrant": 1,
-      "oidcRPMetaDataOptionsAuthMethod": "client_secret_basic",
+      "oidcRPMetaDataOptionsAllowPasswordGrant": 0,
+      "oidcRPMetaDataOptionsAuthMethod": "private_key_jwt",
       "oidcRPMetaDataOptionsAuthorizationCodeExpiration": 60,
       "oidcRPMetaDataOptionsBypassConsent": 1,
       "oidcRPMetaDataOptionsClientID": "dcs-maquette",
@@ -81,15 +90,39 @@
       "oidcRPMetaDataOptionsDisplayName": "DCS OpenTDF provisioning",
       "oidcRPMetaDataOptionsPublic": 0,
       "oidcRPMetaDataOptionsRefreshToken": 0
+    },
+    "dcs-tests": {
+      "oidcRPMetaDataOptionsAccessTokenClaims": 1,
+      "oidcRPMetaDataOptionsAccessTokenExpiration": 60,
+      "oidcRPMetaDataOptionsAccessTokenJWT": 1,
+      "oidcRPMetaDataOptionsAccessTokenSignAlg": "RS256",
+      "oidcRPMetaDataOptionsActivation": 1,
+      "oidcRPMetaDataOptionsAdditionalAudiences": "https://tdf.__DOMAIN__",
+      "oidcRPMetaDataOptionsAllowClientCredentialsGrant": 0,
+      "oidcRPMetaDataOptionsAllowOffline": 0,
+      "oidcRPMetaDataOptionsAllowPasswordGrant": 1,
+      "oidcRPMetaDataOptionsAuthMethod": "client_secret_basic",
+      "oidcRPMetaDataOptionsClientID": "dcs-tests",
+      "oidcRPMetaDataOptionsClientSecret": "%SERVERENV:DCS_TESTS_CLIENT_SECRET%",
+      "oidcRPMetaDataOptionsDisplayName": "DCS end-to-end tests",
+      "oidcRPMetaDataOptionsIDTokenSignAlg": "RS256",
+      "oidcRPMetaDataOptionsPublic": 0,
+      "oidcRPMetaDataOptionsRefreshToken": 0,
+      "oidcRPMetaDataOptionsRule": "inGroup('dcs-maquette')",
+      "oidcRPMetaDataOptionsUserIDAttr": "uid"
     }
   },
   "oidcRPMetaDataOptionsExtraClaims": {
     "dcs-maquette": {
       "groups": "groups"
+    },
+    "dcs-tests": {
+      "groups": "groups"
     }
   },
   "oidcRPMetaDataScopeRules": {
-    "dcs-maquette": {}
+    "dcs-maquette": {},
+    "dcs-tests": {}
   },
   "oidcServiceAllowAuthorizationCodeFlow": 1,
   "oidcServiceAllowHybridFlow": 0,

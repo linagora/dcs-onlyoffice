@@ -1,0 +1,21 @@
+{
+  "name": "@dcs/pkcs11",
+  "private": true,
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts",
+    "./testing": "./src/testing.ts"
+  },
+  "scripts": {
+    "typecheck": "tsc -p tsconfig.json"
+  },
+  "dependencies": {
+    "pkcs11js": "2.1.7"
+  },
+  "devDependencies": {
+    "@peculiar/x509": "2.1.0",
+    "@types/node": "^22.0.0",
+    "reflect-metadata": "0.2.2",
+    "typescript": "7.0.2"
+  }
+}
