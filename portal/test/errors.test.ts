@@ -2,15 +2,11 @@ import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 import { fastify, type FastifyInstance, type InjectOptions } from 'fastify';
 import { registerErrorHandler } from '../src/errors.ts';
+import { fieldOf } from './json.ts';
 
 // What a failing call says, which no browser may read.
 const INTERNAL_DETAIL = 'connect ECONNREFUSED fictional-policy.internal:3001';
 const REQUEST_ID = 'fictional-request-7';
-
-// A field of a JSON object, null when the value is no object or lacks it.
-function fieldOf(value: unknown, name: string): unknown {
-  return typeof value === 'object' && value !== null && name in value ? (value as Record<string, unknown>)[name] : null; // SAFETY: an object that holds the field
-}
 
 // An application with the portal's handling of errors, and routes that fail,
 // declare an unavailable service or read a JSON body; its log lines go to
