@@ -144,6 +144,10 @@ spec:
               value: {{ include "dcs.kasUri" . | quote }}
             # Wraps the private half of the hybrid key the job creates.
             {{- include "dcs.secretEnv" (dict "root" $root "env" "KAS_ROOT_KEY" "key" "OPENTDF_KAS_ROOT_KEY") | nindent 12 }}
+            # The KAS key that new envelopes are sealed for: a new identifier
+            # rotates the key, and the key it replaces stays (ADR 0017).
+            - name: KAS_KEY_ID
+              value: {{ .Values.opentdf.kasKeyId | quote }}
           resources:
             requests: {cpu: 50m, memory: 128Mi}
             limits: {memory: 512Mi}

@@ -42,6 +42,11 @@ export interface PlatformKasKey {
   algorithm: string;
   // The private key, wrapped with the KAS's root key.
   wrappedPrivateKey: string | null;
+  // Rotated out: the KAS still unwraps with it, but seals nothing new for it.
+  rotated: boolean;
+  // When the registry created the key, and last changed it, if it says.
+  createdAt: string | null;
+  updatedAt: string | null;
 }
 
 export interface NewKasKey {
@@ -50,6 +55,12 @@ export interface NewKasKey {
   algorithm: string;
   publicPem: string;
   wrappedPrivateKey: string;
+}
+
+// A key that a rotation turned out, and when the registry got it, if it says.
+export interface RotatedKey {
+  keyId: string;
+  createdAt: string | null;
 }
 
 // The key new envelopes wrap their key for, and the KAS that holds it.
@@ -147,23 +158,45 @@ export class OpentdfPlatform {
   }
 
   async kasKey(kasId: string, keyId: string): Promise<PlatformKasKey | null> {
+    return (await this.kasKeys(kasId)).find((key) => key.keyId === keyId) ?? null;
+  }
+
+  // Every key the registry holds for the KAS, rotated out or not.
+  async kasKeys(kasId: string): Promise<PlatformKasKey[]> {
     const kasKeys = await this.#listAll('policy.kasregistry.KeyAccessServerRegistryService/ListKeys', { kasId }, 'kasKeys');
-    const found = kasKeys.map((kasKey) => field(kasKey, 'key')).find((key) => text(field(key, 'keyId')) === keyId);
-    return found === undefined
-      ? null
-      : { keyId, algorithm: requiredText(found, 'keyAlgorithm'), wrappedPrivateKey: text(field(field(found, 'privateKeyCtx'), 'wrappedKey')) };
+    return kasKeys.map((kasKey) => {
+      const key = field(kasKey, 'key');
+      const metadata = field(key, 'metadata');
+      return {
+        keyId: requiredText(key, 'keyId'),
+        algorithm: requiredText(key, 'keyAlgorithm'),
+        wrappedPrivateKey: text(field(field(key, 'privateKeyCtx'), 'wrappedKey')),
+        rotated: field(key, 'keyStatus') === 'KEY_STATUS_ROTATED',
+        createdAt: text(field(metadata, 'createdAt')),
+        updatedAt: text(field(metadata, 'updatedAt')),
+      };
+    });
   }
 
   // A key whose private half the KAS unwraps with its root key.
   async createRootKeyWrappedKey(key: NewKasKey): Promise<void> {
     await this.#call('policy.kasregistry.KeyAccessServerRegistryService/CreateKey', {
       kasId: key.kasId,
-      keyId: key.keyId,
       keyAlgorithm: key.algorithm,
-      keyMode: 'KEY_MODE_CONFIG_ROOT_KEY',
-      publicKeyCtx: { pem: Buffer.from(key.publicPem).toString('base64') },
-      privateKeyCtx: { keyId: ROOT_KEY_ID, wrappedKey: key.wrappedPrivateKey },
+      ...rootKeyWrapped(key),
     });
+  }
+
+  // Turns the KAS's active key `activeKeyId` into a rotated key, which the KAS
+  // still unwraps with, and creates the new key as the active one; the base
+  // key moves to it when it was the key rotated. Gives the key rotated out.
+  async rotateKey(activeKeyId: string, key: NewKasKey): Promise<RotatedKey> {
+    const answer = await this.#call('policy.kasregistry.KeyAccessServerRegistryService/RotateKey', {
+      key: { kasId: key.kasId, kid: activeKeyId },
+      newKey: { algorithm: key.algorithm, ...rootKeyWrapped(key) },
+    });
+    const rotatedOut = field(field(field(answer, 'rotatedResources'), 'rotatedOutKey'), 'key');
+    return { keyId: activeKeyId, createdAt: text(field(field(rotatedOut, 'metadata'), 'createdAt')) };
   }
 
   async baseKey(): Promise<PlatformBaseKey | null> {
@@ -202,6 +235,17 @@ export class OpentdfPlatform {
     }
     return answer.body;
   }
+}
+
+// What the registry needs of a key that the KAS unwraps with its root key, in
+// a creation as in a rotation, which name its algorithm each their way.
+function rootKeyWrapped(key: NewKasKey): Record<string, unknown> {
+  return {
+    keyId: key.keyId,
+    keyMode: 'KEY_MODE_CONFIG_ROOT_KEY',
+    publicKeyCtx: { pem: Buffer.from(key.publicPem).toString('base64') },
+    privateKeyCtx: { keyId: ROOT_KEY_ID, wrappedKey: key.wrappedPrivateKey },
+  };
 }
 
 function ruleOf(value: unknown): AttributeRule | null {

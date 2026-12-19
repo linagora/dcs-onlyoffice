@@ -1,4 +1,4 @@
-import { execFileSync } from 'node:child_process';
+import { execFileSync, spawnSync } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { mkdtemp, rm, writeFile } from 'node:fs/promises';
@@ -98,6 +98,28 @@ export async function withUnreachableToken(during: () => Promise<void>): Promise
     compose('restart', 'policy');
     compose('up', '-d', '--wait', '--no-deps', '--no-recreate', 'policy');
   }
+}
+
+// Runs the provisioning job once more, with the KAS key that deploy/.env
+// names, or with another, and gives its log, error output included, where its
+// warnings go. A new key rotates the stack's KAS key for good: the key it
+// replaces stays, rotated out, and the job leaves things as they are when
+// deploy/.env names that key again, as it still does after this.
+export function provisioningJobLog(kasKeyId: string | null): string {
+  const run = spawnSync('docker', ['compose', 'run', '--rm', '--no-deps', 'opentdf-provisioning'], {
+    cwd: COMPOSE_DIRECTORY,
+    encoding: 'utf8',
+    env: { ...process.env, ...(kasKeyId === null ? {} : { KAS_KEY_ID: kasKeyId }) },
+  });
+  if (run.status !== 0) {
+    throw new Error(`The provisioning job failed: ${run.stderr}`);
+  }
+  return `${run.stdout}${run.stderr}`;
+}
+
+// What a KAS key protects, as the portal's command reports it.
+export function kasKeyReport(keyId: string): unknown {
+  return JSON.parse(compose('exec', '-T', 'portal', 'node', 'src/kas-key-report.ts', keyId));
 }
 
 // Restarts the policy service with settings other than those of

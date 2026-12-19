@@ -90,6 +90,20 @@ WHERE ($1::text IS NULL OR document_id = $1)
 ORDER BY id DESC
 LIMIT $7`;
 
+// The entry of a sealed copy exported: its fields name the KAS key the copy
+// is sealed for, and those of the portions it holds, which the report of a
+// key's compromise reads (protected-by-kas-key.ts). The journal keeps its
+// entries as written: changing the message would leave out the earlier ones.
+export const SEALED_COPY_EXPORTED = 'Sealed copy exported';
+export const KAS_KEY_FIELD = 'kasKeyId';
+export const PORTION_KAS_KEYS_FIELD = 'portionKasKeyIds';
+
+const SELECT_SEALED_COPY_EXPORTS = `
+SELECT id, recorded_at, category, message, document_id, people, fields
+FROM journal.entries
+WHERE category = 'export' AND message = $1
+ORDER BY id`;
+
 // The journal: every entry goes to the portal's log, as it always did, with
 // the people it names, and to the stack's database, where the portal's role
 // may only add entries and read them (ADR 0007). An entry the database
@@ -140,6 +154,21 @@ export class Journal {
 
   async close(): Promise<void> {
     await this.#pool.end();
+  }
+}
+
+// Every sealed copy exported, oldest first, for the command that reports what
+// a KAS key protects, which reads the journal once, outside the portal's
+// server.
+export async function sealedCopyExports(database: JournalDatabaseSettings): Promise<StoredJournalEntry[]> {
+  const client = new pg.Client(database);
+  await client.connect();
+  try {
+    const result = await client.query(SELECT_SEALED_COPY_EXPORTS, [SEALED_COPY_EXPORTED]);
+    const rows: unknown[] = result.rows;
+    return rows.map(storedEntryOf);
+  } finally {
+    await client.end();
   }
 }
 

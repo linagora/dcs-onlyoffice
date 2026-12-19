@@ -76,7 +76,7 @@ export function loadConfig(env: NodeJS.ProcessEnv): PortalConfig {
     clearanceCheckSeconds: readClearanceCheckSeconds(env),
     sealedCopyExport: readSealedCopyExport(env),
     copyGuard: readCopyGuard(env),
-    documentsDirectory: env.DOCUMENTS_DIR ?? '/data/documents',
+    documentsDirectory: documentsDirectoryFrom(env),
     templatesDirectory: env.TEMPLATES_DIR ?? '/templates',
     pluginDirectory: env.PLUGIN_DIR ?? path.join(import.meta.dirname, '..', 'plugin-dist'),
     port: Number(env.PORT ?? '3000'),
@@ -91,13 +91,22 @@ export function loadConfig(env: NodeJS.ProcessEnv): PortalConfig {
       claimNames: readClaimNames(env),
       resource: env.OIDC_RESOURCE || null,
     },
-    journalDatabase: {
-      host: env.JOURNAL_DB_HOST ?? 'postgres',
-      port: Number(env.JOURNAL_DB_PORT ?? '5432'),
-      database: env.JOURNAL_DB_NAME ?? 'opentdf',
-      user: env.JOURNAL_DB_USER ?? 'dcs_journal',
-      password: requireEnv(env, 'JOURNAL_DB_PASSWORD'),
-    },
+    journalDatabase: journalDatabaseFrom(env),
+  };
+}
+
+// Where the portal stores documents; the report of a KAS key reads it too.
+export function documentsDirectoryFrom(env: NodeJS.ProcessEnv): string {
+  return env.DOCUMENTS_DIR ?? '/data/documents';
+}
+
+export function journalDatabaseFrom(env: NodeJS.ProcessEnv): JournalDatabaseSettings {
+  return {
+    host: env.JOURNAL_DB_HOST ?? 'postgres',
+    port: Number(env.JOURNAL_DB_PORT ?? '5432'),
+    database: env.JOURNAL_DB_NAME ?? 'opentdf',
+    user: env.JOURNAL_DB_USER ?? 'dcs_journal',
+    password: requireEnv(env, 'JOURNAL_DB_PASSWORD'),
   };
 }
 

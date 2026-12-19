@@ -204,6 +204,12 @@ holds "key: POLICY_CLIENT_SECRET"
 render_template "OpenTDF's provisioning job" opentdf.yaml
 holds "key: POLICY_CLIENT_SECRET"
 
+# The provisioning job makes the KAS key the values name the one new
+# envelopes are sealed for, and rotates to another at a release that names it.
+holds "name: KAS_KEY_ID" 'value: "hybrid-1"'
+render_template "OpenTDF's provisioning job" opentdf.yaml opentdf.kasKeyId=hybrid-2
+holds 'value: "hybrid-2"'
+
 # The portal signs its client assertions with its key in SoftHSM's token, and
 # decrypts the ID tokens that a provider encrypts to it with another, in a
 # volume of its own that an init container readies, which the node user may

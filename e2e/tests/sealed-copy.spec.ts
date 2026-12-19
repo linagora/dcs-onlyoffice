@@ -165,10 +165,11 @@ test("a sealed copy carries its document label's attribute values, informative c
     .toEqual({ portions: ['ztdf'], whole: true });
 });
 
-test('each export goes into the journal, with who exported the copy and the document label it carries', async ({ page }) => {
+test('each export goes into the journal, with who exported the copy, the document label it carries and the KAS key it is sealed for', async ({ page }) => {
   const documentId = await uploadedReport(page, SPECIAL_FRANCE_CODE);
 
-  expect((await browserFetch(page, `/documents/${documentId}/export`)).status).toBe(200);
+  const copy = await browserFetch(page, `/documents/${documentId}/export`);
+  expect(copy.status).toBe(200);
 
   const row = await journalRow(page, { document: documentId, category: 'export' }, 'Sealed copy exported');
   await expect(row).toHaveCount(1);
@@ -176,7 +177,9 @@ test('each export goes into the journal, with who exported the copy and the docu
   await expect(row).toContainText('Alice Martin');
   await expect(row).toContainText('alice.martin@dcs.test');
   await expect(row).toContainText('exporter');
-  expect(await journalFields(row)).toEqual({ label: SPECIAL_FRANCE_CODE });
+  const [keyAccess] = (await envelopeManifestOf(copy.body.toString('base64'))).keyAccess;
+  // The report holds no protected portion, hence no portion's key.
+  expect(await journalFields(row)).toEqual({ label: SPECIAL_FRANCE_CODE, kasKeyId: keyAccess?.kid, portionKasKeyIds: [] });
 });
 
 // A stored file whose signature does not verify gets no label vouched for:

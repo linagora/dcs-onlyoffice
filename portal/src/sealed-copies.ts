@@ -5,7 +5,8 @@ import type { UserIdentity } from './auth/sessions.ts';
 import { LABEL_NAMESPACE } from './binding.ts';
 import { type CheckedDocument, DOCUMENT_ID_HEADER, LATEST_SIGNATURE_HEADER, NOT_THE_LATEST } from './binding-signature.ts';
 import { DOCUMENT_FORMATS, type StoredDocument } from './documents.ts';
-import { type Journal, journalPerson } from './journal.ts';
+import { type Journal, journalPerson, KAS_KEY_FIELD, PORTION_KAS_KEYS_FIELD, SEALED_COPY_EXPORTED } from './journal.ts';
+import { kasKeysOf, portionEnvelopesIn } from './portion-envelopes.ts';
 
 type Interceptor = NonNullable<OpenTDFOptions['interceptors']>[number];
 type AssertionConfig = NonNullable<CreateTDFOptions['assertionConfigs']>[number];
@@ -42,7 +43,11 @@ interface Refusal {
   changedParts: string[];
 }
 
-type Sealing = { status: 'sealed'; content: Uint8Array; label: SealedCopyLabel } | Refusal;
+// With the KAS key the copy is sealed for, which the journal records, so
+// that the report of that key's compromise finds the copy
+// (protected-by-kas-key.ts), and those of the portions the copy holds, in
+// their own envelopes, which whoever opens the copy holds.
+type Sealing = { status: 'sealed'; content: Uint8Array; label: SealedCopyLabel; kasKeyId: string; portionKasKeyIds: string[] } | Refusal;
 
 // What the person who asked for a sealed copy gets: the copy, a refusal with
 // its reason for them, or nothing yet, because a service could not answer.
@@ -115,7 +120,14 @@ export class SealedCopies {
       this.#journal.record({ category: 'export', level: 'warn', message: 'Sealed copy refused', documentId: document.id, fields: { reason, changedParts }, people });
       return { status: 'refused', message: refusalMessage(sealing) };
     }
-    this.#journal.record({ category: 'export', level: 'info', message: 'Sealed copy exported', documentId: document.id, fields: { label: sealing.label.code }, people });
+    this.#journal.record({
+      category: 'export',
+      level: 'info',
+      message: SEALED_COPY_EXPORTED,
+      documentId: document.id,
+      fields: { label: sealing.label.code, [KAS_KEY_FIELD]: sealing.kasKeyId, [PORTION_KAS_KEYS_FIELD]: sealing.portionKasKeyIds },
+      people,
+    });
     return { status: 'sealed', content: sealing.content };
   }
 
@@ -141,7 +153,23 @@ export class SealedCopies {
       return answer;
     }
     const sealed = await this.#sealed(file, document, answer.label);
-    return sealed.status === 'refused' ? sealed : { status: 'sealed', content: sealed.content, label: answer.label };
+    return sealed.status === 'refused' ? sealed : { ...sealed, label: answer.label, portionKasKeyIds: await this.#portionKasKeysOf(stored, document) };
+  }
+
+  // The KAS keys of the portions that the sealed file holds, in their own
+  // envelopes. An envelope that cannot be read names none, and is logged.
+  async #portionKasKeysOf(file: Uint8Array, document: StoredDocument): Promise<string[]> {
+    const keys = new Set<string>();
+    for (const { portionId, envelope } of await portionEnvelopesIn(file)) {
+      try {
+        for (const key of await kasKeysOf(envelope)) {
+          keys.add(key);
+        }
+      } catch (error: unknown) {
+        this.#log.warn({ documentId: document.id, portionId, err: error }, "A sealed copy's portion envelope names no KAS key that can be read");
+      }
+    }
+    return [...keys].sort();
   }
 
   // The label authority's answer about the stored file's label.
@@ -163,7 +191,7 @@ export class SealedCopies {
   }
 
   // The whole stored file, sealed.
-  async #sealed(file: Uint8Array, document: CheckedDocument, label: SealedCopyLabel): Promise<{ status: 'sealed'; content: Uint8Array } | Refusal> {
+  async #sealed(file: Uint8Array, document: CheckedDocument, label: SealedCopyLabel): Promise<{ status: 'sealed'; content: Uint8Array; kasKeyId: string } | Refusal> {
     const assertion: AssertionConfig = {
       id: DOCUMENT_LABEL_ASSERTION_ID,
       type: 'handling',
@@ -208,8 +236,7 @@ export class SealedCopies {
         'The platform did not answer',
       );
       const content = new Uint8Array(await new Response(stream).arrayBuffer());
-      await this.#checkKeyAccess(client, content);
-      return { status: 'sealed', content };
+      return { status: 'sealed', content, kasKeyId: await this.#checkedKasKey(client, content) };
     } catch (error: unknown) {
       if (declined.refusal !== null) {
         return declined.refusal;
@@ -222,13 +249,19 @@ export class SealedCopies {
   // falls back, with nothing but a log line, on the KAS it was given, at the
   // platform's internal address: no reader outside could open that copy, and
   // the upload of a sealed copy refuses any KAS but the platform's. Such a
-  // copy is not given, nor recorded as exported.
-  async #checkKeyAccess(client: OpenTDF, content: Uint8Array): Promise<void> {
+  // copy is not given, nor recorded as exported. Gives the KAS key the copy is
+  // sealed for, which a copy must name too.
+  async #checkedKasKey(client: OpenTDF, content: Uint8Array): Promise<string> {
     const manifest = await client.open({ source: { type: 'buffer', location: content } }).manifest();
-    const keyAccess = manifest.encryptionInformation.keyAccess.map(({ type, url }) => ({ type, url }));
-    if (keyAccess.length !== 1 || keyAccess[0]?.url !== this.#publicKasUrl) {
+    const keyAccess = manifest.encryptionInformation.keyAccess.map(({ type, url, kid }) => ({ type, url, kid }));
+    const [only] = keyAccess;
+    if (keyAccess.length !== 1 || only?.url !== this.#publicKasUrl) {
       throw new Error(`The copy does not name the platform's KAS at its public address: ${JSON.stringify(keyAccess)}`);
     }
+    if (typeof only.kid !== 'string' || only.kid === '') {
+      throw new Error('The copy names no KAS key');
+    }
+    return only.kid;
   }
 
   // The label authority's signature of the binding the SDK computed for the
