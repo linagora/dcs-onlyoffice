@@ -679,6 +679,28 @@ describe('the mission profile tool', () => {
     }
   });
 
+  it('prints a profile for review, with each field and who signed it', async () => {
+    const endorsed = await endorsedProfile();
+
+    const result = await profileTool(['print', endorsed]);
+
+    assert.equal(result.code, 0, result.stderr);
+    const lines = result.stdout.split('\n');
+    for (const expected of [
+      'Mission/@id: northwind-26',
+      'Mission/Context/@value: NORTHWIND 26',
+      `Policies/Policy[${NATIONAL.oid}]/@governing: true`,
+      'Issuers/Issuer[https://broker.fictional.test]/Claim[username]/@name: uid',
+      'Participants/Participant[xde]/Identity/@subjectDomain: xde.fictional.test',
+      'KeyAccessMode: any-of',
+      'Signature[mission-authority]: CN=Fictional mission authority',
+      'Signature[endorsement]: CN=Fictional accreditation',
+    ]) {
+      assert.ok(lines.includes(expected), `the listing holds ${expected}:\n${result.stdout}`);
+    }
+    assert.ok(lines.some((line) => line.startsWith('Participants/Participant[xfr]/TrustAnchors/TrustAnchor: CN=Fictional France Root')));
+  });
+
   it('refuses a context value that the national policy does not define', async () => {
     const unknownContext = settings();
     Object.assign((unknownContext.mission as { context: object }).context, { value: 'ATLANTIC 99' }); // SAFETY: the settings' own shape

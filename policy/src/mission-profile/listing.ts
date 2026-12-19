@@ -1,11 +1,12 @@
 import { X509Certificate } from 'node:crypto';
 import type { Element } from '@xmldom/xmldom';
+import { carriedCertificatesOf } from '../binding-signature.ts';
 import { distinguishedName } from '../certification-paths.ts';
 import { childElements } from '../xml.ts';
 import { profileDocument } from './document.ts';
 
-// A mission profile as fields, each a path and a value, to show what a
-// version changes from the one before. The elements of a list
+// A mission profile as fields, each a path and a value, for review and to
+// show what a version changes from the one before. The elements of a list
 // are told apart in their path by the attribute that names them or, in an
 // ordered list, by their position.
 
@@ -24,6 +25,17 @@ const NAMING_ATTRIBUTES: Readonly<Record<string, string>> = {
   Kas: 'url',
 };
 const ORDERED_ELEMENTS: ReadonlySet<string> = new Set(['Level']);
+
+// The fields of a profile, then each signature with the subject of the
+// certificate it carries first, as the certificate says: `verify` tells
+// whether the signatures hold.
+export function profileListing(xml: string): string[] {
+  const signatures = profileDocument(xml).signatures.map((signature) => {
+    const [certificate] = carriedCertificatesOf(signature) ?? [];
+    return `Signature[${signature.getAttribute('Id') ?? ''}]: ${certificate === undefined ? 'no certificate' : distinguishedName(certificate.subject)}`;
+  });
+  return [...profileFields(xml).map(lineOf), ...signatures];
+}
 
 // What a version changes from the one before: the fields it no longer
 // holds, marked -, and those it adds, marked +, in the order of their paths.

@@ -7,7 +7,7 @@ import type { CertificateStatuses } from './certification-paths.ts';
 import { FetchedStatuses } from './fetched-statuses.ts';
 import { assembleProfile } from './mission-profile/assemble.ts';
 import { ProfileError } from './mission-profile/errors.ts';
-import { profileDifferences } from './mission-profile/listing.ts';
+import { profileDifferences, profileListing } from './mission-profile/listing.ts';
 import { checkMission, type DesignatedPolicy, designatedPolicies } from './mission-profile/policies.ts';
 import { readProfileSettings } from './mission-profile/settings.ts';
 import { type ProfileRole, signedProfile } from './mission-profile/signatures.ts';
@@ -17,14 +17,17 @@ import { type RevocationList, readRevocationList, revocationListsFrom } from './
 
 // The mission profile tool: assembles a mission profile from its settings and
 // the SPIFs it designates, signs it as mission authority and endorses it,
-// both through PKCS#11 (docs/specification/mission-profiles.md, ADR 0018).
-// The token comes from PKCS11_MODULE, PKCS11_TOKEN_LABEL and PKCS11_PIN.
+// both through PKCS#11, verifies both signatures, shows what a version
+// changes and prints a profile for review (docs/specification/
+// mission-profiles.md, ADR 0018). The token comes from PKCS11_MODULE,
+// PKCS11_TOKEN_LABEL and PKCS11_PIN.
 
 const USAGE = [
   'Usage: node src/mission-profile.ts assemble <settings.json> --spif <file> [--spif <file>...] --out <profile.xml>',
   '       node src/mission-profile.ts sign|endorse <profile.xml> --key-label <label> [--chain <certificates.pem>] --out <signed.xml>',
   '       node src/mission-profile.ts verify <profile.xml> --mission-anchors <certificates.pem> --endorsing-anchors <certificates.pem> [--revocation-lists <lists.pem>] [--fetch-status]',
   '       node src/mission-profile.ts diff <before.xml> <after.xml>',
+  '       node src/mission-profile.ts print <profile.xml>',
 ].join('\n');
 
 async function assemble(args: string[]): Promise<void> {
@@ -175,6 +178,14 @@ async function main([command, ...args]: string[]): Promise<number> {
           throw new ProfileError(USAGE);
         }
         process.stdout.write(`${profileDifferences(await readFile(before, 'utf8'), await readFile(after, 'utf8')).join('\n')}\n`);
+        return 0;
+      }
+      case 'print': {
+        const [profile] = args;
+        if (profile === undefined) {
+          throw new ProfileError(USAGE);
+        }
+        process.stdout.write(`${profileListing(await readFile(profile, 'utf8')).join('\n')}\n`);
         return 0;
       }
       default:
