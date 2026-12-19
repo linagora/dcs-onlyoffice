@@ -1,5 +1,7 @@
 <?xml version="1.0" encoding="UTF-8"?>
-<!-- The schema of a mission profile, version 1 (mission-profiles.md). -->
+<!-- The schema of a mission profile, version 1 (mission-profiles.md).
+     Copyright 2026 LINAGORA, licensed under Creative Commons Attribution
+     4.0 International (CC BY 4.0), as the specification states. -->
 <xs:schema xmlns:xs="http://www.w3.org/2001/XMLSchema"
     xmlns:mp="urn:linagora:dcs:mission-profile:1"
     targetNamespace="urn:linagora:dcs:mission-profile:1"
