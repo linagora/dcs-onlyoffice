@@ -217,7 +217,7 @@ export async function signedByAnotherTool(docx: Uint8Array): Promise<Buffer> {
 
 // Whether the xmlsec1 at hand is of the 1.2 series, as the CI's is, whose
 // options differ from those of 1.3.
-function isXmlsec12(): boolean {
+export function isXmlsec12(): boolean {
   return /xmlsec1 1\.2\./.test(execFileSync('xmlsec1', ['--version'], { encoding: 'utf8' }));
 }
 
