@@ -15,6 +15,7 @@ In hosted mode, the stack runs on a Docker host behind an existing reverse proxy
   - access tokens as JWT signed RS256 by a key that has a key id, because the OpenTDF platform validates them itself and cannot use opaque tokens;
   - the claims `email`, `preferred_username`, `name` and `groups` (a JSON array) inside the access token, because the platform only reads the access token;
   - the same claims inside the ID token, which a key of the key set the provider publishes at its `jwks_uri` signs: the portal checks the signature, and takes the person from the ID token, never from UserInfo. For a provider that names these claims by URI, as WS-Federation's claim types do, set `OIDC_CLAIM_NAMES=uri`, or the name of each claim; OpenTDF reads the access token's groups and user name under the names that `deploy/opentdf/opentdf.yaml` gives, `groups` and `preferred_username`;
+  - when the provider encrypts the ID token, encryption to the key the portal publishes for it, with ECDH-ES or one of its variants with AES Key Wrap, and AES-GCM or AES-CBC with HMAC-SHA-2 ([Encrypted ID tokens](#encrypted-id-tokens));
   - the platform's URL, `https://tdf.<DOMAIN>`, as an additional audience of the access token (or set `OIDC_AUDIENCE` to the audience the provider issues, often the client id);
   - online refresh tokens.
 
@@ -44,6 +45,7 @@ Create `deploy/.env` with `deploy/scripts/init-env.sh`, which generates the secr
 | `OIDC_TOKEN_ENDPOINT_AUTH_METHOD` | unset, for `private_key_jwt`; for a provider that cannot take the portal's assertion, `client_secret_basic`, or `client_secret_post` when it does not decode the client id and secret that HTTP Basic carries form-encoded, as RFC 6749 asks |
 | `OIDC_CLIENT_SECRET` | the client's secret, when the portal authenticates with one |
 | `CLIENT_ASSERTION_CERTIFICATE` | the certificate that your own authority issued for the portal's key, when the demo authority does not certify it ([The portal's key](#the-portals-key)) |
+| `TOKEN_DECRYPTION_CERTIFICATE` | the certificate that your own authority issued for the key the portal decrypts ID tokens with, when the demo authority does not certify it ([Encrypted ID tokens](#encrypted-id-tokens)) |
 | `OIDC_RESOURCE` | the resource the portal asks tokens for, when it is not OpenTDF's audience, `OIDC_AUDIENCE`, else `https://tdf.<DOMAIN>` |
 | `OIDC_CLAIM_NAMES`, `OIDC_NAME_CLAIM`, `OIDC_EMAIL_CLAIM`, `OIDC_USERNAME_CLAIM`, `OIDC_GROUPS_CLAIM` | `uri`, or the name of each claim, for a provider that does not name the claims as OpenID Connect does |
 | `OIDC_SCOPES` | `openid profile email groups` |
@@ -120,6 +122,23 @@ To change the key, publish the new one first: set `CLIENT_ASSERTION_PUBLISHED_KE
 A shared secret, `client_secret_basic` or `client_secret_post`, remains for a provider that cannot verify an assertion. It costs more: the secret travels with every token request, sits in `deploy/.env` and in the provider's configuration, and in every copy of either, and whoever reads it in any of these places authenticates as the portal; the portal's key never leaves its token. Keep a shared secret for a provider that offers nothing else, give it a random value that only the portal and the provider hold, and change it at once if a copy leaks.
 
 The portal checks the signature of every ID token against the keys the provider publishes, rather than trusting the TLS connection alone, and refuses one that none of them verifies: the person gets a page that asks to sign in again, and the portal's log says why. It names in its requests the resource it asks tokens for, `OIDC_RESOURCE` ([RFC 8707](https://www.rfc-editor.org/rfc/rfc8707)), OpenTDF's audience by default: a provider that supports resource indicators then limits the tokens to it; LemonLDAP::NG 2.23 ignores the parameter ([research note](research/lemonldap-ng-local-idp.md#resource-indicators)).
+
+### Encrypted ID tokens
+
+A provider may encrypt the ID tokens it issues to the portal, as JWE ([RFC 7516](https://www.rfc-editor.org/rfc/rfc7516)), so that the portal alone reads them. The portal decrypts them with another key of its token, an EC P-256 key for key agreement, which the `portal-token` job generates under `TOKEN_DECRYPTION_KEY_LABEL`, `portal-decryption` by default, and has the demo authority certify for key agreement, unless `TOKEN_DECRYPTION_CERTIFICATE` gives the certificate that your own authority issued for it. The portal publishes it in the same key set, with `use` set to `enc`, `alg` to `ECDH-ES`, and an identifier of its own: register it at the provider as the key to encrypt the portal's ID tokens to, by the `jwks_uri` or the key set, as the provider allows. The portal decrypts an encrypted ID token, then checks it as any other; it refuses one that does not decrypt, with the page that asks to sign in again, and its log says why.
+
+The portal accepts these algorithms ([RFC 7518](https://www.rfc-editor.org/rfc/rfc7518), sections 4.6 and 5):
+
+- key management: `ECDH-ES`, `ECDH-ES+A128KW`, `ECDH-ES+A192KW` and `ECDH-ES+A256KW`, to its P-256 key;
+- content encryption: `A128GCM`, `A192GCM`, `A256GCM`, `A128CBC-HS256`, `A192CBC-HS384` and `A256CBC-HS512`.
+
+Its key names `ECDH-ES`, which some providers require of a key, and then use alone: set such a provider to `ECDH-ES`. A provider that encrypts to RSA keys only, with RSA-OAEP, cannot encrypt to the portal. The token agrees on the secret of each ID token with the provider's ephemeral key, which must lie on P-256; the portal derives the keys from that secret, and decrypts. PKCS#11 has no key derivation of JOSE's: the secret of each ID token leaves the token, the key never does ([ADR 0016](adr/0016-the-portal-decrypts-id-tokens-with-a-key-of-its-own-token.md)), and a token that does not let a derived secret be read cannot decrypt for the portal.
+
+From a version without this key, the job generates it at the next start, and has the demo authority certify it. With your own PKI, the job stops at that start and names the public key to certify, as for the portal's other key: give the certificate in `TOKEN_DECRYPTION_CERTIFICATE`, and the portal starts. A token that the job does not ready, such as a hardware token, must hold the key, for key agreement on P-256, and its certificate beside it under `TOKEN_DECRYPTION_KEY_LABEL` before the portal starts.
+
+To change the key, set `TOKEN_DECRYPTION_KEY_LABEL` to a label the token does not hold yet, such as `portal-decryption-2`, and `TOKEN_DECRYPTION_PREVIOUS_KEY_LABELS` to the previous label, then run `docker compose up -d`: the job generates the key, the portal publishes it alone, and still decrypts with the previous one, to which the provider may encrypt until it reads the key set again, or until you register the new key there. Then empty `TOKEN_DECRYPTION_PREVIOUS_KEY_LABELS`: the token keeps the previous key, which nothing decrypts with any more.
+
+The portal decrypts only when it authenticates with its key: with a shared secret, it holds no token, publishes no key, and refuses an encrypted ID token. It does not ask for UserInfo, so that a provider's encrypted UserInfo answers do not concern it: it takes the person from the ID token. LemonLDAP::NG 2.23.4, the stack's local IdP, encrypts no token to a relying party, whatever its options say; its development version, 2.24.0, does ([research note](research/lemonldap-ng-local-idp.md#11-encrypted-id-tokens)).
 
 ## Document Server
 

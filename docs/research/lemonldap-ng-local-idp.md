@@ -933,6 +933,58 @@ token (VERIFIED by the end-to-end test that signs in with
 
 ---
 
+## 11. Encrypted ID tokens
+
+Added with the portal's decryption of ID tokens (#334), on 2026-12-19, by
+reading the source in the images `yadd/lemonldap-ng-full:2.23.4-1`, which the
+stack runs, `yadd/lemonldap-ng-full:latest` as published on 2026-12-11, also
+2.23.4, and `yadd/lemonldap-ng-full:dev` as published on 2026-12-17, 2.24.0.
+Nothing below was tried.
+
+LemonLDAP::NG 2.23.4 encrypts no token to a relying party, whatever the
+relying party's options say (read in the source of both 2.23.4 images,
+UNVERIFIED by a run):
+
+- `encryptToken` in [S:Issuer] encrypts the token with
+  `Crypt::JWT::encode_jwt` into `$tmp`, then returns `$token`, the token in
+  clear.
+- It looks the relying party's key up under `rpEncKey->{$rp}->{$alg}`, where
+  the code that reads the relying party's key set, in
+  [S:Lib/OpenIDConnect.pm], keeps it under `rpEncKey->{$rp}->{keys}->{$alg}`:
+  it finds none, logs `No compatible key found for <rp> with algorithm <alg>`,
+  and returns the token in clear before it even encrypts.
+- `createIDToken` in [S:Lib/OpenIDConnect.pm] passes the encryption options
+  of the access token, `oidcRPMetaDataOptionsAccessTokenEncKeyMgtAlg` and
+  `oidcRPMetaDataOptionsAccessTokenEncContentEncAlg`, and the code that
+  builds a JWT access token those of the ID token.
+
+The development version, 2.24.0, fixes all three, and writes `cty` `JWT` and
+the key's `kid` in the JWE's header (read in its source, UNVERIFIED by a
+run). Until the stack
+runs a release that encrypts, the portal's own tests show the decryption with
+a fictional provider, and #336 is to make the local IdP encrypt.
+
+How the relying party's keys and the algorithms meet, in both versions (read
+in the source, UNVERIFIED by a run, but for the key set itself: the IdP of
+the stack takes the portal's key set, its key for encryption included, and
+people sign in, VERIFIED by the end-to-end tests):
+
+- The IdP reads the keys of the relying party's key set whose `use` is `enc`
+  or `sig`. A key without `alg` gets `RSA-OAEP` when it is an RSA key, and
+  `ES256` when it is an EC key: an EC key that the IdP is to encrypt to must
+  name its algorithm, as the portal's does, with `ECDH-ES`.
+- It keeps one key to encrypt to: the first key whose `use` is `enc` for the
+  first algorithm, in this order, that some key names: `RSA-OAEP`, `ECDH-ES`,
+  `RSA-OAEP-256`, `ECDH-ES+A256KW`, `ECDH-ES+A192KW`, `ECDH-ES+A128KW`,
+  `RSA1_5` ([S:OIDC/Constants.pm], `ENC_ALG_SUPPORTED`). It encrypts only
+  with the algorithm that the key names: with the portal's key, the key
+  management option must be `ECDH-ES`.
+- Content encryption: `A256CBC-HS512`, `A256GCM`, `A192CBC-HS384`, `A192GCM`,
+  `A128CBC-HS256` and `A128GCM` (`ENC_SUPPORTED`), `A128CBC-HS256` when the
+  options name none.
+
+---
+
 ## Appendix: validation script
 
 Condensed, stdlib-only version of the Python harness used for section 8.6

@@ -1,5 +1,7 @@
 # The portal signs in with a key of its own token
 
+> Since [ADR 0016](0016-the-portal-decrypts-id-tokens-with-a-key-of-its-own-token.md), the portal's token also keeps a key for key agreement, with which the portal decrypts the ID tokens that a provider encrypts to it, and which it publishes for encryption in the same key set.
+
 Until now, the portal authenticated to the identity provider's token endpoint with a secret it shared with the provider, which travelled with every token request and sat in `deploy/.env`, in the provider's configuration and in every copy of either. Whoever read it in any of these places could authenticate as the portal.
 
 The portal now authenticates with an assertion that its own key signs (`private_key_jwt`, RFC 7523). The key, an EC P-256 key, lives in a PKCS#11 token of the portal's own, beside its certificate, and never leaves it, as the label authority's keys do in theirs ([ADR 0012](0012-the-label-authority-keeps-its-key-in-a-pkcs11-token.md)). A job of the policy service's image readies the token, as it readies the label authority's: it generates the key, and keeps beside it the certificate that the deployment's PKI issued, else one that the demo authority issues, whose key therefore reaches both jobs. The assertion's header names the key, by the thumbprint of its members (RFC 7638), and its certificate, by `x5t#S256`, so that a provider finds the key by either.
