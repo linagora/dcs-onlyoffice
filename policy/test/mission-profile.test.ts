@@ -1,0 +1,397 @@
+import assert from 'node:assert/strict';
+import { execFile } from 'node:child_process';
+import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
+import { after, before, describe, it } from 'node:test';
+import { promisify } from 'node:util';
+import { type Document, DOMParser, type Element } from '@xmldom/xmldom';
+import { type Authority, authority } from './certificates.ts';
+
+const run = promisify(execFile);
+const TOOL = path.join(import.meta.dirname, '..', 'src', 'mission-profile.ts');
+const FIXTURES = path.join(import.meta.dirname, 'fixtures', 'missions');
+const NATIONAL_SPIF = path.join(FIXTURES, 'national.spif.xml');
+const ALLIANCE_SPIF = path.join(FIXTURES, 'alliance.spif.xml');
+const PROFILE_NAMESPACE = 'urn:linagora:dcs:mission-profile:1';
+
+// The fictional policies, as their authorities publish them: OID, version,
+// and the SHA-256 digest of the file, which `shasum -a 256` gives.
+const NATIONAL = { oid: '2.25.143208112468129358745121396417640823221', version: '3', sha256: 'ac0adc75b4d191326d40c414850df060fe887807bd469d1b9bd32e93464444e8' };
+const ALLIANCE = { oid: '2.25.262009453715340211736487108547298361412', version: '7', sha256: 'f4430e6f09ab837513e7d78a0d8f8ad72bf915b376e00c53406f930e1c4c83e1' };
+
+// Fingerprints of fictional KAS keys, as their operators give them.
+const XFR_KAS_KEY = 'a1'.repeat(32);
+const XFR_KAS_NEXT_KEY = 'b2'.repeat(32);
+const XFR_COI_KAS_KEY = 'c3'.repeat(32);
+const XDE_KAS_KEY = 'd4'.repeat(32);
+
+// The settings of a mission profile, as a mission authority writes them;
+// files are named relative to the settings file.
+function settings(): Record<string, unknown> {
+  return {
+    mission: {
+      id: 'northwind-26',
+      name: 'Exercise NORTHWIND 26',
+      version: 1,
+      state: 'open',
+      validity: { notBefore: '2027-01-01T00:00:00Z', notAfter: '2027-06-30T23:59:59Z' },
+      context: { tagSet: 'Context', value: 'NORTHWIND 26' },
+      release: { tagSet: 'Releasable To', nations: ['XFR', 'XDE'] },
+    },
+    policies: [
+      { ...NATIONAL, governing: true },
+      { ...ALLIANCE, governing: false },
+    ],
+    issuers: [
+      { issuer: 'https://idp.xfr.fictional.test', claims: { name: 'name', email: 'email', username: 'preferred_username', groups: 'groups' } },
+      { issuer: 'https://broker.fictional.test', claims: { name: 'displayName', email: 'mail', username: 'uid', groups: 'memberOf' } },
+    ],
+    securityOfficers: [{ issuer: 'https://idp.xfr.fictional.test', subject: 'officer-0001' }],
+    participants: [
+      {
+        id: 'xfr',
+        name: 'Fictional France',
+        entry: '2027-01-01T00:00:00Z',
+        exit: null,
+        trustAnchors: ['anchors/xfr-root.pem'],
+        certificateStatus: { sources: ['http://pki.xfr.fictional.test/root.crl'], maxAgeHours: 24 },
+        identity: { issuer: 'https://idp.xfr.fictional.test', subjectDomain: null },
+        keyAccessGroups: [
+          {
+            id: 'xfr-national',
+            authority: 'Fictional France',
+            kas: [
+              { url: 'https://kas1.xfr.fictional.test/kas', keyFingerprints: [XFR_KAS_KEY, XFR_KAS_NEXT_KEY] },
+              { url: 'https://kas2.xfr.fictional.test/kas', keyFingerprints: [XFR_KAS_KEY] },
+            ],
+          },
+          { id: 'coi-logistics', authority: 'Fictional Logistics Community', kas: [{ url: 'https://kas.coi.fictional.test/kas', keyFingerprints: [XFR_COI_KAS_KEY] }] },
+        ],
+      },
+      {
+        id: 'xde',
+        name: 'Fictional Germany',
+        entry: '2027-02-01T00:00:00Z',
+        exit: '2027-05-31T23:59:59Z',
+        trustAnchors: ['anchors/xde-root.pem'],
+        certificateStatus: { sources: ['http://pki.xde.fictional.test/ocsp'], maxAgeHours: 12 },
+        identity: { issuer: 'https://broker.fictional.test', subjectDomain: 'xde.fictional.test' },
+        keyAccessGroups: [{ id: 'xde-national', authority: 'Fictional Germany', kas: [{ url: 'https://kas.xde.fictional.test/kas', keyFingerprints: [XDE_KAS_KEY] }] }],
+      },
+    ],
+  };
+}
+
+// A certificate's DER, base64-encoded, as its PEM holds it.
+function derOf(pem: string): string {
+  return pem.replace(/-----(BEGIN|END) CERTIFICATE-----/g, '').replace(/\s/g, '');
+}
+
+interface ToolRun {
+  code: number;
+  stdout: string;
+  stderr: string;
+}
+
+async function profileTool(args: string[]): Promise<ToolRun> {
+  try {
+    const { stdout, stderr } = await run(process.execPath, [TOOL, ...args]);
+    return { code: 0, stdout, stderr };
+  } catch (error: unknown) {
+    const failure = error as { code?: number; stdout?: string; stderr?: string }; // SAFETY: execFile rejects with the child's exit code and output
+    return { code: failure.code ?? 1, stdout: failure.stdout ?? '', stderr: failure.stderr ?? '' };
+  }
+}
+
+function all(parent: Element | Document, localName: string): Element[] {
+  return Array.from(parent.getElementsByTagNameNS(PROFILE_NAMESPACE, localName));
+}
+
+function only(parent: Element | Document, localName: string): Element {
+  const [found, ...others] = all(parent, localName);
+  assert.ok(found !== undefined && others.length === 0, `exactly one ${localName}`);
+  return found;
+}
+
+describe('the mission profile tool', () => {
+  let work: string;
+  let xfrRoot: Authority;
+  let xdeRoot: Authority;
+
+  before(async () => {
+    work = await mkdtemp(path.join(tmpdir(), 'mission-profile-'));
+    xfrRoot = await authority('Fictional France Root', 'P-384');
+    xdeRoot = await authority('Fictional Germany Root', 'P-384');
+    await mkdir(path.join(work, 'anchors'));
+    await writeFile(path.join(work, 'anchors', 'xfr-root.pem'), xfrRoot.pem);
+    await writeFile(path.join(work, 'anchors', 'xde-root.pem'), xdeRoot.pem);
+  });
+
+  after(async () => {
+    await rm(work, { recursive: true, force: true });
+  });
+
+  async function assembled(profileSettings: Record<string, unknown>): Promise<{ run: ToolRun; profile: Document | null }> {
+    const settingsFile = path.join(work, 'settings.json');
+    const out = path.join(work, 'profile.xml');
+    await rm(out, { force: true });
+    await writeFile(settingsFile, JSON.stringify(profileSettings));
+    const result = await profileTool(['assemble', settingsFile, '--spif', NATIONAL_SPIF, '--spif', ALLIANCE_SPIF, '--out', out]);
+    const xml = result.code === 0 ? await readFile(out, 'utf8') : null;
+    return { run: result, profile: xml === null ? null : new DOMParser().parseFromString(xml, 'application/xml') };
+  }
+
+  it('assembles a profile that names the mission and designates its policies by OID, version and digest', async () => {
+    const { run: result, profile } = await assembled(settings());
+
+    assert.equal(result.code, 0, result.stderr);
+    assert.ok(profile !== null);
+    assert.equal(profile.documentElement?.namespaceURI, PROFILE_NAMESPACE);
+    assert.equal(profile.documentElement?.localName, 'MissionProfile');
+    const mission = only(profile, 'Mission');
+    assert.deepEqual(
+      ['id', 'version', 'state'].map((name) => mission.getAttribute(name)),
+      ['northwind-26', '1', 'open'],
+    );
+    assert.equal(only(mission, 'Name').textContent, 'Exercise NORTHWIND 26');
+    const validity = only(mission, 'Validity');
+    assert.deepEqual(
+      [validity.getAttribute('notBefore'), validity.getAttribute('notAfter')],
+      ['2027-01-01T00:00:00Z', '2027-06-30T23:59:59Z'],
+    );
+    const context = only(mission, 'Context');
+    assert.deepEqual([context.getAttribute('tagSet'), context.getAttribute('value')], ['Context', 'NORTHWIND 26']);
+    const release = only(mission, 'Release');
+    assert.equal(release.getAttribute('tagSet'), 'Releasable To');
+    assert.deepEqual(
+      all(release, 'Nation').map((nation) => nation.textContent),
+      ['XFR', 'XDE'],
+    );
+    assert.deepEqual(
+      all(only(profile, 'Policies'), 'Policy').map((policy) => ({
+        oid: policy.getAttribute('oid'),
+        version: policy.getAttribute('version'),
+        sha256: policy.getAttribute('sha256'),
+        governing: policy.getAttribute('governing'),
+      })),
+      [
+        { ...NATIONAL, governing: 'true' },
+        { ...ALLIANCE, governing: 'false' },
+      ],
+    );
+  });
+
+  it('names each identity issuer once, with the claims that deliver a name, an e-mail address, a user name and groups', async () => {
+    const { run: result, profile } = await assembled(settings());
+
+    assert.equal(result.code, 0, result.stderr);
+    assert.ok(profile !== null);
+    assert.deepEqual(
+      all(only(profile, 'Issuers'), 'Issuer').map((issuer) => ({
+        url: issuer.getAttribute('url'),
+        claims: Object.fromEntries(all(issuer, 'Claim').map((claim) => [claim.getAttribute('role'), claim.getAttribute('name')])),
+      })),
+      [
+        { url: 'https://idp.xfr.fictional.test', claims: { name: 'name', email: 'email', username: 'preferred_username', groups: 'groups' } },
+        { url: 'https://broker.fictional.test', claims: { name: 'displayName', email: 'mail', username: 'uid', groups: 'memberOf' } },
+      ],
+    );
+  });
+
+  it('names the security officers and, for each participant, its dates, trust, identity issuer and key access groups', async () => {
+    const { run: result, profile } = await assembled(settings());
+
+    assert.equal(result.code, 0, result.stderr);
+    assert.ok(profile !== null);
+    assert.deepEqual(
+      all(only(profile, 'SecurityOfficers'), 'SecurityOfficer').map((officer) => [officer.getAttribute('issuer'), officer.getAttribute('subject')]),
+      [['https://idp.xfr.fictional.test', 'officer-0001']],
+    );
+    const participants = all(only(profile, 'Participants'), 'Participant');
+    assert.deepEqual(
+      participants.map((participant) => {
+        const participation = only(participant, 'Participation');
+        const status = only(participant, 'CertificateStatus');
+        const identity = only(participant, 'Identity');
+        return {
+          id: participant.getAttribute('id'),
+          name: participant.getAttribute('name'),
+          entry: participation.getAttribute('entry'),
+          exit: participation.getAttribute('exit') || null,
+          anchors: all(participant, 'TrustAnchor').map((anchor) => anchor.textContent),
+          maxAgeHours: status.getAttribute('maxAgeHours'),
+          sources: all(status, 'Source').map((source) => source.textContent),
+          issuer: identity.getAttribute('issuer'),
+          subjectDomain: identity.getAttribute('subjectDomain') || null,
+          groups: all(participant, 'KeyAccessGroup').map((group) => ({
+            id: group.getAttribute('id'),
+            authority: group.getAttribute('authority'),
+            kas: all(group, 'Kas').map((kas) => ({ url: kas.getAttribute('url'), keys: all(kas, 'KeyFingerprint').map((key) => key.getAttribute('sha256')) })),
+          })),
+        };
+      }),
+      [
+        {
+          id: 'xfr',
+          name: 'Fictional France',
+          entry: '2027-01-01T00:00:00Z',
+          exit: null,
+          anchors: [derOf(xfrRoot.pem)],
+          maxAgeHours: '24',
+          sources: ['http://pki.xfr.fictional.test/root.crl'],
+          issuer: 'https://idp.xfr.fictional.test',
+          subjectDomain: null,
+          groups: [
+            {
+              id: 'xfr-national',
+              authority: 'Fictional France',
+              kas: [
+                { url: 'https://kas1.xfr.fictional.test/kas', keys: [XFR_KAS_KEY, XFR_KAS_NEXT_KEY] },
+                { url: 'https://kas2.xfr.fictional.test/kas', keys: [XFR_KAS_KEY] },
+              ],
+            },
+            { id: 'coi-logistics', authority: 'Fictional Logistics Community', kas: [{ url: 'https://kas.coi.fictional.test/kas', keys: [XFR_COI_KAS_KEY] }] },
+          ],
+        },
+        {
+          id: 'xde',
+          name: 'Fictional Germany',
+          entry: '2027-02-01T00:00:00Z',
+          exit: '2027-05-31T23:59:59Z',
+          anchors: [derOf(xdeRoot.pem)],
+          maxAgeHours: '12',
+          sources: ['http://pki.xde.fictional.test/ocsp'],
+          issuer: 'https://broker.fictional.test',
+          subjectDomain: 'xde.fictional.test',
+          groups: [{ id: 'xde-national', authority: 'Fictional Germany', kas: [{ url: 'https://kas.xde.fictional.test/kas', keys: [XDE_KAS_KEY] }] }],
+        },
+      ],
+    );
+  });
+
+  it('refuses a context value that the national policy does not define', async () => {
+    const unknownContext = settings();
+    Object.assign((unknownContext.mission as { context: object }).context, { value: 'ATLANTIC 99' }); // SAFETY: the settings' own shape
+
+    const { run: result, profile } = await assembled(unknownContext);
+
+    assert.notEqual(result.code, 0);
+    assert.equal(profile, null);
+    assert.match(result.stderr, /ATLANTIC 99/);
+    assert.match(result.stderr, /Context/);
+    assert.match(result.stderr, /DEMO-NATION/);
+  });
+
+  it('refuses a release nation that the national policy does not define', async () => {
+    const unknownNation = settings();
+    Object.assign((unknownNation.mission as { release: object }).release, { nations: ['XFR', 'XZZ'] }); // SAFETY: the settings' own shape
+
+    const { run: result, profile } = await assembled(unknownNation);
+
+    assert.notEqual(result.code, 0);
+    assert.equal(profile, null);
+    assert.match(result.stderr, /XZZ/);
+    assert.match(result.stderr, /Releasable To/);
+  });
+
+  // A SPIF changed since its authority published its digest is not the
+  // policy the profile designates.
+  it('refuses a SPIF whose SHA-256 digest is not the one the settings designate', async () => {
+    const otherDigest = settings();
+    const [national] = otherDigest.policies as { sha256: string }[]; // SAFETY: the settings' own shape
+    Object.assign(national ?? {}, { sha256: '0'.repeat(64) });
+
+    const { run: result, profile } = await assembled(otherDigest);
+
+    assert.notEqual(result.code, 0);
+    assert.equal(profile, null);
+    assert.match(result.stderr, /national\.spif\.xml/);
+    assert.match(result.stderr, new RegExp(NATIONAL.sha256));
+  });
+
+  it('refuses settings that designate no governing policy, several, or one policy twice', async () => {
+    const noneGoverning = settings();
+    noneGoverning.policies = [
+      { ...NATIONAL, governing: false },
+      { ...ALLIANCE, governing: false },
+    ];
+    const twoGoverning = settings();
+    twoGoverning.policies = [
+      { ...NATIONAL, governing: true },
+      { ...ALLIANCE, governing: true },
+    ];
+    const designatedTwice = settings();
+    designatedTwice.policies = [
+      { ...NATIONAL, governing: true },
+      { ...ALLIANCE, governing: false },
+      { ...ALLIANCE, governing: false },
+    ];
+
+    for (const [given, why] of [
+      [noneGoverning, /governing/],
+      [twoGoverning, /governing/],
+      [designatedTwice, new RegExp(ALLIANCE.oid)],
+    ] as const) {
+      const { run: result, profile } = await assembled(given);
+
+      assert.notEqual(result.code, 0, `refused for ${String(why)}`);
+      assert.equal(profile, null);
+      assert.match(result.stderr, why);
+    }
+  });
+
+  it('refuses a participant or a security officer whose identity issuer it does not list', async () => {
+    const unlistedForParticipant = settings();
+    const [, xde] = unlistedForParticipant.participants as { identity: object }[]; // SAFETY: the settings' own shape
+    Object.assign(xde?.identity ?? {}, { issuer: 'https://idp.unlisted.fictional.test' });
+    const unlistedForOfficer = settings();
+    const [officer] = unlistedForOfficer.securityOfficers as object[]; // SAFETY: the settings' own shape
+    Object.assign(officer ?? {}, { issuer: 'https://idp.unlisted.fictional.test' });
+
+    for (const given of [unlistedForParticipant, unlistedForOfficer]) {
+      const { run: result, profile } = await assembled(given);
+
+      assert.notEqual(result.code, 0);
+      assert.equal(profile, null);
+      assert.match(result.stderr, /https:\/\/idp\.unlisted\.fictional\.test/);
+    }
+  });
+
+  it('writes the policy digests and key fingerprints it is given in lowercase', async () => {
+    const upperCase = settings();
+    upperCase.policies = [
+      { ...NATIONAL, sha256: NATIONAL.sha256.toUpperCase(), governing: true },
+      { ...ALLIANCE, governing: false },
+    ];
+    const [xfr] = upperCase.participants as { keyAccessGroups: { kas: object[] }[] }[]; // SAFETY: the settings' own shape
+    Object.assign(xfr?.keyAccessGroups[0]?.kas[0] ?? {}, { keyFingerprints: [XFR_KAS_KEY.toUpperCase()] });
+
+    const { run: result, profile } = await assembled(upperCase);
+
+    assert.equal(result.code, 0, result.stderr);
+    assert.ok(profile !== null);
+    assert.equal(all(profile, 'Policy')[0]?.getAttribute('sha256'), NATIONAL.sha256);
+    assert.equal(all(profile, 'KeyFingerprint')[0]?.getAttribute('sha256'), XFR_KAS_KEY);
+  });
+
+  // A participant may trust several roots, given in one file.
+  it('keeps every certificate of a trust anchor file', async () => {
+    const otherXfrRoot = await authority('Fictional France Second Root', 'P-384');
+    await writeFile(path.join(work, 'anchors', 'xfr-roots.pem'), `${xfrRoot.pem}\n${otherXfrRoot.pem}`);
+    const twoAnchors = settings();
+    const [xfr] = twoAnchors.participants as object[]; // SAFETY: the settings' own shape
+    Object.assign(xfr ?? {}, { trustAnchors: ['anchors/xfr-roots.pem'] });
+
+    const { run: result, profile } = await assembled(twoAnchors);
+
+    assert.equal(result.code, 0, result.stderr);
+    assert.ok(profile !== null);
+    const [participant] = all(profile, 'Participant');
+    assert.ok(participant !== undefined);
+    assert.deepEqual(
+      all(participant, 'TrustAnchor').map((anchor) => anchor.textContent),
+      [derOf(xfrRoot.pem), derOf(otherXfrRoot.pem)],
+    );
+  });
+});
