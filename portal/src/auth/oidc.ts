@@ -1,7 +1,8 @@
-import { publicKeySet, type PublicKeySet, type TokenSettings, tokenSigner } from '@dcs/pkcs11';
+import { type KeyAgreement, type PortalKeyLabels, portalKeySet, type PublicKeySet, type TokenSettings, tokenKeyAgreement, tokenSigner } from '@dcs/pkcs11';
 import { decodeJwt, errors } from 'jose';
 import * as client from 'openid-client';
 import { signedClientAssertion } from './client-assertion.ts';
+import { decryptedJwe, isCompactJwe } from './jwe.ts';
 import type { SessionTokens, UserIdentity } from './sessions.ts';
 
 // How the portal authenticates at the provider's token endpoint, under the
@@ -16,13 +17,17 @@ export function isTokenEndpointAuthMethod(value: unknown): value is TokenEndpoin
 }
 
 // What the portal authenticates with at the token endpoint: an assertion
-// that its own key signs, which its token keeps under that label, beside the
-// keys it publishes too, the next one before a change of key, the previous
-// one after it; or a secret it shares with the provider. HTTP Basic carries
-// the client ID and secret form-encoded, as RFC 6749 asks, which some
-// providers do not decode: those take them in the request body instead.
+// that its own key signs, which its token keeps under the labels given,
+// beside the keys it publishes too, the next one before a change of key, the
+// previous one after it; or a secret it shares with the provider. HTTP Basic
+// carries the client ID and secret form-encoded, as RFC 6749 asks, which some
+// providers do not decode: those take them in the request body instead. With
+// its keys, the portal also decrypts the ID tokens that a provider encrypts
+// to it: with the key it publishes for encryption, and with the previous
+// ones, which it no longer publishes, until the ID tokens encrypted to them
+// have expired.
 export type ClientCredentials =
-  | { method: 'private_key_jwt'; token: TokenSettings; keyLabel: string; publishedKeyLabels: string[] }
+  | { method: 'private_key_jwt'; token: TokenSettings; keys: PortalKeyLabels }
   | { method: 'client_secret_basic' | 'client_secret_post'; secret: string };
 
 // The names of the claims that give a person's name, e-mail address, user
@@ -77,9 +82,10 @@ export interface SignInResult {
   tokens: SessionTokens;
 }
 
-// The portal's sign-in client. It checks the signature of every ID token
-// against the keys the provider publishes, rather than trusting TLS alone,
-// and takes the person from the ID token, never from UserInfo.
+// The portal's sign-in client. It decrypts an ID token that the provider
+// encrypts to it, then checks the signature of every ID token against the
+// keys the provider publishes, rather than trusting TLS alone, and takes the
+// person from the ID token, never from UserInfo, which it does not ask for.
 export class OidcClient {
   readonly #settings: OidcSettings;
   readonly #clientAuth: client.ClientAuth;
@@ -87,18 +93,21 @@ export class OidcClient {
   readonly #fetch: client.CustomFetch | null;
   #configuration: Promise<client.Configuration> | null = null;
 
-  // A key in a token is opened now: a token out of reach stops the portal at
-  // its start. The fetch, when given, carries every request to the provider.
+  // The keys in a token are opened now: a token out of reach stops the
+  // portal at its start. The fetch, when given, carries every request to the
+  // provider.
   constructor(settings: OidcSettings, fetch: client.CustomFetch | null = null) {
     this.#settings = settings;
-    this.#fetch = fetch;
-    ({ clientAuth: this.#clientAuth, keySet: this.#keySet } = clientAuthentication(settings.credentials));
+    const { clientAuth, keySet, decryptionKeys } = clientAuthentication(settings.credentials);
+    this.#clientAuth = clientAuth;
+    this.#keySet = keySet;
+    this.#fetch = decryptionKeys.length === 0 ? fetch : decryptingFetch(decryptionKeys, fetch ?? ((url, options) => globalThis.fetch(url, options)));
   }
 
   // The public keys of the portal's own keys, which a provider that
   // registers the portal by its key set reads at its jwks_uri: the key it
-  // signs with, and those it publishes beside; none when the portal
-  // authenticates with a shared secret.
+  // signs with, those it publishes beside, and the key it decrypts with;
+  // none when the portal authenticates with a shared secret.
   publishedKeySet(): PublicKeySet {
     return this.#keySet;
   }
@@ -192,18 +201,65 @@ export class OidcClient {
   }
 }
 
-function clientAuthentication(credentials: ClientCredentials): { clientAuth: client.ClientAuth; keySet: PublicKeySet } {
+// How the portal authenticates at the token endpoint, the key set it
+// publishes, and the keys it decrypts with, the one it publishes first.
+function clientAuthentication(credentials: ClientCredentials): { clientAuth: client.ClientAuth; keySet: PublicKeySet; decryptionKeys: KeyAgreement[] } {
   switch (credentials.method) {
-    case 'private_key_jwt':
+    case 'private_key_jwt': {
+      const { token, keys } = credentials;
       return {
-        clientAuth: signedClientAssertion(tokenSigner(credentials.token, credentials.keyLabel)),
-        keySet: publicKeySet(credentials.token, [credentials.keyLabel, ...credentials.publishedKeyLabels]),
+        clientAuth: signedClientAssertion(tokenSigner(token, keys.assertionKey)),
+        keySet: portalKeySet(token, keys),
+        decryptionKeys: [keys.decryptionKey, ...keys.previousDecryptionKeys].map((label) => tokenKeyAgreement(token, label)),
       };
+    }
     case 'client_secret_basic':
-      return { clientAuth: client.ClientSecretBasic(credentials.secret), keySet: { keys: [] } };
+      return { clientAuth: client.ClientSecretBasic(credentials.secret), keySet: { keys: [] }, decryptionKeys: [] };
     case 'client_secret_post':
-      return { clientAuth: client.ClientSecretPost(credentials.secret), keySet: { keys: [] } };
+      return { clientAuth: client.ClientSecretPost(credentials.secret), keySet: { keys: [] }, decryptionKeys: [] };
   }
+}
+
+// The fetch that carries the requests to the provider, and decrypts the ID
+// token of a token response that the provider encrypted to the portal, before
+// openid-client checks it as any other: openid-client decrypts with a key it
+// holds itself, where the portal's key never leaves its token (ADR 0016). An
+// ID token that does not decrypt fails the request, with the reason as the
+// cause, which the log joins to the failure.
+function decryptingFetch(keys: readonly KeyAgreement[], fetch: client.CustomFetch): client.CustomFetch {
+  return async (url, options) => {
+    const response = await fetch(url, options);
+    const type = response.headers.get('content-type')?.split(';')[0]?.trim().toLowerCase();
+    if (options.method !== 'POST' || !response.ok || type !== 'application/json') {
+      return response;
+    }
+    let body: unknown;
+    try {
+      body = await response.clone().json();
+    } catch (error) {
+      // openid-client says what is wrong with a body that is not JSON.
+      if (error instanceof SyntaxError) {
+        return response;
+      }
+      throw error;
+    }
+    if (typeof body !== 'object' || body === null || !('id_token' in body)) {
+      return response;
+    }
+    const idToken = body.id_token;
+    if (typeof idToken !== 'string' || !isCompactJwe(idToken)) {
+      return response;
+    }
+    let signedIdToken: string;
+    try {
+      signedIdToken = decryptedJwe(idToken, keys);
+    } catch (error) {
+      throw new client.ClientError('The ID token could not be decrypted', { cause: error });
+    }
+    const headers = new Headers(response.headers);
+    headers.delete('content-length');
+    return new Response(JSON.stringify({ ...body, id_token: signedIdToken }), { status: response.status, statusText: response.statusText, headers });
+  };
 }
 
 // When the IdP does not say how long an access token lasts, the token's own

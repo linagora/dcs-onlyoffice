@@ -1,12 +1,23 @@
-import { exportJWK, generateKeyPair, type JWK, SignJWT } from 'jose';
+import { CompactEncrypt, exportJWK, generateKeyPair, importJWK, type JWK, SignJWT } from 'jose';
 import type { CustomFetch, CustomFetchOptions, FetchBody } from 'openid-client';
 
 // A fictional OpenID Connect provider, which the portal's sign-in client
 // reaches through the fetch it is given: it publishes its metadata and its
 // key, signs a person in at once, and answers token requests with an ID token
 // that holds the claims a test gives it, signed with its published key, or,
-// when a test asks, with a key it does not publish. It records the token
+// when a test asks, with a key it does not publish; and, when a test asks,
+// encrypted with jose to a public key, as a nested JWT. It records the token
 // requests it receives, and counts the UserInfo requests.
+
+// How the provider encrypts the ID tokens it issues: to that public key, with
+// that key management algorithm and that content encryption algorithm,
+// naming the key by its kid in the JWE's header unless told not to.
+export interface Encryption {
+  key: JWK;
+  alg: string;
+  enc: string;
+  namesKey: boolean;
+}
 
 const ISSUER = 'https://idp.fictional.test';
 const KEY_ID = 'fictional-provider-key';
@@ -28,6 +39,10 @@ export class FakeProvider {
   // The claims the ID token holds besides the registered ones.
   claims: Record<string, unknown> = {};
   signsWithUnpublishedKey = false;
+  encryption: Encryption | null = null;
+  // What a test makes of each encrypted ID token before the provider sends
+  // it, as an attacker on the way would.
+  alteration: ((jwe: string) => string) | null = null;
   readonly #clientId: string;
   readonly #publishedKey: SigningKey;
   readonly #publicJwk: JWK;
@@ -98,8 +113,23 @@ export class FakeProvider {
       .setIssuedAt(now)
       .setExpirationTime(now + 300)
       .sign(this.signsWithUnpublishedKey ? this.#unpublishedKey : this.#publishedKey);
-    return Response.json({ access_token: 'fictional-access-token', token_type: 'Bearer', expires_in: 300, refresh_token: 'fictional-refresh-token', id_token: idToken });
+    return Response.json({
+      access_token: 'fictional-access-token',
+      token_type: 'Bearer',
+      expires_in: 300,
+      refresh_token: 'fictional-refresh-token',
+      id_token: this.encryption === null ? idToken : (this.alteration ?? ((jwe: string) => jwe))(await encrypted(idToken, this.encryption)),
+    });
   }
+}
+
+// A signed ID token encrypted as a nested JWT (RFC 7519, section 5.2).
+async function encrypted(idToken: string, { key, alg, enc, namesKey }: Encryption): Promise<string> {
+  const { kty, crv, x, y, n, e, kid } = key;
+  const publicKey = await importJWK(kty === 'RSA' ? { kty, n, e } : { kty, crv, x, y }, alg);
+  return new CompactEncrypt(new TextEncoder().encode(idToken))
+    .setProtectedHeader({ alg, enc, cty: 'JWT', ...(namesKey && kid !== undefined ? { kid } : {}) })
+    .encrypt(publicKey);
 }
 
 function parametersOf(body: FetchBody): URLSearchParams {
