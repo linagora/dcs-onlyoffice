@@ -1,5 +1,6 @@
 export { type EcCurve, ecCurveOf, type SigningHash } from './curves.ts';
-export { type PublicJwk, publicJwkOf, type PublicKeySet, publicKeySet } from './key-set.ts';
+export { type KeyUse, type PublicJwk, publicJwkOf, type PublicKeySet, publicKeySet } from './key-set.ts';
+export { type PortalKeyLabels, portalKeyLabelsFrom, portalKeySet } from './portal-keys.ts';
 export { type KeySigner, SignerUnavailable, tokenSigner } from './signer.ts';
 export {
   bufferAttribute,

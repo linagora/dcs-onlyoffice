@@ -32,9 +32,9 @@ export function provisioningSettingsFrom(environment: NodeJS.ProcessEnv): { soPi
 }
 
 // Writes each certificate, PEM, to the job's output, after a line that names
-// its key and what it signs.
+// its key and what it is for.
 export function writeCertificates(provisioned: readonly ProvisionedKey[]): void {
   for (const { key, certificate } of provisioned) {
-    process.stdout.write(`Key "${key.label}", which signs ${key.signs}:\n${certificate}`);
+    process.stdout.write(`Key "${key.label}", which ${key.purpose}:\n${certificate}`);
   }
 }
