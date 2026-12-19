@@ -6,10 +6,12 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { after, before, describe, it } from 'node:test';
 import { promisify } from 'node:util';
+import { type TokenSettings, tokenKeyAgreement } from '@dcs/pkcs11';
 import { softHsmConfiguration, softHsmModule } from '@dcs/pkcs11/testing';
 import * as x509 from '@peculiar/x509';
 import { calculateJwkThumbprint } from 'jose';
 import { fieldOf } from '../src/directory/record.ts';
+import { provisionedCertificates } from '../src/provisioning/token.ts';
 import { type Authority, authority } from './certificates.ts';
 
 const run = promisify(execFile);
@@ -175,6 +177,32 @@ describe("The portal's token", () => {
       [await expectedPublicKey(next, 'enc')],
     );
     assert.equal(again, previous, 'the token still holds the previous key, with its certificate');
+  });
+
+  // A key that decrypts on P-384, as a token readied by hand may hold.
+  it('refuses to decrypt with a key on another curve than P-256', async () => {
+    // SoftHSM lists the tokens of its folder when this process opens it.
+    process.env.SOFTHSM2_CONF = configuration;
+    const token: TokenSettings = { module: softHsmModule(), tokenLabel: TOKEN_LABEL, pin: PIN, holder: 'portal' };
+    await provisionedCertificates({
+      ...token,
+      soPin: SO_PIN,
+      authority: { privateKey: demoAuthority.privateKey, certificate: demoAuthority.pem },
+      keys: [
+        {
+          label: 'portal-decryption-p384',
+          labelSetting: 'TOKEN_DECRYPTION_KEY_LABEL',
+          curve: 'P-384',
+          use: 'enc',
+          purpose: 'decrypts the ID tokens that providers encrypt to the portal',
+          demoSubject: 'CN=Fictional portal decryption on P-384',
+          certificate: null,
+          heldOnAnotherCurve: null,
+        },
+      ],
+    });
+
+    assert.throws(() => tokenKeyAgreement(token, 'portal-decryption-p384'), { message: 'The portal decrypts with EC P-256 keys only: the key "portal-decryption-p384" is on P-384' });
   });
 
   it('refuses to decrypt with a key that signs', async () => {
