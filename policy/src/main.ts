@@ -1,6 +1,7 @@
 import { certificatesInToken, tokenSigner } from '@dcs/pkcs11';
 import { PostgresClearanceStore } from './directory/store.ts';
 import { labelAuthorityKeys } from './label-authority-token.ts';
+import { PostgresMissionProfileStore } from './mission-profile/store.ts';
 import { isRollupRule, ROLLUP_RULES } from './rollup.ts';
 import { buildPolicyServer, type PolicyServerOptions } from './server.ts';
 
@@ -42,17 +43,22 @@ const administratorsGroup = process.env.ADMINISTRATORS_GROUP ?? '';
 if (administratorsGroup !== '') {
   options.administratorsGroup = administratorsGroup;
 }
-// Without a database, the service runs without a clearance directory.
+// Without a database, the service runs without a clearance directory, and
+// imports no mission profile.
 const directoryHost = process.env.DIRECTORY_DB_HOST ?? '';
-if (directoryHost !== '') {
+const directoryDatabase =
+  directoryHost === ''
+    ? null
+    : {
+        host: directoryHost,
+        port: Number(process.env.DIRECTORY_DB_PORT ?? '5432'),
+        database: process.env.DIRECTORY_DB_NAME ?? 'opentdf',
+        user: process.env.DIRECTORY_DB_USER ?? 'dcs_directory',
+        password: process.env.DIRECTORY_DB_PASSWORD ?? '',
+      };
+if (directoryDatabase !== null) {
   options.clearanceDirectory = {
-    store: new PostgresClearanceStore({
-      host: directoryHost,
-      port: Number(process.env.DIRECTORY_DB_PORT ?? '5432'),
-      database: process.env.DIRECTORY_DB_NAME ?? 'opentdf',
-      user: process.env.DIRECTORY_DB_USER ?? 'dcs_directory',
-      password: process.env.DIRECTORY_DB_PASSWORD ?? '',
-    }),
+    store: new PostgresClearanceStore(directoryDatabase),
     seedFolder: process.env.DIRECTORY_SEED_DIR ?? null,
   };
   // Without the secret it shares with the portal, nobody administers the directory.
@@ -76,6 +82,25 @@ if (statusMaxAgeHours !== '' && !(Number(statusMaxAgeHours) > 0)) {
 const statusFetch = process.env.BINDING_STATUS_FETCH || 'true';
 if (statusFetch !== 'true' && statusFetch !== 'false') {
   throw new Error('BINDING_STATUS_FETCH must be true or false');
+}
+const statusMaxAgeMs = statusMaxAgeHours === '' ? null : Number(statusMaxAgeHours) * 60 * 60 * 1000;
+
+// Mission profiles are imported with the trust anchors of both roles, the
+// mission authorities' and the endorsing authorities', and the revocation
+// lists given, base64-encoded PEM as those of bindings; certificate status
+// follows the same two settings as bindings (ADR 0018). Without either set of
+// anchors, or without the clearance directory, the service imports none.
+const missionAuthorityAnchors = decodedPem(process.env.MISSION_AUTHORITY_TRUST_ANCHORS ?? '');
+const endorsingAuthorityAnchors = decodedPem(process.env.ENDORSING_AUTHORITY_TRUST_ANCHORS ?? '');
+if (directoryDatabase !== null && missionAuthorityAnchors !== '' && endorsingAuthorityAnchors !== '') {
+  options.missionProfiles = {
+    store: new PostgresMissionProfileStore(directoryDatabase),
+    missionAuthorityAnchors,
+    endorsingAuthorityAnchors,
+    revocationLists: decodedPem(process.env.MISSION_REVOCATION_LISTS ?? ''),
+    statusMaxAgeMs,
+    fetchStatuses: statusFetch === 'true',
+  };
 }
 
 // The service signs document label bindings and bound labels with the label
@@ -101,7 +126,7 @@ if (pkcs11Module !== '' && signatureSecret !== '') {
     trustAnchors: decodedPem(process.env.BINDING_TRUST_ANCHORS ?? ''),
     revocationLists: decodedPem(process.env.BINDING_REVOCATION_LISTS ?? ''),
     previousCertificates: decodedPem(process.env.BINDING_PREVIOUS_CERTIFICATES ?? ''),
-    statusMaxAgeMs: statusMaxAgeHours === '' ? null : Number(statusMaxAgeHours) * 60 * 60 * 1000,
+    statusMaxAgeMs,
     fetchStatuses: statusFetch === 'true',
   };
 }
