@@ -1,11 +1,13 @@
 import assert from 'node:assert/strict';
-import { execFile } from 'node:child_process';
+import { execFile, spawnSync } from 'node:child_process';
 import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { after, before, describe, it } from 'node:test';
 import { promisify } from 'node:util';
+import { softHsmConfiguration, softHsmModule } from '@dcs/pkcs11/testing';
 import { type Document, DOMParser, type Element } from '@xmldom/xmldom';
+import { provisionedCertificates } from '../src/provisioning/token.ts';
 import { type Authority, authority } from './certificates.ts';
 
 const run = promisify(execFile);
@@ -95,20 +97,47 @@ function derOf(pem: string): string {
   return pem.replace(/-----(BEGIN|END) CERTIFICATE-----/g, '').replace(/\s/g, '');
 }
 
+const SIGNATURE_NAMESPACE = 'http://www.w3.org/2000/09/xmldsig#';
+const ECDSA_SHA384 = 'http://www.w3.org/2001/04/xmldsig-more#ecdsa-sha384';
+const PIN = 'fictional-profile-user-pin';
+const SO_PIN = 'fictional-profile-security-officer-pin';
+
 interface ToolRun {
   code: number;
   stdout: string;
   stderr: string;
 }
 
-async function profileTool(args: string[]): Promise<ToolRun> {
+async function profileTool(args: string[], env: Record<string, string> = {}): Promise<ToolRun> {
   try {
-    const { stdout, stderr } = await run(process.execPath, [TOOL, ...args]);
+    const { stdout, stderr } = await run(process.execPath, [TOOL, ...args], { env: { ...process.env, ...env } });
     return { code: 0, stdout, stderr };
   } catch (error: unknown) {
     const failure = error as { code?: number; stdout?: string; stderr?: string }; // SAFETY: execFile rejects with the child's exit code and output
     return { code: failure.code ?? 1, stdout: failure.stdout ?? '', stderr: failure.stderr ?? '' };
   }
+}
+
+// Whether xmlsec1, the independent verifier, verifies the signature of the
+// profile with this Id from a trusted root, which it builds the path to.
+function xmlsecVerifies(profileFile: string, trustedRoot: string, signatureId: string): boolean {
+  const result = spawnSync(
+    'xmlsec1',
+    [
+      '--verify',
+      '--trusted-pem',
+      trustedRoot,
+      '--id-attr:Id',
+      `${PROFILE_NAMESPACE}:Profile`,
+      '--id-attr:Id',
+      `${SIGNATURE_NAMESPACE}:Signature`,
+      '--node-id',
+      signatureId,
+      profileFile,
+    ],
+    { encoding: 'utf8' },
+  );
+  return result.status === 0;
 }
 
 function all(parent: Element | Document, localName: string): Element[] {
@@ -125,6 +154,36 @@ describe('the mission profile tool', () => {
   let work: string;
   let xfrRoot: Authority;
   let xdeRoot: Authority;
+  // The roots of the mission authorities and of the endorsing authorities.
+  let missionRoot: Authority;
+  let endorsingRoot: Authority;
+  let missionToken: Record<string, string>;
+  let endorsingToken: Record<string, string>;
+
+  // A token that keeps a P-384 key, certified by `root`, under `keyLabel`.
+  async function readiedToken(tokenLabel: string, keyLabel: string, root: Authority, configuration: string): Promise<Record<string, string>> {
+    await provisionedCertificates({
+      module: softHsmModule(),
+      tokenLabel,
+      pin: PIN,
+      holder: 'label authority',
+      soPin: SO_PIN,
+      authority: { privateKey: root.privateKey, certificate: root.pem },
+      keys: [
+        {
+          label: keyLabel,
+          labelSetting: 'the --key-label argument',
+          curve: 'P-384',
+          use: 'sig',
+          purpose: 'signs mission profiles',
+          demoSubject: `CN=${tokenLabel}`,
+          certificate: null,
+          heldOnAnotherCurve: null,
+        },
+      ],
+    });
+    return { SOFTHSM2_CONF: configuration, PKCS11_MODULE: softHsmModule(), PKCS11_TOKEN_LABEL: tokenLabel, PKCS11_PIN: PIN };
+  }
 
   before(async () => {
     work = await mkdtemp(path.join(tmpdir(), 'mission-profile-'));
@@ -133,6 +192,17 @@ describe('the mission profile tool', () => {
     await mkdir(path.join(work, 'anchors'));
     await writeFile(path.join(work, 'anchors', 'xfr-root.pem'), xfrRoot.pem);
     await writeFile(path.join(work, 'anchors', 'xde-root.pem'), xdeRoot.pem);
+    // The job that readies a token certifies its keys with a P-256 root.
+    missionRoot = await authority('Fictional Mission Authorities Root');
+    endorsingRoot = await authority('Fictional Accreditation Authority Root');
+    await writeFile(path.join(work, 'mission-root.pem'), missionRoot.pem);
+    await writeFile(path.join(work, 'endorsing-root.pem'), endorsingRoot.pem);
+    const tokens = await mkdtemp(path.join(tmpdir(), 'mission-profile-tokens-'));
+    const configuration = await softHsmConfiguration(tokens);
+    // SoftHSM lists the tokens of its folder when this process opens it.
+    process.env.SOFTHSM2_CONF = configuration;
+    missionToken = await readiedToken('Fictional mission authority', 'mission-authority', missionRoot, configuration);
+    endorsingToken = await readiedToken('Fictional accreditation', 'endorsement', endorsingRoot, configuration);
   });
 
   after(async () => {
@@ -323,6 +393,26 @@ describe('the mission profile tool', () => {
     assert.notEqual(result.code, 0);
     assert.equal(profile, null);
     assert.match(result.stderr, /TOP FICTIONAL/);
+  });
+
+  it("signs a profile as mission authority through PKCS#11, in ecdsa-sha384, which xmlsec1 verifies from the mission authorities' root only", async () => {
+    assert.equal((await assembled(settings())).run.code, 0);
+    const signed = path.join(work, 'signed.xml');
+
+    const result = await profileTool(['sign', path.join(work, 'profile.xml'), '--key-label', 'mission-authority', '--out', signed], missionToken);
+
+    assert.equal(result.code, 0, result.stderr);
+    const signatures = Array.from(new DOMParser().parseFromString(await readFile(signed, 'utf8'), 'application/xml').getElementsByTagNameNS(SIGNATURE_NAMESPACE, 'Signature'));
+    assert.deepEqual(
+      signatures.map((signature) => signature.getAttribute('Id')),
+      ['mission-authority'],
+    );
+    assert.deepEqual(
+      Array.from(signatures[0]?.getElementsByTagNameNS(SIGNATURE_NAMESPACE, 'SignatureMethod') ?? []).map((method) => method.getAttribute('Algorithm')),
+      [ECDSA_SHA384],
+    );
+    assert.equal(xmlsecVerifies(signed, path.join(work, 'mission-root.pem'), 'mission-authority'), true);
+    assert.equal(xmlsecVerifies(signed, path.join(work, 'endorsing-root.pem'), 'mission-authority'), false);
   });
 
   it('refuses a context value that the national policy does not define', async () => {

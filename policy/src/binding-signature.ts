@@ -22,8 +22,9 @@ import {
 import { type Distrust, distinguishedName, MAX_PATH_CERTIFICATES, type RevokedReason, type SignatureTrust, type StatusUnknownReason, type UntrustedReason } from './certification-paths.ts';
 import { childElements, childrenNamed, childrenWithLocalName, parentElementOf, parseXml } from './xml.ts';
 
-const SIGNATURE_NAMESPACE = 'http://www.w3.org/2000/09/xmldsig#';
-const EXCLUSIVE_C14N = 'http://www.w3.org/2001/10/xml-exc-c14n#';
+// Mission profiles are signed as bindings are (mission-profile/signatures.ts).
+export const SIGNATURE_NAMESPACE = 'http://www.w3.org/2000/09/xmldsig#';
+export const EXCLUSIVE_C14N = 'http://www.w3.org/2001/10/xml-exc-c14n#';
 // The canonicalization methods and transforms that the verifier applies, as
 // xml-crypto does: Canonical XML 1.0 and Exclusive XML Canonicalization,
 // with or without comments, and the enveloped signature transform. Annex A to
@@ -206,13 +207,15 @@ function signatureAlgorithm(name: SignatureAlgorithmName): new () => SignatureAl
 // optional, by its URI, as xml-crypto takes them: a signature is verified
 // with whichever it names, and the algorithm setting then says whether the
 // deployment accepts it.
-const HASH_ALGORITHMS = Object.fromEntries(DIGEST_NAMES.map((name) => [DIGEST_ALGORITHMS[name].uri, hashAlgorithm(name)]));
+export const HASH_ALGORITHMS: Readonly<Record<string, new () => HashAlgorithm>> = Object.fromEntries(
+  DIGEST_NAMES.map((name) => [DIGEST_ALGORITHMS[name].uri, hashAlgorithm(name)]),
+);
 const VERIFYING_ALGORITHMS = Object.fromEntries(SIGNATURE_NAMES.map((name) => [SIGNATURE_ALGORITHMS[name].uri, signatureAlgorithm(name)]));
 
 // The signature algorithm with which xml-crypto has the signer sign: xml-crypto
 // creates the algorithm itself, and hands it the private key, which the
 // signer keeps instead.
-function signingAlgorithmWith(name: SignatureAlgorithmName, signer: BindingSigner): new () => SignatureAlgorithm {
+export function signingAlgorithmWith(name: SignatureAlgorithmName, signer: KeySigner): new () => SignatureAlgorithm {
   return class extends signatureAlgorithm(name) {
     override getSignature(signedInfo: BinaryLike): string {
       return Buffer.from(signer.sign(signedInfoBytes(signedInfo))).toString('base64');
