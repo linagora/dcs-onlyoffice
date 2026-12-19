@@ -1,0 +1,287 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- The schema of a mission profile, version 1 (mission-profiles.md). -->
+<xs:schema xmlns:xs="http://www.w3.org/2001/XMLSchema"
+    xmlns:mp="urn:linagora:dcs:mission-profile:1"
+    targetNamespace="urn:linagora:dcs:mission-profile:1"
+    elementFormDefault="qualified">
+
+  <xs:simpleType name="Text">
+    <xs:restriction base="xs:string">
+      <xs:minLength value="1"/>
+    </xs:restriction>
+  </xs:simpleType>
+
+  <xs:simpleType name="Sha256">
+    <xs:restriction base="xs:string">
+      <xs:pattern value="[0-9a-f]{64}"/>
+    </xs:restriction>
+  </xs:simpleType>
+
+  <!-- An instant in UTC. -->
+  <xs:simpleType name="Instant">
+    <xs:restriction base="xs:dateTime">
+      <xs:pattern value=".+Z"/>
+    </xs:restriction>
+  </xs:simpleType>
+
+  <!-- The Id of the profile, which the signatures reference. -->
+  <xs:simpleType name="ProfileId">
+    <xs:restriction base="xs:ID">
+      <xs:enumeration value="profile"/>
+    </xs:restriction>
+  </xs:simpleType>
+
+  <!-- The address of an OpenID Connect issuer or of a KAS. -->
+  <xs:simpleType name="HttpsAddress">
+    <xs:restriction base="xs:anyURI">
+      <xs:pattern value="https://.+"/>
+    </xs:restriction>
+  </xs:simpleType>
+
+  <xs:element name="MissionProfile">
+    <xs:complexType>
+      <xs:sequence>
+        <xs:element ref="mp:Profile"/>
+        <!-- The mission authority's signature, then the endorsement. -->
+        <xs:any namespace="http://www.w3.org/2000/09/xmldsig#" processContents="lax" minOccurs="0" maxOccurs="2"/>
+      </xs:sequence>
+    </xs:complexType>
+  </xs:element>
+
+  <xs:element name="Profile">
+    <xs:complexType>
+      <xs:sequence>
+        <xs:element name="Mission" type="mp:Mission"/>
+        <xs:element name="Policies" type="mp:Policies"/>
+        <xs:element name="Issuers" type="mp:Issuers"/>
+        <xs:element name="SecurityOfficers" type="mp:SecurityOfficers"/>
+        <xs:element name="Participants" type="mp:Participants"/>
+        <xs:element name="LabelSyntax" type="mp:LabelSyntax"/>
+        <xs:element name="Algorithms" type="mp:Algorithms"/>
+        <xs:element name="KeyAccessMode" type="mp:KeyAccessMode"/>
+        <xs:element name="Journal" type="mp:Journal"/>
+        <xs:element name="AuthenticationLevels" type="mp:AuthenticationLevels"/>
+        <xs:element name="Label" type="mp:Label"/>
+      </xs:sequence>
+      <xs:attribute name="Id" type="mp:ProfileId" use="required"/>
+    </xs:complexType>
+  </xs:element>
+
+  <xs:complexType name="Issuers">
+    <xs:sequence>
+      <xs:element name="Issuer" maxOccurs="unbounded">
+        <xs:complexType>
+          <xs:sequence>
+            <!-- The claim that delivers each role, each role once. -->
+            <xs:element name="Claim" minOccurs="4" maxOccurs="4">
+              <xs:complexType>
+                <xs:attribute name="role" use="required">
+                  <xs:simpleType>
+                    <xs:restriction base="xs:string">
+                      <xs:enumeration value="name"/>
+                      <xs:enumeration value="email"/>
+                      <xs:enumeration value="username"/>
+                      <xs:enumeration value="groups"/>
+                    </xs:restriction>
+                  </xs:simpleType>
+                </xs:attribute>
+                <xs:attribute name="name" type="mp:Text" use="required"/>
+              </xs:complexType>
+            </xs:element>
+          </xs:sequence>
+          <xs:attribute name="url" type="mp:HttpsAddress" use="required"/>
+        </xs:complexType>
+        <xs:unique name="ClaimRole">
+          <xs:selector xpath="mp:Claim"/>
+          <xs:field xpath="@role"/>
+        </xs:unique>
+      </xs:element>
+    </xs:sequence>
+  </xs:complexType>
+
+  <xs:complexType name="Mission">
+    <xs:sequence>
+      <xs:element name="Name" type="mp:Text"/>
+      <xs:element name="Validity">
+        <xs:complexType>
+          <xs:attribute name="notBefore" type="mp:Instant" use="required"/>
+          <xs:attribute name="notAfter" type="mp:Instant" use="required"/>
+        </xs:complexType>
+      </xs:element>
+      <xs:element name="Context">
+        <xs:complexType>
+          <xs:attribute name="tagSet" type="mp:Text" use="required"/>
+          <xs:attribute name="value" type="mp:Text" use="required"/>
+        </xs:complexType>
+      </xs:element>
+      <xs:element name="Release">
+        <xs:complexType>
+          <xs:sequence>
+            <xs:element name="Nation" type="mp:Text" minOccurs="0" maxOccurs="unbounded"/>
+          </xs:sequence>
+          <xs:attribute name="tagSet" type="mp:Text" use="required"/>
+        </xs:complexType>
+      </xs:element>
+    </xs:sequence>
+    <xs:attribute name="id" type="mp:Text" use="required"/>
+    <xs:attribute name="version" type="xs:positiveInteger" use="required"/>
+    <xs:attribute name="state" use="required">
+      <xs:simpleType>
+        <xs:restriction base="xs:string">
+          <xs:enumeration value="open"/>
+          <xs:enumeration value="closed"/>
+        </xs:restriction>
+      </xs:simpleType>
+    </xs:attribute>
+  </xs:complexType>
+
+  <xs:complexType name="Policies">
+    <xs:sequence>
+      <xs:element name="Policy" maxOccurs="unbounded">
+        <xs:complexType>
+          <xs:attribute name="oid" type="mp:Text" use="required"/>
+          <xs:attribute name="version" type="mp:Text" use="required"/>
+          <xs:attribute name="sha256" type="mp:Sha256" use="required"/>
+          <xs:attribute name="governing" type="xs:boolean" use="required"/>
+        </xs:complexType>
+      </xs:element>
+    </xs:sequence>
+  </xs:complexType>
+
+  <xs:complexType name="SecurityOfficers">
+    <xs:sequence>
+      <xs:element name="SecurityOfficer" minOccurs="0" maxOccurs="unbounded">
+        <xs:complexType>
+          <xs:attribute name="issuer" type="mp:HttpsAddress" use="required"/>
+          <xs:attribute name="subject" type="mp:Text" use="required"/>
+        </xs:complexType>
+      </xs:element>
+    </xs:sequence>
+  </xs:complexType>
+
+  <xs:complexType name="Participants">
+    <xs:sequence>
+      <xs:element name="Participant" type="mp:Participant" maxOccurs="unbounded"/>
+    </xs:sequence>
+  </xs:complexType>
+
+  <xs:complexType name="Participant">
+    <xs:sequence>
+      <xs:element name="Participation">
+        <xs:complexType>
+          <xs:attribute name="entry" type="mp:Instant" use="required"/>
+          <xs:attribute name="exit" type="mp:Instant"/>
+        </xs:complexType>
+      </xs:element>
+      <xs:element name="TrustAnchors">
+        <xs:complexType>
+          <xs:sequence>
+            <!-- A certificate authority's certificate, DER in base64. -->
+            <xs:element name="TrustAnchor" type="xs:base64Binary" maxOccurs="unbounded"/>
+          </xs:sequence>
+        </xs:complexType>
+      </xs:element>
+      <xs:element name="CertificateStatus">
+        <xs:complexType>
+          <xs:sequence>
+            <xs:element name="Source" type="xs:anyURI" maxOccurs="unbounded"/>
+          </xs:sequence>
+          <xs:attribute name="maxAgeHours" type="xs:positiveInteger" use="required"/>
+        </xs:complexType>
+      </xs:element>
+      <xs:element name="Identity">
+        <xs:complexType>
+          <!-- One of the profile's issuers. -->
+          <xs:attribute name="issuer" type="mp:HttpsAddress" use="required"/>
+          <!-- Present when the issuer is a broker: the domain of the
+               subjects it relays for the participant. -->
+          <xs:attribute name="subjectDomain" type="mp:Text"/>
+        </xs:complexType>
+      </xs:element>
+      <xs:element name="KeyAccessGroups">
+        <xs:complexType>
+          <xs:sequence>
+            <xs:element name="KeyAccessGroup" maxOccurs="unbounded">
+              <xs:complexType>
+                <xs:sequence>
+                  <xs:element name="Kas" maxOccurs="unbounded">
+                    <xs:complexType>
+                      <xs:sequence>
+                        <xs:element name="KeyFingerprint" maxOccurs="unbounded">
+                          <xs:complexType>
+                            <xs:attribute name="sha256" type="mp:Sha256" use="required"/>
+                          </xs:complexType>
+                        </xs:element>
+                      </xs:sequence>
+                      <xs:attribute name="url" type="mp:HttpsAddress" use="required"/>
+                    </xs:complexType>
+                  </xs:element>
+                </xs:sequence>
+                <xs:attribute name="id" type="mp:Text" use="required"/>
+                <xs:attribute name="authority" type="mp:Text" use="required"/>
+              </xs:complexType>
+            </xs:element>
+          </xs:sequence>
+        </xs:complexType>
+      </xs:element>
+    </xs:sequence>
+    <xs:attribute name="id" type="mp:Text" use="required"/>
+    <xs:attribute name="name" type="mp:Text" use="required"/>
+  </xs:complexType>
+
+  <xs:simpleType name="LabelSyntax">
+    <xs:restriction base="xs:string">
+      <xs:enumeration value="xml"/>
+      <xs:enumeration value="json"/>
+    </xs:restriction>
+  </xs:simpleType>
+
+  <xs:complexType name="Algorithms">
+    <xs:sequence>
+      <xs:element name="BindingSignatures">
+        <xs:complexType>
+          <xs:sequence>
+            <xs:element name="SignWith">
+              <xs:complexType>
+                <xs:attribute name="signature" type="mp:Text" use="required"/>
+                <xs:attribute name="digest" type="mp:Text" use="required"/>
+              </xs:complexType>
+            </xs:element>
+            <xs:element name="Accept">
+              <xs:complexType>
+                <xs:sequence>
+                  <xs:element name="Signature" type="mp:Text" maxOccurs="unbounded"/>
+                  <xs:element name="Digest" type="mp:Text" maxOccurs="unbounded"/>
+                </xs:sequence>
+              </xs:complexType>
+            </xs:element>
+          </xs:sequence>
+        </xs:complexType>
+      </xs:element>
+    </xs:sequence>
+  </xs:complexType>
+
+  <xs:simpleType name="KeyAccessMode">
+    <xs:restriction base="xs:string">
+      <xs:enumeration value="any-of"/>
+      <xs:enumeration value="all-of"/>
+    </xs:restriction>
+  </xs:simpleType>
+
+  <xs:complexType name="Journal">
+    <xs:attribute name="required" type="xs:boolean" use="required"/>
+  </xs:complexType>
+
+  <xs:complexType name="AuthenticationLevels">
+    <xs:sequence>
+      <xs:element name="Level" type="mp:Text" minOccurs="0" maxOccurs="unbounded"/>
+    </xs:sequence>
+  </xs:complexType>
+
+  <xs:complexType name="Label">
+    <xs:sequence>
+      <!-- The profile's own ADatP-4774 originator label. -->
+      <xs:any namespace="urn:nato:stanag:4774:confidentialitymetadatalabel:1:0" processContents="lax"/>
+    </xs:sequence>
+  </xs:complexType>
+</xs:schema>

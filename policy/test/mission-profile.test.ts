@@ -18,6 +18,8 @@ const FIXTURES = path.join(import.meta.dirname, 'fixtures', 'missions');
 const NATIONAL_SPIF = path.join(FIXTURES, 'national.spif.xml');
 const ALLIANCE_SPIF = path.join(FIXTURES, 'alliance.spif.xml');
 const PROFILE_NAMESPACE = 'urn:linagora:dcs:mission-profile:1';
+// The schema that the format specification publishes.
+const SCHEMA = path.join(import.meta.dirname, '..', '..', 'docs', 'specification', 'mission-profile.xsd');
 const ADATP_4774_NAMESPACE = 'urn:nato:stanag:4774:confidentialitymetadatalabel:1:0';
 
 // The fictional policies, as their authorities publish them: OID, version,
@@ -699,6 +701,14 @@ describe('the mission profile tool', () => {
       assert.ok(lines.includes(expected), `the listing holds ${expected}:\n${result.stdout}`);
     }
     assert.ok(lines.some((line) => line.startsWith('Participants/Participant[xfr]/TrustAnchors/TrustAnchor: CN=Fictional France Root')));
+  });
+
+  it('signs and endorses a profile that the published schema validates', async () => {
+    const endorsed = await endorsedProfile();
+
+    const result = spawnSync('xmllint', ['--noout', '--schema', SCHEMA, endorsed], { encoding: 'utf8' });
+
+    assert.equal(result.status, 0, result.stderr);
   });
 
   it('refuses a context value that the national policy does not define', async () => {
