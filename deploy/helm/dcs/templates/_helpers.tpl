@@ -72,6 +72,10 @@ https://tdf.{{ include "dcs.domain" . }}/kas
   value: {{ $token.keyLabel | quote }}
 - name: CLIENT_ASSERTION_PUBLISHED_KEY_LABELS
   value: {{ $token.publishedKeyLabels | quote }}
+- name: TOKEN_DECRYPTION_KEY_LABEL
+  value: {{ $token.decryptionKeyLabel | quote }}
+- name: TOKEN_DECRYPTION_PREVIOUS_KEY_LABELS
+  value: {{ $token.previousDecryptionKeyLabels | quote }}
 {{ include "dcs.secretEnv" (dict "root" . "env" "PKCS11_PIN" "key" "PORTAL_PKCS11_PIN") }}
 {{- end }}
 

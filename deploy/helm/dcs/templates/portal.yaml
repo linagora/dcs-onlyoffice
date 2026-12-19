@@ -108,8 +108,10 @@ spec:
         {{- if $softhsm }}
         # Readies SoftHSM's token, as the portal-token job of
         # deploy/docker-compose.yml does: initialises it, generates the keys
-        # in it, and keeps beside each the certificate the Secret gives, else
-        # one the demo authority issues. Running it again changes nothing.
+        # in it, the keys that sign and the key that decrypts, and keeps
+        # beside each the certificate the Secret gives, else one the demo
+        # authority issues. Running it again changes nothing, and it deletes
+        # no key.
         - name: portal-token
           image: {{ include "dcs.image" (dict "root" $root "name" "policy") }}
           imagePullPolicy: {{ .Values.images.pullPolicy }}
@@ -118,6 +120,7 @@ spec:
             {{- include "dcs.portalTokenEnv" . | nindent 12 }}
             {{- include "dcs.secretEnv" (dict "root" $root "env" "PKCS11_SO_PIN" "key" "PORTAL_PKCS11_SO_PIN") | nindent 12 }}
             {{- include "dcs.secretEnv" (dict "root" $root "env" "CLIENT_ASSERTION_CERTIFICATE" "optional" true) | nindent 12 }}
+            {{- include "dcs.secretEnv" (dict "root" $root "env" "TOKEN_DECRYPTION_CERTIFICATE" "optional" true) | nindent 12 }}
             {{- include "dcs.secretEnv" (dict "root" $root "env" "BINDING_AUTHORITY_KEY" "optional" true) | nindent 12 }}
             {{- include "dcs.secretEnv" (dict "root" $root "env" "BINDING_TRUST_ANCHORS" "optional" true) | nindent 12 }}
           resources:
