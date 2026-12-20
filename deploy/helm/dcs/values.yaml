@@ -126,10 +126,14 @@ portal:
 policy:
   # Language of the markings, as the SPIF provides them: fr or en for the demo SPIF.
   markingLanguage: fr
+  # The rule for the document label: clear-parts, under which a policy
+  # without a rollup indicator stops the policy service at its start, or
+  # high-water-mark, which needs none (docs/hosting.md).
   rollupRule: clear-parts
   portionLockLeaseSeconds: 300
   # A label mapping file inside the image, for instance
-  # /repo/deploy/spif/demo-fr.label-mapping.json; empty: none.
+  # /repo/deploy/spif/demo-fr.label-mapping.json, or one of policy.spifs, as
+  # /spif/<name>.json; empty: none.
   labelMappingFile: ""
   # The binding revocation lists, as base64-encoded PEM, which may hold
   # several: every certificate on a certification path below its anchor needs
@@ -185,6 +189,11 @@ policy:
   # as files of deploy/directory/seeds: {"<name>.json": "<content>"}. Empty:
   # the image's deploy/directory/seeds, whose accounts end in @dcs.test.
   seeds: {}
+  # The security policies the policy service loads, as issued, with the
+  # policy settings beside each, as files of deploy/spif:
+  # {"<name>.spif.xml": "<SPIF>", "<name>.spif.json": "<settings>"}
+  # (ADR 0020). Empty: the image's deploy/spif, the demo policy.
+  spifs: {}
   resources:
     requests: {cpu: 100m, memory: 256Mi}
     limits: {memory: 1Gi}
