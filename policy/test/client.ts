@@ -1,3 +1,4 @@
+import path from 'node:path';
 import type { FastifyInstance } from 'fastify';
 import { buildPolicyServer, type PolicyServerOptions } from '../src/server.ts';
 
@@ -36,3 +37,11 @@ export function relayHeaders(person: Person, issuer: string = DEMO_ISSUER): Reco
 export async function policyServer(options: Omit<PolicyServerOptions, 'clientSecret'>): Promise<FastifyInstance> {
   return buildPolicyServer({ ...options, clientSecret: CLIENT_SECRET });
 }
+
+// A policy service that loads the reference EXAMPLE SPIF alone. Loaded as
+// issued, it names no rollup indicator: the service follows the
+// high-water-mark rule, which needs none.
+export const EXAMPLE_POLICIES: Pick<PolicyServerOptions, 'spifDirectory' | 'rollupRule'> = {
+  spifDirectory: path.join(import.meta.dirname, 'fixtures', 'example'),
+  rollupRule: 'high-water-mark',
+};

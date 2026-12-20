@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { after, before, describe, it } from 'node:test';
 import type { FastifyInstance } from 'fastify';
-import { asClient, policyServer } from './client.ts';
+import { asClient, EXAMPLE_POLICIES, policyServer } from './client.ts';
 
 interface LabelView {
   code: string;
@@ -20,7 +20,6 @@ interface ValidationAnswer {
 }
 
 const DEMO_SPIFS = path.join(import.meta.dirname, '..', '..', 'deploy', 'spif');
-const EXAMPLE_SPIFS = path.join(import.meta.dirname, 'fixtures', 'example');
 const BROKEN_SPIFS = path.join(import.meta.dirname, 'fixtures', 'broken');
 const REFERENCE_LABEL = readFileSync(path.join(import.meta.dirname, 'fixtures', 'reference-label.xml'), 'utf8');
 const FIXED_NOW = (): Date => new Date('2026-09-26T12:00:00Z');
@@ -240,7 +239,7 @@ describe('policy API with the demo SPIF in English', () => {
 describe('label validation with the reference EXAMPLE SPIF', () => {
   let server: FastifyInstance;
   before(async () => {
-    server = await policyServer({ spifDirectory: EXAMPLE_SPIFS, markingLanguage: 'en' });
+    server = await policyServer({ ...EXAMPLE_POLICIES, markingLanguage: 'en' });
   });
   after(async () => {
     await server.close();
@@ -311,7 +310,7 @@ describe('ADatP-4774 serialization', () => {
   let exampleServer: FastifyInstance;
   let demoServer: FastifyInstance;
   before(async () => {
-    exampleServer = await policyServer({ spifDirectory: EXAMPLE_SPIFS, now: FIXED_NOW, reviewPeriodYears: 5 });
+    exampleServer = await policyServer({ ...EXAMPLE_POLICIES, now: FIXED_NOW, reviewPeriodYears: 5 });
     demoServer = await policyServer({ spifDirectory: DEMO_SPIFS, now: FIXED_NOW, reviewPeriodYears: 5 });
   });
   after(async () => {
@@ -371,7 +370,7 @@ describe('ADatP-4774 reading', () => {
   let exampleServer: FastifyInstance;
   let demoServer: FastifyInstance;
   before(async () => {
-    exampleServer = await policyServer({ spifDirectory: EXAMPLE_SPIFS, markingLanguage: 'en' });
+    exampleServer = await policyServer({ ...EXAMPLE_POLICIES, markingLanguage: 'en' });
     demoServer = await policyServer({ spifDirectory: DEMO_SPIFS, markingLanguage: 'fr' });
   });
   after(async () => {
@@ -639,7 +638,7 @@ describe('document label rollup with the demo SPIF', () => {
 describe('ADatP-4778.2 document label part', () => {
   let server: FastifyInstance;
   before(async () => {
-    server = await policyServer({ spifDirectory: EXAMPLE_SPIFS, now: FIXED_NOW });
+    server = await policyServer({ ...EXAMPLE_POLICIES, now: FIXED_NOW });
   });
   after(async () => {
     await server.close();

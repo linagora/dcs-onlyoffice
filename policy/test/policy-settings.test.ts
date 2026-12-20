@@ -9,6 +9,8 @@ import { asClient, policyServer } from './client.ts';
 // deployment gives its policy settings beside it.
 const EXAMPLE_SPIF = path.join(import.meta.dirname, 'fixtures', 'example', 'example.spif.xml');
 const EXAMPLE = { name: 'EXAMPLE', oid: '2.25.283505922519774543341581604402970826256' };
+// A national policy whose tag sets are all restrictive or permissive.
+const NATIONAL_SPIF = path.join(import.meta.dirname, 'fixtures', 'missions', 'national.spif.xml');
 
 // A folder holding the EXAMPLE SPIF as issued, and the settings beside it
 // when given.
@@ -186,5 +188,29 @@ describe('the folder of the SPIFs', () => {
     }
 
     assert.equal(await namespaceOf(folder), 'example.fictional.test');
+  });
+});
+
+// Under the clear-parts rule, a document whose portions are more restrictive
+// than its base label gets its policy's rollup indicator: a policy without one
+// stops the service at its start, not at a save.
+describe('the rollup indicator that the clear-parts rule needs', () => {
+  it('stops the service at its start when a policy has none', async () => {
+    await assert.rejects(
+      policyServer({ spifDirectory: await folderWithIssuedSpif({ ...SETTINGS, rollupIndicator: null }), rollupRule: 'clear-parts' }),
+      /EXAMPLE names no rollup indicator, which the clear-parts rule needs: give one in example\.spif\.json/,
+    );
+  });
+
+  it('stops the service at its start when a policy has no informative category to name', async () => {
+    const folder = await mkdtemp(path.join(tmpdir(), 'dcs-spif-'));
+    await copyFile(NATIONAL_SPIF, path.join(folder, 'national.spif.xml'));
+
+    await assert.rejects(policyServer({ spifDirectory: folder, rollupRule: 'clear-parts' }), /has no informative category to name as its rollup indicator, which the clear-parts rule needs/);
+  });
+
+  it('starts without one under the high-water-mark rule', async () => {
+    const server = await policyServer({ spifDirectory: await folderWithIssuedSpif({ ...SETTINGS, rollupIndicator: null }), rollupRule: 'high-water-mark' });
+    await server.close();
   });
 });

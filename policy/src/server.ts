@@ -32,7 +32,7 @@ import { registerMissionProfiles } from './mission-profile/routes.ts';
 import type { PackageKind } from './opc.ts';
 import { deriveOpentdfState, labelAttributes } from './opentdf.ts';
 import { acceptPackages, type DocumentLabelOf, registerPackageSignatures } from './package-signing.ts';
-import { computeDocumentLabel, type DocumentLabelResult, isMoreRestrictive, type RollupRule } from './rollup.ts';
+import { computeDocumentLabel, type DocumentLabelResult, isMoreRestrictive, requireRollupIndicators, type RollupRule } from './rollup.ts';
 import type { SecurityPolicy } from './spif/model.ts';
 import { policyNamed } from './spif/lookup.ts';
 import { PortionLocks, registerPortionLocks } from './portion-locks.ts';
@@ -134,6 +134,7 @@ export async function buildPolicyServer(options: PolicyServerOptions): Promise<F
   const reviewPeriodYears = options.reviewPeriodYears ?? 5;
   const now = options.now ?? ((): Date => new Date());
   const rollupRule = options.rollupRule ?? 'clear-parts';
+  requireRollupIndicators(policies, rollupRule);
   const administratorsGroup = options.administratorsGroup ?? 'dcs-maquette-admin';
   // Each request is known by a random identifier, which an error's answer
   // gives and the log holds.

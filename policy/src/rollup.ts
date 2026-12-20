@@ -1,6 +1,7 @@
 import { type Label, type LabelCategory, type LabelRequest, validateLabel } from './labels.ts';
 import type { CategoryTagSet, SecurityPolicy } from './spif/model.ts';
 import { classificationNamed, sameName } from './spif/lookup.ts';
+import { settingsFileOf } from './spif/policy-settings.ts';
 
 export type RollupRule = 'clear-parts' | 'high-water-mark';
 
@@ -11,12 +12,34 @@ export function isRollupRule(value: string): value is RollupRule {
   return names.includes(value);
 }
 
+// Under the clear-parts rule, a document whose portions are more restrictive
+// than its base label gets its policy's rollup indicator: a policy without
+// one stops the service at its start rather than failing at a save.
+export function requireRollupIndicators(policies: readonly SecurityPolicy[], rule: RollupRule): void {
+  if (rule !== 'clear-parts') {
+    return;
+  }
+  const lacking = policies.find((policy) => policy.rollupIndicator === null);
+  if (lacking !== undefined) {
+    throw new Error(noRollupIndicator(lacking));
+  }
+}
+
+// Why the clear-parts rule cannot label a document of a policy that names no
+// rollup indicator, and what the deployment can do.
+function noRollupIndicator(policy: SecurityPolicy): string {
+  const informative = policy.tagSets.some((tagSet) => tagSet.type === 'INFORMATIVE' && tagSet.categories.length > 0);
+  return informative
+    ? `${policy.name} names no rollup indicator, which the clear-parts rule needs: give one in ${settingsFileOf(policy.sourceFile)}, beside its SPIF, or choose the high-water-mark rule`
+    : `${policy.name} has no informative category to name as its rollup indicator, which the clear-parts rule needs: choose the high-water-mark rule`;
+}
+
 export type DocumentLabelResult =
   | { ok: true; label: Label; moreRestrictivePortions: boolean }
   | { ok: false; error: string };
 
 // clear-parts: the document label covers the unprotected content (the base
-// label) and gains the SPIF's rollup indicator when a portion is more
+// label) and gains the policy's rollup indicator when a portion is more
 // restrictive. high-water-mark: the classic dominant label of every label.
 export function computeDocumentLabel(
   policy: SecurityPolicy,
@@ -31,7 +54,7 @@ export function computeDocumentLabel(
   } else if (moreRestrictivePortions) {
     const withIndicator = addRollupIndicator(policy, base);
     if (withIndicator === null) {
-      return { ok: false, error: `${policy.name} declares no rollup indicator for the clear-parts rule` };
+      return { ok: false, error: noRollupIndicator(policy) };
     }
     candidate = withIndicator;
   } else {
