@@ -1,0 +1,26 @@
+# Clearances are keyed by the issuer and subject of an identity
+
+People come from more than one identity provider once a mission has partners: a portal that federates their providers sees people signed in by different issuers, and two of them may give the same e-mail address, which no provider guarantees to be unique beyond its own users. An e-mail address is therefore no key for a clearance.
+
+The clearance directory keys a person's clearance under a policy by the issuer of their identity, exactly as the tokens the portal receives name it, and the subject that issuer names them by, which OpenID Connect keeps unique and stable for its issuer. Behind an identity broker, which re-issues the tokens of the providers it federates, the issuer the portal sees is the broker's, and the key keeps it. The e-mail address stays an attribute that administrators see and search. A clearance granted before the person's first sign-in names their issuer and e-mail address: it waits, pending, and the portal has it attached to their subject when they sign in with a token of that issuer that gives that address, unless the provider says it has not verified the address, or the person already holds a clearance under its policy; the journal records each attachment, and each clearance left waiting, with why. OpenTDF's entity resolution and the policy service find a person's clearances by issuer and subject.
+
+Each clearance records where it came from: an administrator, the seed files, and later an identity provider, which delivers it in a claim, as an ADatP-4774 confidentiality clearance, or a directory that holds clearances, which an address book synchronised between organisations does not. For each security policy, the deployment names the one source that is authoritative, and a mission's security officers grant its context values locally, beside it. A revocation applies, for an entry of the directory's own, at the next key request; for a clearance that an identity provider delivers, when the tokens that carry it expire; for a synchronised directory, at its next synchronisation. A provider may deliver other attributes, such as citizenship or communities of interest: each follows the same rule, one authoritative source per policy, and citizenship is to serve release decisions. Nothing reads them yet.
+
+## Considered Options
+
+- **The e-mail address as the key**, as before: two providers can claim the same address, and a provider can give a person another address.
+- **The original provider's issuer behind a broker**: the broker would pass it in a claim, which each broker names its own way. The key keeps the issuer of the token received, which the broker signs.
+- **Several sources combined under a policy**, the most restrictive winning, or a local entry overriding the provider's: each change would be made in two places, or a local entry would silently mask the provider's. One authoritative source per policy leaves one place to look.
+- **Issuers compared after normalising them**, without a trailing slash or in lower case: OpenID Connect compares issuers exactly, and so does the directory; the deployment's issuer setting is the exact value its tokens give.
+- **Attachment at any call naming a pending person**: the portal attaches at sign-in, where it holds the ID token, which says whether the provider verified the address.
+- **A label's originator by issuer and subject**: ADatP-4774 names an originator by an identifier its other readers know, such as an e-mail address. A label still names its originator by e-mail address.
+
+## Consequences
+
+- The deployment's issuer setting gives the issuer of the seed entries that name none, and of the entries a directory kept from before issuers: these become pending under it, and attach at each person's next sign-in. The portal keeps its sessions in memory, so everyone signs in again after an upgrade. Those entries come from the seed, which alone created entries before: one that an administrator had changed shows as the seed's until its next change.
+- The portal reads the issuer and the subject in the ID token, and OpenTDF in the access token: the provider gives both the same, which rules out subjects of its own for each client, pairwise subjects.
+- An issuer may give one address to several of its people: an address is unique among the clearances that wait, not among the attached ones.
+- An identity provider that lets its users choose their e-mail address must serve no pending clearance: anyone could claim another person's address, and their clearance. A deployment of such a provider names its people's subjects in its seed.
+- Two people who share an address under two issuers keep their own clearances, but a label names its originator by that address: the directory tells them apart, a label's originator does not. How a coalition names originators is a decision of its own.
+- OpenTDF's entity resolution takes the access token's `iss` and `sub` as the two parameters of its query, which it gives in the order of their names, and no strategy looks a person up by e-mail address.
+- The demo seed grants its clearances by e-mail address, so that a stack that keeps it grants nothing to an account of another provider that has a demo account's user name: its people's clearances wait for their first sign-in.

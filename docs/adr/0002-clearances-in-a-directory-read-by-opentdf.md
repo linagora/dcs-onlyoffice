@@ -1,5 +1,7 @@
 # Clearances live in a directory, in the security policy's terms
 
+> [ADR 0019](0019-clearances-are-keyed-by-the-issuer-and-subject-of-an-identity.md) supersedes the key this record states: the directory finds a person by the issuer and subject of their identity, not by their e-mail address.
+
 Each person's clearance (security policy, highest classification, categories held, validity period) is stored in a clearance directory owned by the policy service, in the vocabulary of the security policy, and OpenTDF's multi-strategy entity resolution reads it at every key request, finding the person by the email in the access token. A revocation then takes effect at the next key request, identities from the local identity provider and from a corporate SSO resolve the same way, and the SPIF stays the only vocabulary for both labels and clearances.
 
 ## Considered Options
