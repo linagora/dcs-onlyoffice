@@ -33,6 +33,24 @@ if [ "$METHOD" = private_key_jwt ]; then
   fi
   KEYS=$(cat "$KEY_SET")
 fi
+# With client_secret_jwt, the secret keys the HMAC of the portal's assertions,
+# which anyone could make with an empty or a short one.
+if [ "$METHOD" = client_secret_jwt ] && [ "$(printf %s "${DCS_OIDC_CLIENT_SECRET:-}" | wc -c)" -lt 32 ]; then
+  echo "dcs: OIDC_CLIENT_SECRET must hold at least 32 bytes with client_secret_jwt" >&2
+  exit 1
+fi
+
+# When the portal signs its authorization requests, the IdP requires it, so
+# that a request changed on its way cannot pass for one that was never signed.
+# It verifies them as it does the portal's assertions.
+case "${DCS_OIDC_SIGNED_AUTHORIZATION_REQUEST:-false}" in
+  true) SIGNED_REQUEST=1 ;;
+  false) SIGNED_REQUEST=0 ;;
+  *)
+    echo "dcs: OIDC_SIGNED_AUTHORIZATION_REQUEST must be true or false" >&2
+    exit 1
+    ;;
+esac
 
 rm -f "$CONF_DIR"/lmConf-*.json "$CONF_DIR/lmConf.lock"
 # The claims of the portal's client go under the names that the portal reads:
@@ -42,9 +60,11 @@ sed "s/__DOMAIN__/${SSODOMAIN}/g" "$SEED" \
   | jq --rawfile key "$CONF_DIR/oidc-sig.key" --rawfile crt "$CONF_DIR/oidc-sig.crt" \
        --arg kid "$KID" --arg llngkey "$(cat "$CONF_DIR/llng.key")" \
        --arg method "$METHOD" --arg keys "$KEYS" --arg claims "${DCS_OIDC_CLAIM_NAMES:-standard}" \
+       --argjson signed "$SIGNED_REQUEST" \
        '.oidcServicePrivateKeySig = $key | .oidcServicePublicKeySig = $crt
         | .oidcServiceKeyIdSig = $kid | .key = $llngkey
         | .oidcRPMetaDataOptions["dcs-maquette"].oidcRPMetaDataOptionsAuthMethod = $method
+        | .oidcRPMetaDataOptions["dcs-maquette"].oidcRPMetaDataOptionsAuthRequiredForAuthorize = $signed
         | if $method == "private_key_jwt"
           then .oidcRPMetaDataOptions["dcs-maquette"].oidcRPMetaDataOptionsJwks = $keys
           else . end

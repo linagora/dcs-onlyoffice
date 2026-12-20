@@ -9,7 +9,8 @@ In hosted mode, the stack runs on a Docker host behind an existing reverse proxy
 - **Network**: the reverse proxy reaches the Docker host on three ports (6140, 6141 and 6142 by default). Prefer a private network: the stack publishes these ports on one address only.
 - **OpenID Connect client**, registered at the provider:
   - confidential client, authorization code flow with PKCE (S256);
-  - authentication at the token endpoint with an assertion that the portal's key signs, `private_key_jwt`, the provider knowing the portal's public keys by its key set or by the certificate of its key ([The portal's key](#the-portals-key)). For a provider that cannot, a shared secret, with HTTP Basic, `client_secret_basic`, or in the request body, `client_secret_post`, which `OIDC_TOKEN_ENDPOINT_AUTH_METHOD` then sets. HTTP Basic carries the client id and secret form-encoded, as RFC 6749 asks: a hyphen becomes `%2D`. LemonLDAP::NG 2.21.2 does not decode them, logs `No registered Relying Party found with client_id dcs%2Dmaquette` and refuses the sign-in; 2.23.4 does. With such a provider, use `client_secret_post`, or a client id and secret of letters and digits only;
+  - authentication at the token endpoint with an assertion that the portal's key signs, `private_key_jwt`, the provider knowing the portal's public keys by its key set or by the certificate of its key ([The portal's key](#the-portals-key)). For a provider that cannot verify a signature, an assertion that a shared secret authenticates, `client_secret_jwt`; for one that cannot do better, the secret itself, with HTTP Basic, `client_secret_basic`, or in the request body, `client_secret_post`. `OIDC_TOKEN_ENDPOINT_AUTH_METHOD` then sets the method. HTTP Basic carries the client id and secret form-encoded, as RFC 6749 asks: a hyphen becomes `%2D`. LemonLDAP::NG 2.21.2 does not decode them, logs `No registered Relying Party found with client_id dcs%2Dmaquette` and refuses the sign-in; 2.23.4 does. With such a provider, use `client_secret_post`, or a client id and secret of letters and digits only;
+  - when the portal signs its authorization requests (`OIDC_SIGNED_AUTHORIZATION_REQUEST`), the `request` parameter read, and required of the portal if the provider can ([Signed authorization requests](#signed-authorization-requests));
   - redirect URI `https://portail.<DOMAIN>/auth/callback`, post-logout redirect URI `https://portail.<DOMAIN>/`;
   - scopes `openid profile email groups`;
   - access tokens as JWT signed RS256 by a key that has a key id, because the OpenTDF platform validates them itself and cannot use opaque tokens;
@@ -42,8 +43,9 @@ Create `deploy/.env` with `deploy/scripts/init-env.sh`, which generates the secr
 | `PORTAL_PORT`, `DOCS_PORT`, `TDF_PORT` | the published ports, if the defaults are taken |
 | `OIDC_ISSUER` | the issuer exactly as the provider's discovery document spells it |
 | `OIDC_CLIENT_ID` | the registered client |
-| `OIDC_TOKEN_ENDPOINT_AUTH_METHOD` | unset, for `private_key_jwt`; for a provider that cannot take the portal's assertion, `client_secret_basic`, or `client_secret_post` when it does not decode the client id and secret that HTTP Basic carries form-encoded, as RFC 6749 asks |
-| `OIDC_CLIENT_SECRET` | the client's secret, when the portal authenticates with one |
+| `OIDC_TOKEN_ENDPOINT_AUTH_METHOD` | unset, for `private_key_jwt`; `client_secret_jwt` for a provider that cannot verify a signature; for a provider that takes no assertion, `client_secret_basic`, or `client_secret_post` when it does not decode the client id and secret that HTTP Basic carries form-encoded, as RFC 6749 asks |
+| `OIDC_CLIENT_SECRET` | the client's secret, when the portal authenticates with one; at least 32 bytes with `client_secret_jwt` |
+| `OIDC_SIGNED_AUTHORIZATION_REQUEST` | `true` to have the portal sign its authorization requests, when the provider reads the `request` parameter ([Signed authorization requests](#signed-authorization-requests)) |
 | `CLIENT_ASSERTION_CERTIFICATE` | the certificate that your own authority issued for the portal's key, when the demo authority does not certify it ([The portal's key](#the-portals-key)) |
 | `TOKEN_DECRYPTION_CERTIFICATE` | the certificate that your own authority issued for the key the portal decrypts ID tokens with, when the demo authority does not certify it ([Encrypted ID tokens](#encrypted-id-tokens)) |
 | `OIDC_RESOURCE` | the resource the portal asks tokens for, when it is not OpenTDF's audience, `OIDC_AUDIENCE`, else `https://tdf.<DOMAIN>` |
@@ -137,9 +139,17 @@ The assertion's header gives its type, `client-authentication+jwt`, the identifi
 
 To change the key, publish the new one first: set `CLIENT_ASSERTION_PUBLISHED_KEY_LABELS` to a label the token does not hold yet, such as `portal-client-2`, and run `docker compose up -d`. The job generates the key, the demo authority certifies it, and the portal publishes it beside its own key, which it still signs with. Once the provider holds it, at its next reading of the key set, or once you have registered it there, set `CLIENT_ASSERTION_KEY_LABEL` to the new label and `CLIENT_ASSERTION_PUBLISHED_KEY_LABELS` to the previous one, and run `docker compose up -d`: the portal signs with the new key, and still publishes the previous one, whose last assertions expire within a minute. Then empty `CLIENT_ASSERTION_PUBLISHED_KEY_LABELS`, which leaves the previous key in the token, unpublished. The local IdP reads the key set again whenever these settings change.
 
-A shared secret, `client_secret_basic` or `client_secret_post`, remains for a provider that cannot verify an assertion. It costs more: the secret travels with every token request, sits in `deploy/.env` and in the provider's configuration, and in every copy of either, and whoever reads it in any of these places authenticates as the portal; the portal's key never leaves its token. Keep a shared secret for a provider that offers nothing else, give it a random value that only the portal and the provider hold, and change it at once if a copy leaks.
+A shared secret remains for a provider that cannot verify a signature. It costs more: the secret sits in `deploy/.env` and in the provider's configuration, and in every copy of either, and whoever reads it in any of these places authenticates as the portal; the portal's key never leaves its token. With `client_secret_jwt`, at least, the secret does not travel: it keys the HMAC, HS256, of an assertion, and the portal does not start when it holds fewer than 32 bytes, the least that HS256 allows ([RFC 7518](https://www.rfc-editor.org/rfc/rfc7518), section 3.2). With `client_secret_basic` or `client_secret_post`, it travels with every token request: keep these two for a provider that offers nothing else. Give the secret a random value that only the portal and the provider hold, as `init-env.sh` does, and change it at once if a copy leaks.
 
 The portal checks the signature of every ID token against the keys the provider publishes, rather than trusting the TLS connection alone, and refuses one that none of them verifies: the person gets a page that asks to sign in again, and the portal's log says why. It names in its requests the resource it asks tokens for, `OIDC_RESOURCE` ([RFC 8707](https://www.rfc-editor.org/rfc/rfc8707)), OpenTDF's audience by default: a provider that supports resource indicators then limits the tokens to it; LemonLDAP::NG 2.23 ignores the parameter ([research note](research/lemonldap-ng-local-idp.md#resource-indicators)).
+
+### Signed authorization requests
+
+The browser carries the parameters of an authorization request to the provider, and whoever controls it can change them. With `OIDC_SIGNED_AUTHORIZATION_REQUEST=true`, the portal sends them in a JWS, the `request` parameter ([OpenID Connect Core](https://openid.net/specs/openid-connect-core-1_0.html#RequestObject), section 6.1; [RFC 9101](https://www.rfc-editor.org/rfc/rfc9101)): signed with the key of its assertions with `private_key_jwt`, whose header names the key as theirs does, or authenticated by an HMAC that the secret keys with `client_secret_jwt`. With another method, which signs nothing, the portal does not start. The query keeps the client id, the response type and the scope only, which OpenID Connect requires there. Nobody can then change the parameters that the portal sends; a provider may still read, from the query, others that the portal does not send: LemonLDAP::NG does. `false` by default, since not every provider reads the parameter.
+
+A signed authorization request protects only if the provider refuses the others: have it require one of the portal, as the local IdP does when the setting is on. With LemonLDAP::NG, that is the relying party's option `oidcRPMetaDataOptionsAuthRequiredForAuthorize`.
+
+A signed authorization request holds ten minutes, as long as the portal awaits the person's return: a provider may verify it only once the person has typed their password. LemonLDAP::NG also gives its own login form two minutes unless its parameters `formTimeout` and `issuersTimeout` say otherwise, whether the authorization request is signed or not: the local IdP gives it ten.
 
 ### Encrypted ID tokens
 
@@ -157,6 +167,38 @@ From a version without this key, the job generates it at the next start, and has
 To change the key, set `TOKEN_DECRYPTION_KEY_LABEL` to a label the token does not hold yet, such as `portal-decryption-2`, and `TOKEN_DECRYPTION_PREVIOUS_KEY_LABELS` to the previous label, then run `docker compose up -d`: the job generates the key, the portal publishes it alone, and still decrypts with the previous one, to which the provider may encrypt until it reads the key set again, or until you register the new key there. Then empty `TOKEN_DECRYPTION_PREVIOUS_KEY_LABELS`: the token keeps the previous key, which nothing decrypts with any more.
 
 The portal decrypts only when it authenticates with its key: with a shared secret, it holds no token, publishes no key, and refuses an encrypted ID token. It does not ask for UserInfo, so that a provider's encrypted UserInfo answers do not concern it: it takes the person from the ID token. LemonLDAP::NG 2.23.4, the stack's local IdP, encrypts no token to a relying party, whatever its options say; its development version, 2.24.0, does ([research note](research/lemonldap-ng-local-idp.md#11-encrypted-id-tokens)).
+
+### ANSSI's recommendations
+
+ANSSI's guide on OpenID Connect ([Recommandations pour la sécurisation de la mise en œuvre du protocole OpenID Connect](https://messervices.cyber.gouv.fr/guides/recommandations-pour-la-securisation-de-la-mise-en-oeuvre-du-protocole-openid-connect), version 1.0) addresses the service provider, here the portal, and the identity provider. In hosted mode, what follows about the local IdP is for your provider to do. The table does not cover the other recommendations.
+
+| Recommendations | What the portal does | What the local IdP does |
+| --- | --- | --- |
+| R1, the authorization code flow | it uses no other flow, with PKCE (S256) | it allows the portal's client no other flow, and requires PKCE of it |
+| R8, R8+, the request's parameters in a JWS | with `OIDC_SIGNED_AUTHORIZATION_REQUEST=true`, signed with its key (R8+), or with an HMAC (R8); off by default | |
+| R9, a single way to send them | | it refuses an unsigned request when that setting is on |
+| R10, R11, R14, R15, random `state` and `nonce` | it sends both with every request, 256 random bits each | |
+| R12, R16, requests without `state` or `nonce` | | it refuses them from the portal's client |
+| R17, open redirections | | it redirects to the portal's registered URI only |
+| R19, R20, R30, the authorization code | | a code lasts a minute, for the portal's client, and serves once |
+| R21, R25, codes and tokens stored as hashes | | it stores codes and tokens under a hash of their identifiers; the record of a token still names the person's session at the IdP in clear |
+| R23, authentication at the token endpoint | an assertion that its key signs by default, or with an HMAC, or a secret sent as a password | it requires the method that the portal uses |
+| R26, R28, checks of the ID token | it checks the signature, issuer, audience, expiry and `nonce` | |
+| R31, access tokens in the `Authorization` header | it asks for no UserInfo, and sends its tokens to OpenTDF in that header | at UserInfo, it refuses those of the portal's client anywhere else |
+| R33, short access tokens | it refreshes them | those of the portal's client last a minute |
+| R35, R37, random secrets, one per client | `init-env.sh` draws 256 random bits for each client | |
+| R40, a key out of reach | a PKCS#11 token keeps the key | |
+| R42, R43, hashes and signatures | SHA-256; ECDSA on P-256, or HMAC | it signs tokens with RS256, whose RSASSA-PKCS1-v1_5 the guide accepts under conditions only, and which OpenTDF takes |
+| R49, no automated registration | | dynamic registration stays off |
+
+What is left:
+
+- **R7, certificate pinning.** The portal trusts the certificate authorities that Node.js trusts, and the one that `NODE_EXTRA_CA_CERTS` adds: it pins no certificate of the provider.
+- **R29, the authentication level.** The portal neither asks for a level (`acr_values`) nor checks the one the ID token gives (`acr`): issue [#312](https://github.com/linagora/dcs-onlyoffice/issues/312). Until then, the provider enforces the level it requires of the portal's client.
+- **R36, renewed secrets.** Nothing renews `OIDC_CLIENT_SECRET` by itself: change it at the provider and in `deploy/.env` as your policy asks.
+- **R39, R41, certificates verified and not revoked.** Every JWS of the portal names the thumbprint of its key's certificate, whose chain and revocation are for the provider to check. The local IdP checks neither: it takes the key set that the job writes.
+- **R44, a fixed algorithm.** The portal's own JWSs have theirs from its settings. For ID tokens, it accepts the signature algorithms that the provider's metadata lists, not one fixed at registration.
+- **R48, no discovery.** The portal reads the provider's metadata by discovery, from the one issuer that `OIDC_ISSUER` gives, over HTTPS, and refuses metadata of another issuer. It never discovers a provider from what a person types.
 
 ## KAS keys
 

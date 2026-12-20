@@ -1,10 +1,11 @@
 import { createHash, X509Certificate } from 'node:crypto';
 import { expect, type Page, test } from '@playwright/test';
-import { calculateJwkThumbprint } from 'jose';
+import { calculateJwkThumbprint, decodeJwt, decodeProtectedHeader } from 'jose';
 import { DEMO_ACCOUNTS, fillIdpLoginForm, signedInPage, signIn } from './support/accounts.ts';
 import { PORTAL, portalLogEntries, withPortalKeys, withSignInSettings } from './support/deployment.ts';
 import { editorPageConfig, waitForEditorReady, watchEditorLoads } from './support/documents.ts';
 import { arrayField, field } from './support/json.ts';
+import { IDP } from './support/opentdf.ts';
 
 test('an anonymous visitor signs in at the IdP and lands on the page they asked for', async ({ page }) => {
   await page.goto('/documents/exercise-northwind/edit');
@@ -33,6 +34,60 @@ test('the portal signs in at a provider that takes the client secret in the requ
     await signIn(page, DEMO_ACCOUNTS.alice);
   });
 });
+
+// For a provider that cannot verify a signature, the secret authenticates the
+// portal's assertions with an HMAC, and never travels. The local IdP then
+// refuses any other method.
+test('the portal signs in with assertions that the client secret authenticates', async ({ page }) => {
+  await withSignInSettings({ OIDC_TOKEN_ENDPOINT_AUTH_METHOD: 'client_secret_jwt' }, async () => {
+    await signIn(page, DEMO_ACCOUNTS.alice);
+  });
+});
+
+// Where an address leads the browser, which does not go there.
+async function redirectionOf(page: Page, address: string): Promise<URL> {
+  const location = (await page.request.get(address, { maxRedirects: 0 })).headers()['location'] ?? '';
+  return new URL(location, PORTAL);
+}
+
+// What the IdP answers an authorization request of the portal's client with,
+// in the fragment or in the query: the sign-in of the person, whom the IdP
+// knows already, or an error.
+async function answerTo(page: Page, parameters: Record<string, string>): Promise<'code' | 'error' | null> {
+  const callback = await redirectionOf(page, `${IDP}/oauth2/authorize?${new URLSearchParams(parameters)}`);
+  const answer = new URLSearchParams(callback.search === '' ? callback.hash.slice(1) : callback.search);
+  return answer.has('error') ? 'error' : answer.has('code') ? 'code' : null;
+}
+
+test('the IdP refuses an authorization request without its state or its nonce', async ({ page }) => {
+  await signIn(page, DEMO_ACCOUNTS.alice);
+  const { state, nonce, ...others } = Object.fromEntries((await redirectionOf(page, '/auth/login')).searchParams);
+
+  expect(await answerTo(page, { ...others, state: state ?? '', nonce: nonce ?? '' })).toBe('code');
+  expect(await answerTo(page, { ...others, nonce: nonce ?? '' })).toBe('error');
+  expect(await answerTo(page, { ...others, state: state ?? '' })).toBe('error');
+});
+
+// The browser carries the authorization request: in a JWS, its parameters
+// cannot change on the way. The local IdP then refuses them unsigned.
+for (const [method, algorithm] of [
+  ['private_key_jwt', 'ES256'],
+  ['client_secret_jwt', 'HS256'],
+] as const) {
+  test(`people sign in with the signed authorization requests of a portal that uses ${method}, which the IdP refuses unsigned`, async ({ page }) => {
+    await withSignInSettings({ OIDC_TOKEN_ENDPOINT_AUTH_METHOD: method, OIDC_SIGNED_AUTHORIZATION_REQUEST: 'true' }, async () => {
+      await signIn(page, DEMO_ACCOUNTS.alice);
+
+      const { request = '', ...query } = Object.fromEntries((await redirectionOf(page, '/auth/login')).searchParams);
+      expect(Object.keys(query).toSorted()).toEqual(['client_id', 'response_type', 'scope']);
+      expect(decodeProtectedHeader(request).alg).toBe(algorithm);
+      const { redirect_uri, state, nonce, code_challenge, code_challenge_method } = decodeJwt(request);
+      expect(await answerTo(page, { ...query, request })).toBe('code');
+      const unsigned = Object.entries({ ...query, redirect_uri, state, nonce, code_challenge, code_challenge_method });
+      expect(await answerTo(page, Object.fromEntries(unsigned.map(([name, value]) => [name, String(value)])))).toBe('error');
+    });
+  });
+}
 
 // The keys that the portal publishes at its jwks_uri for that use: those
 // that verify its assertions, or the one that providers encrypt to.
@@ -178,8 +233,7 @@ test('a sign-in whose code the provider refuses asks the person to sign in again
   // A second sign-in, whose state the portal awaits, comes back with the
   // code that the first one used. Its redirections are followed by hand, the
   // provider's session signing the person in at once.
-  const redirectionOf = async (address: string): Promise<string> => (await page.request.get(address, { maxRedirects: 0 })).headers()['location'] ?? '';
-  const callback = new URL(await redirectionOf(await redirectionOf('/auth/login')));
+  const callback = await redirectionOf(page, (await redirectionOf(page, '/auth/login')).href);
   expect(callback.pathname).toBe('/auth/callback');
   callback.searchParams.set('code', usedCode);
   const since = new Date();

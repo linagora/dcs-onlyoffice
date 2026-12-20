@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { execFile } from 'node:child_process';
-import { createPublicKey, X509Certificate } from 'node:crypto';
+import { createHash, createPublicKey, X509Certificate } from 'node:crypto';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
@@ -10,7 +10,7 @@ import type { PortalKeyLabels, PublicJwk, TokenSettings } from '@dcs/pkcs11';
 import { fictionalAuthority, softHsmConfiguration, softHsmModule } from '@dcs/pkcs11/testing';
 import { fastifyCookie } from '@fastify/cookie';
 import { fastify } from 'fastify';
-import { calculateJwkThumbprint, exportJWK, generateKeyPair, type JWK, jwtVerify } from 'jose';
+import { calculateJwkThumbprint, exportJWK, generateKeyPair, type JWK, type JWTPayload, jwtVerify } from 'jose';
 import { type ClaimNames, type ClientCredentials, OidcClient, type OidcSettings, type SignInResult, STANDARD_CLAIM_NAMES } from '../src/auth/oidc.ts';
 import { registerAuth } from '../src/auth/routes.ts';
 import { SessionStore } from '../src/auth/sessions.ts';
@@ -34,6 +34,8 @@ const NEXT_KEY_LABEL = 'portal-client-next';
 // otherwise, and the key it decrypts with after a change of key.
 const DECRYPTION_KEY_LABEL = 'portal-decryption';
 const NEXT_DECRYPTION_KEY_LABEL = 'portal-decryption-next';
+// A secret as long as HS256 requires its key to be.
+const SHARED_SECRET = 'fictional-secret-of-32-bytes-ok!';
 const ASSERTION_TYPE = 'urn:ietf:params:oauth:client-assertion-type:jwt-bearer';
 // The person the provider signs in, as the portal should see them: known by
 // the issuer of their identity and the subject it names them by.
@@ -97,12 +99,14 @@ describe("The portal's sign-in client", () => {
   });
 
   // The portal's credentials with its keys in the token: those the job
-  // readied by default, unless the test names others.
-  function keyedCredentials(labels: Partial<PortalKeyLabels> = {}): ClientCredentials {
+  // readied by default, unless the test names others; it signs its
+  // authorization requests when the test asks.
+  function keyedCredentials(labels: Partial<PortalKeyLabels> = {}, signsRequests = false): ClientCredentials {
     return {
       method: 'private_key_jwt',
       token,
       keys: { assertionKey: KEY_LABEL, publishedAssertionKeys: [], decryptionKey: DECRYPTION_KEY_LABEL, previousDecryptionKeys: [], ...labels },
+      signsRequests,
     };
   }
 
@@ -135,6 +139,18 @@ describe("The portal's sign-in client", () => {
   // The claims of Alice under the standard names.
   const STANDARD_CLAIMS = { name: 'Alice Martin', email: 'alice.martin@dcs.test', preferred_username: 'alice', groups: ['dcs-maquette-admin'] };
 
+  // The header of a JWS of that type that the portal's key signs, which names
+  // the key and its certificate.
+  async function headerNamingTheKey(typ: string): Promise<Record<string, unknown>> {
+    const { kty, crv, x, y } = certificate.publicKey.export({ format: 'jwk' });
+    return {
+      alg: 'ES256',
+      typ,
+      kid: await calculateJwkThumbprint({ kty: kty ?? '', crv: crv ?? '', x: x ?? '', y: y ?? '' }),
+      'x5t#S256': Buffer.from(certificate.fingerprint256.replaceAll(':', ''), 'hex').toString('base64url'),
+    };
+  }
+
   it('signs in with an assertion that its key signs, which names that key and its certificate', async () => {
     const provider = await FakeProvider.forClient(CLIENT_ID);
     provider.claims = STANDARD_CLAIMS;
@@ -151,13 +167,7 @@ describe("The portal's sign-in client", () => {
       audience: provider.issuer,
       typ: 'client-authentication+jwt',
     });
-    const { kty, crv, x, y } = certificate.publicKey.export({ format: 'jwk' });
-    assert.deepEqual(protectedHeader, {
-      alg: 'ES256',
-      typ: 'client-authentication+jwt',
-      kid: await calculateJwkThumbprint({ kty: kty ?? '', crv: crv ?? '', x: x ?? '', y: y ?? '' }),
-      'x5t#S256': Buffer.from(certificate.fingerprint256.replaceAll(':', ''), 'hex').toString('base64url'),
-    });
+    assert.deepEqual(protectedHeader, await headerNamingTheKey('client-authentication+jwt'));
     assert.ok(typeof payload.jti === 'string' && payload.jti !== '', 'the assertion has an identifier of its own');
   });
 
@@ -486,6 +496,139 @@ describe("The portal's sign-in client", () => {
     assert.deepEqual([scheme, sent], ['Basic', [CLIENT_ID, 'fictional-secret']]);
     assert.equal(request?.parameters.get('client_assertion'), null);
     assert.deepEqual(client.publishedKeySet(), { keys: [] });
+  });
+
+  it('signs in with an assertion that the shared secret authenticates, and never sends the secret', async () => {
+    const provider = await FakeProvider.forClient(CLIENT_ID);
+    provider.claims = STANDARD_CLAIMS;
+    const client = clientFacing(provider, { credentials: { method: 'client_secret_jwt', secret: SHARED_SECRET, signsRequests: false } });
+
+    const { user } = await signIn(client, provider);
+
+    assert.deepEqual(user, ALICE);
+    const [request] = provider.tokenRequests;
+    assert.equal(request?.parameters.get('client_assertion_type'), ASSERTION_TYPE);
+    await jwtVerify(request?.parameters.get('client_assertion') ?? '', Buffer.from(SHARED_SECRET), { algorithms: ['HS256'], issuer: CLIENT_ID, subject: CLIENT_ID, audience: provider.issuer });
+    assert.equal(request?.parameters.get('client_secret'), null);
+    assert.equal(request?.headers.authorization, undefined);
+  });
+
+  it('sends its authorization request unsigned unless its settings say otherwise', async () => {
+    const provider = await FakeProvider.forClient(CLIENT_ID);
+
+    const { url, checks } = await clientFacing(provider).startAuthorization();
+
+    assert.equal(url.searchParams.get('request'), null);
+    assert.deepEqual([url.searchParams.get('state'), url.searchParams.get('nonce')], [checks.state, checks.nonce]);
+  });
+
+  // The payload of a request that the portal's key signed, which jose
+  // verifies as the provider would.
+  async function verifiedRequest(url: URL, provider: FakeProvider): Promise<JWTPayload> {
+    const { payload } = await jwtVerify(url.searchParams.get('request') ?? '', certificate.publicKey, { typ: 'oauth-authz-req+jwt', issuer: CLIENT_ID, audience: provider.issuer });
+    return payload;
+  }
+
+  it('sends the parameters of its authorization request in a JWS that its key signs, which names that key and its certificate', async () => {
+    const provider = await FakeProvider.forClient(CLIENT_ID);
+    const resource = 'https://tdf.fictional.test';
+
+    const { url, checks } = await clientFacing(provider, { credentials: keyedCredentials({}, true), resource }).startAuthorization();
+
+    const { protectedHeader } = await jwtVerify(url.searchParams.get('request') ?? '', certificate.publicKey);
+    assert.deepEqual(protectedHeader, await headerNamingTheKey('oauth-authz-req+jwt'));
+    const { iss, aud, iat, nbf, exp, jti, ...parameters } = await verifiedRequest(url, provider);
+    assert.deepEqual(parameters, {
+      response_type: 'code',
+      client_id: CLIENT_ID,
+      redirect_uri: 'https://portail.fictional.test/auth/callback',
+      scope: 'openid profile email',
+      state: checks.state,
+      nonce: checks.nonce,
+      // The challenge of the verifier (RFC 7636, section 4.2).
+      code_challenge: createHash('sha256').update(checks.codeVerifier).digest('base64url'),
+      code_challenge_method: 'S256',
+      resource,
+    });
+    assert.ok(typeof jti === 'string' && jti !== '', 'the request has an identifier of its own');
+  });
+
+  // OpenID Connect Core, section 6.1, requires those there too.
+  it('leaves in the query of a signed authorization request only the client ID, the response type and the scope', async () => {
+    const provider = await FakeProvider.forClient(CLIENT_ID);
+
+    const { url } = await clientFacing(provider, { credentials: keyedCredentials({}, true), resource: 'https://tdf.fictional.test' }).startAuthorization();
+
+    const { request, ...query } = Object.fromEntries(url.searchParams);
+    assert.deepEqual(query, { client_id: CLIENT_ID, response_type: 'code', scope: 'openid profile email' });
+  });
+
+  // A provider may check the expiry only after the person has typed their
+  // password; the portal awaits them ten minutes.
+  it('has a signed authorization request hold for the ten minutes in which it awaits the person', async () => {
+    const provider = await FakeProvider.forClient(CLIENT_ID);
+
+    const { url } = await clientFacing(provider, { credentials: keyedCredentials({}, true) }).startAuthorization();
+
+    const { iat = 0, nbf, exp } = await verifiedRequest(url, provider);
+    assert.deepEqual([nbf, exp], [iat, iat + 600]);
+  });
+
+  // The request travels through the browser, and names the issuer and the
+  // audience of an assertion (RFC 9101, section 10.8).
+  it('names no subject in a signed authorization request, which therefore cannot pass for a client assertion', async () => {
+    const provider = await FakeProvider.forClient(CLIENT_ID);
+
+    const { url } = await clientFacing(provider, { credentials: keyedCredentials({}, true) }).startAuthorization();
+
+    assert.equal((await verifiedRequest(url, provider)).sub, undefined);
+  });
+
+  it('signs in with a signed authorization request', async () => {
+    const provider = await FakeProvider.forClient(CLIENT_ID);
+    provider.claims = STANDARD_CLAIMS;
+
+    const { user } = await signIn(clientFacing(provider, { credentials: keyedCredentials({}, true) }), provider);
+
+    assert.deepEqual(user, ALICE);
+  });
+
+  it('refuses a callback whose state is not the one its signed authorization request held', async () => {
+    const provider = await FakeProvider.forClient(CLIENT_ID);
+    const client = clientFacing(provider, { credentials: keyedCredentials({}, true) });
+    const { url, checks } = await client.startAuthorization();
+    const callback = provider.authorize(url);
+    callback.searchParams.set('state', 'a-state-of-someone-else');
+
+    await assert.rejects(client.completeAuthorization(callback, checks));
+    assert.equal(provider.tokenRequests.length, 0, 'the code is not exchanged');
+  });
+
+  it('refuses an ID token whose nonce is not the one its signed authorization request held', async () => {
+    const provider = await FakeProvider.forClient(CLIENT_ID);
+    const client = clientFacing(provider, { credentials: keyedCredentials({}, true) });
+    const { url, checks } = await client.startAuthorization();
+    const callback = provider.authorize(url);
+    // Another sign-in, whose nonce the provider puts in its ID tokens next.
+    provider.authorize((await client.startAuthorization()).url);
+
+    await assert.rejects(client.completeAuthorization(callback, checks), (error: unknown) => {
+      assert.match(String(fieldOf(fieldOf(error, 'cause'), 'message')), /nonce/);
+      return true;
+    });
+  });
+
+  it('authenticates its authorization request with the shared secret when it has no key', async () => {
+    const provider = await FakeProvider.forClient(CLIENT_ID);
+    provider.claims = STANDARD_CLAIMS;
+    const client = clientFacing(provider, { credentials: { method: 'client_secret_jwt', secret: SHARED_SECRET, signsRequests: true } });
+
+    const { url, checks } = await client.startAuthorization();
+
+    const { protectedHeader, payload } = await jwtVerify(url.searchParams.get('request') ?? '', Buffer.from(SHARED_SECRET), { issuer: CLIENT_ID, audience: provider.issuer });
+    assert.deepEqual(protectedHeader, { alg: 'HS256', typ: 'oauth-authz-req+jwt' });
+    assert.deepEqual([payload.state, payload.nonce], [checks.state, checks.nonce]);
+    assert.deepEqual((await client.completeAuthorization(provider.authorize(url), checks)).user, ALICE);
   });
 
   // The key that the portal publishes for providers to encrypt to.

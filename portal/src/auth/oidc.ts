@@ -3,13 +3,15 @@ import { decodeJwt, errors } from 'jose';
 import * as client from 'openid-client';
 import { signedClientAssertion } from './client-assertion.ts';
 import { decryptedJwe, isCompactJwe } from './jwe.ts';
+import { type JwtSigner, keyJwtSigner, secretJwtSigner } from './jwt.ts';
 import type { SessionTokens, SubjectIdentifier, UserIdentity } from './sessions.ts';
+import { signedRequestParameters } from './signed-request.ts';
 
 // How the portal authenticates at the provider's token endpoint, under the
 // names of OpenID Connect's client metadata.
-export type TokenEndpointAuthMethod = 'private_key_jwt' | 'client_secret_basic' | 'client_secret_post';
+export type TokenEndpointAuthMethod = 'private_key_jwt' | 'client_secret_jwt' | 'client_secret_basic' | 'client_secret_post';
 
-export const TOKEN_ENDPOINT_AUTH_METHODS: readonly TokenEndpointAuthMethod[] = ['private_key_jwt', 'client_secret_basic', 'client_secret_post'];
+export const TOKEN_ENDPOINT_AUTH_METHODS: readonly TokenEndpointAuthMethod[] = ['private_key_jwt', 'client_secret_jwt', 'client_secret_basic', 'client_secret_post'];
 
 export function isTokenEndpointAuthMethod(value: unknown): value is TokenEndpointAuthMethod {
   const methods: readonly unknown[] = TOKEN_ENDPOINT_AUTH_METHODS;
@@ -19,15 +21,18 @@ export function isTokenEndpointAuthMethod(value: unknown): value is TokenEndpoin
 // What the portal authenticates with at the token endpoint: an assertion
 // that its own key signs, which its token keeps under the labels given,
 // beside the keys it publishes too, the next one before a change of key, the
-// previous one after it; or a secret it shares with the provider. HTTP Basic
-// carries the client ID and secret form-encoded, as RFC 6749 asks, which some
-// providers do not decode: those take them in the request body instead. With
-// its keys, the portal also decrypts the ID tokens that a provider encrypts
-// to it: with the key it publishes for encryption, and with the previous
-// ones, which it no longer publishes, until the ID tokens encrypted to them
-// have expired.
+// previous one after it; or a secret it shares with the provider. With
+// client_secret_jwt, the secret never travels: it keys the HMAC of an
+// assertion. The other two methods send it. HTTP Basic carries the client ID
+// and secret form-encoded, as RFC 6749 asks, which some providers do not
+// decode: those take them in the request body instead. With its keys, the
+// portal also decrypts the ID tokens that a provider encrypts to it: with the
+// key it publishes for encryption, and with the previous ones, which it no
+// longer publishes, until the ID tokens encrypted to them have expired. What
+// makes the portal's assertions can also sign its authorization requests.
 export type ClientCredentials =
-  | { method: 'private_key_jwt'; token: TokenSettings; keys: PortalKeyLabels }
+  | { method: 'private_key_jwt'; token: TokenSettings; keys: PortalKeyLabels; signsRequests: boolean }
+  | { method: 'client_secret_jwt'; secret: string; signsRequests: boolean }
   | { method: 'client_secret_basic' | 'client_secret_post'; secret: string };
 
 // The names of the claims that give a person's name, e-mail address, user
@@ -92,6 +97,8 @@ export interface SignInResult {
 export class OidcClient {
   readonly #settings: OidcSettings;
   readonly #clientAuth: client.ClientAuth;
+  // What signs the authorization requests, null when nothing does.
+  readonly #requestSigner: JwtSigner | null;
   readonly #keySet: PublicKeySet;
   readonly #fetch: client.CustomFetch | null;
   #configuration: Promise<client.Configuration> | null = null;
@@ -101,8 +108,9 @@ export class OidcClient {
   // provider.
   constructor(settings: OidcSettings, fetch: client.CustomFetch | null = null) {
     this.#settings = settings;
-    const { clientAuth, keySet, decryptionKeys } = clientAuthentication(settings.credentials);
+    const { clientAuth, requestSigner, keySet, decryptionKeys } = clientAuthentication(settings.credentials);
     this.#clientAuth = clientAuth;
+    this.#requestSigner = requestSigner;
     this.#keySet = keySet;
     this.#fetch = decryptionKeys.length === 0 ? fetch : decryptingFetch(decryptionKeys, fetch ?? ((url, options) => globalThis.fetch(url, options)));
   }
@@ -120,7 +128,9 @@ export class OidcClient {
     const codeVerifier = client.randomPKCECodeVerifier();
     const state = client.randomState();
     const nonce = client.randomNonce();
-    const url = client.buildAuthorizationUrl(configuration, {
+    const parameters = {
+      client_id: this.#settings.clientId,
+      response_type: 'code',
       redirect_uri: this.#settings.redirectUri,
       scope: this.#settings.scopes,
       code_challenge: await client.calculatePKCECodeChallenge(codeVerifier),
@@ -128,7 +138,11 @@ export class OidcClient {
       state,
       nonce,
       ...this.#resourceParameters(),
-    });
+    };
+    const url = client.buildAuthorizationUrl(
+      configuration,
+      this.#requestSigner === null ? parameters : signedRequestParameters(this.#requestSigner, configuration.serverMetadata().issuer, parameters),
+    );
     return { url, checks: { state, codeVerifier, nonce } };
   }
 
@@ -206,22 +220,38 @@ export class OidcClient {
   }
 }
 
-// How the portal authenticates at the token endpoint, the key set it
-// publishes, and the keys it decrypts with, the one it publishes first.
-function clientAuthentication(credentials: ClientCredentials): { clientAuth: client.ClientAuth; keySet: PublicKeySet; decryptionKeys: KeyAgreement[] } {
+// What the portal's credentials give its client.
+interface ClientAuthentication {
+  clientAuth: client.ClientAuth;
+  requestSigner: JwtSigner | null;
+  keySet: PublicKeySet;
+  // The one the portal publishes first.
+  decryptionKeys: KeyAgreement[];
+}
+
+function clientAuthentication(credentials: ClientCredentials): ClientAuthentication {
   switch (credentials.method) {
     case 'private_key_jwt': {
-      const { token, keys } = credentials;
+      const { token, keys, signsRequests } = credentials;
+      const signer = keyJwtSigner(tokenSigner(token, keys.assertionKey));
       return {
-        clientAuth: signedClientAssertion(tokenSigner(token, keys.assertionKey)),
+        clientAuth: signedClientAssertion(signer),
+        requestSigner: signsRequests ? signer : null,
         keySet: portalKeySet(token, keys),
         decryptionKeys: [keys.decryptionKey, ...keys.previousDecryptionKeys].map((label) => tokenKeyAgreement(token, label)),
       };
     }
+    case 'client_secret_jwt':
+      return {
+        clientAuth: client.ClientSecretJwt(credentials.secret),
+        requestSigner: credentials.signsRequests ? secretJwtSigner(credentials.secret) : null,
+        keySet: { keys: [] },
+        decryptionKeys: [],
+      };
     case 'client_secret_basic':
-      return { clientAuth: client.ClientSecretBasic(credentials.secret), keySet: { keys: [] }, decryptionKeys: [] };
+      return { clientAuth: client.ClientSecretBasic(credentials.secret), requestSigner: null, keySet: { keys: [] }, decryptionKeys: [] };
     case 'client_secret_post':
-      return { clientAuth: client.ClientSecretPost(credentials.secret), keySet: { keys: [] }, decryptionKeys: [] };
+      return { clientAuth: client.ClientSecretPost(credentials.secret), requestSigner: null, keySet: { keys: [] }, decryptionKeys: [] };
   }
 }
 
