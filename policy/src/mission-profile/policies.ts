@@ -1,6 +1,6 @@
-import { createHash } from 'node:crypto';
 import type { SecurityPolicy } from '../spif/model.ts';
 import { parseSpif } from '../spif/reader.ts';
+import { missionValuesIn } from './designated-policies.ts';
 import { ProfileError } from './errors.ts';
 import type { MissionDefinition, PolicyDesignation } from './settings.ts';
 
@@ -19,11 +19,10 @@ export interface DesignatedPolicy {
 }
 
 export function designatedPolicies(designations: PolicyDesignation[], files: SpifFile[]): DesignatedPolicy[] {
-  const given = files.map(({ file, bytes }) => ({
-    file,
-    sha256: createHash('sha256').update(bytes).digest('hex'),
-    policy: parseSpif(new TextDecoder().decode(bytes), file),
-  }));
+  const given = files.map(({ file, bytes }) => {
+    const policy = parseSpif(bytes, file);
+    return { file, sha256: policy.issued.sha256, policy };
+  });
   return designations.map((designation) => {
     const found = given.find(({ policy }) => policy.oid === designation.oid && policy.version === designation.version);
     if (found === undefined) {
@@ -36,14 +35,12 @@ export function designatedPolicies(designations: PolicyDesignation[], files: Spi
   });
 }
 
-// The mission is a value of the national policy's context category, and the
-// nations its documents may be released to are values of the category that
-// names them.
+// The mission's context value, and the nations its documents may be
+// released to, are categories of the national policy, which governs the
+// mission, as an instance checks them at import (ADR 0021).
 export function checkMission(mission: MissionDefinition, national: SecurityPolicy): void {
-  for (const [tagSetName, value] of [[mission.context.tagSet, mission.context.value], ...mission.release.nations.map((nation) => [mission.release.tagSet, nation])]) {
-    const tagSet = national.tagSets.find((candidate) => candidate.name === tagSetName);
-    if (tagSet === undefined || !tagSet.categories.some((category) => category.name === value)) {
-      throw new ProfileError(`The national policy ${national.name} defines no value ${value} in its category ${tagSetName}`);
-    }
+  const values = missionValuesIn(national, mission);
+  if (!values.ok) {
+    throw new ProfileError(values.reason);
   }
 }

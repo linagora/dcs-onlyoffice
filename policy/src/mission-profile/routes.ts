@@ -5,13 +5,16 @@ import { holdsSecret } from '../bearer.ts';
 import { callerEmail } from '../caller.ts';
 import type { ClearanceTerms } from '../directory/clearance.ts';
 import type { Label } from '../labels.ts';
+import { sameName } from '../spif/lookup.ts';
 import type { SecurityPolicy } from '../spif/model.ts';
-import type { MissionProfiles, ProfileInForce } from './registry.ts';
+import type { MissionProfiles, OpenMission, ProfileInForce } from './registry.ts';
 
 // The routes through which the portal imports mission profiles and shows
 // those in force, which only the portal may call, with the administration
 // secret. The portal keeps the page to administrators and journals each
-// import and each refusal.
+// import and each refusal. Beside them, the open missions that each person's
+// clearance gives them, for the panel and the portal, which call with the
+// client secret.
 
 // What the routes need of the service besides the profiles.
 export interface MissionProfileRoutes {
@@ -21,10 +24,26 @@ export interface MissionProfileRoutes {
   // The valid label an originator label designates, under the policy it
   // names with that identifier, as the service reads every label.
   designatedLabel: (designated: DesignatedLabel) => { ok: true; policy: SecurityPolicy; label: Label } | { ok: false; error: string };
-  callerClearance: (request: FastifyRequest, policy: SecurityPolicy) => Promise<ClearanceTerms | null>;
+  // The caller's clearance under each policy, looked up once a request.
+  callerClearances: (request: FastifyRequest) => (policy: SecurityPolicy) => Promise<ClearanceTerms | null>;
 }
 
 export function registerMissionProfiles(app: FastifyInstance, profiles: MissionProfiles | null, routes: MissionProfileRoutes): void {
+  // The open missions whose context value the caller's clearance holds,
+  // under the policy that governs each; none while the service imports no
+  // profile.
+  app.get('/missions', async (request) => {
+    const clearanceUnder = routes.callerClearances(request);
+    const missions = [];
+    for (const mission of profiles?.openMissions() ?? []) {
+      const { policy, terms } = mission.governing;
+      if (holdsContextValue(await clearanceUnder(policy), mission)) {
+        missions.push({ id: mission.id, name: mission.name, policy: policy.name, context: terms.context, release: terms.release });
+      }
+    }
+    return { missions };
+  });
+
   app.register(
     async (scope) => {
       scope.addHook('onRequest', async (request, reply) => {
@@ -52,34 +71,42 @@ export function registerMissionProfiles(app: FastifyInstance, profiles: MissionP
         return reply.code(201).send({ mission: result.mission, version: result.version, signers: result.signers });
       });
 
-      // The profiles in force whose label the caller's clearance allows,
-      // and how many others there are.
+      // The profiles in force, and the missions without one with the reason,
+      // whose label the caller's clearance allows, under its policy, which
+      // the service must load; and how many others there are.
       scope.get('/profiles', async (request) => {
+        const clearanceUnder = routes.callerClearances(request);
+        const mayRead = async (label: DesignatedLabel | null): Promise<boolean> => {
+          const designated = label === null ? null : routes.designatedLabel(label);
+          return designated?.ok === true && accessDecision(designated.policy, await clearanceUnder(designated.policy), designated.label);
+        };
         const shown = [];
+        const withoutProfile = [];
         let hidden = 0;
         for (const inForce of requireProfiles(profiles).inForce()) {
-          if (await mayRead(request, inForce, routes)) {
+          if (await mayRead(inForce.label)) {
             const { record, header, signers, fields } = inForce;
             shown.push({ mission: record.mission, version: record.version, name: header.name, state: header.state, signers, fields });
           } else {
             hidden += 1;
           }
         }
-        return { profiles: shown, hidden };
+        for (const { record, reason, label } of requireProfiles(profiles).withoutProfile()) {
+          if (await mayRead(label)) {
+            withoutProfile.push({ mission: record.mission, version: record.version, reason });
+          } else {
+            hidden += 1;
+          }
+        }
+        return { profiles: shown, withoutProfile, hidden };
       });
     },
     { prefix: '/missions' },
   );
 }
 
-// Whether the caller's clearance allows the profile's label, under its
-// policy, which the service must hold.
-async function mayRead(request: FastifyRequest, { label }: ProfileInForce, routes: MissionProfileRoutes): Promise<boolean> {
-  if (label === null) {
-    return false;
-  }
-  const designated = routes.designatedLabel(label);
-  return designated.ok && accessDecision(designated.policy, await routes.callerClearance(request, designated.policy), designated.label);
+function holdsContextValue(clearance: ClearanceTerms | null, { governing: { terms } }: OpenMission): boolean {
+  return clearance?.categories.some((held) => sameName(held.tagSet, terms.context.tagSet) && sameName(held.name, terms.context.value)) ?? false;
 }
 
 // The hook has checked it already; the types cannot tell.
