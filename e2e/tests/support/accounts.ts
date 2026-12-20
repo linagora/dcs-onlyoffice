@@ -68,6 +68,15 @@ async function signInAtLocalIdp(page: Page, account: DemoAccount): Promise<void>
   await fillIdpLoginForm(page, account);
 }
 
+// Signs each account in at the portal, in a session of its own that it then
+// closes: a clearance that the seed grants by e-mail address waits for that
+// sign-in, which attaches it to the account's subject.
+export async function signInEach(browser: Browser, accounts: readonly DemoAccount[]): Promise<void> {
+  for (const account of accounts) {
+    await (await signedInPage(browser, account)).context().close();
+  }
+}
+
 // A second, independent browser session, for co-editing scenarios, with more
 // context options if need be, such as recording a video.
 export async function signedInPage(browser: Browser, account: DemoAccount, options: BrowserContextOptions = {}): Promise<Page> {

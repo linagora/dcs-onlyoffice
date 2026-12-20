@@ -3,7 +3,7 @@ import { readFile } from 'node:fs/promises';
 import JSZip from 'jszip';
 import { DEMO_ACCOUNTS, signedInPage } from './support/accounts.ts';
 import { CHLOE, CHLOE_TERMS, saveTerms, today, tomorrow } from './support/clearances.ts';
-import { asJournalRole, storeDocument } from './support/deployment.ts';
+import { asJournalRole, deploymentSetting, storeDocument } from './support/deployment.ts';
 import { browserFetch, editorDisconnection, openDocument, openNewDocument } from './support/documents.ts';
 import { DOCX_TYPE } from './support/docx.ts';
 import { expect, test } from './support/fixtures.ts';
@@ -149,8 +149,12 @@ test('a clearance change made on the administration page goes into the journal, 
     await expect(row).toContainText('Clearance changed');
     await expect(row).toContainText('Alice Martin <alice.martin@dcs.test> (author)');
     await expect(row).toContainText('Chloe Bernard <chloe.bernard@dcs.test> (holder)');
+    // The entry by the identifier the directory gives it, and the issuer of
+    // its person's identity.
     expect(await journalFields(row)).toEqual({
+      entry: expect.any(String),
       policy: 'DEMO-FR',
+      issuer: deploymentSetting('OIDC_ISSUER'),
       before: { classification: 'NON PROTEGE', categories: [], validFrom: '2026-01-01T00:00:00.000Z', validUntil: '2036-01-01T00:00:00.000Z' },
       after: { classification: 'NON PROTEGE', categories: [], validFrom: `${firstDay}T00:00:00.000Z`, validUntil: '2036-01-01T00:00:00.000Z' },
     });

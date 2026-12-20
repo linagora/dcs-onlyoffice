@@ -1,4 +1,4 @@
-import { DEMO_ACCOUNTS } from './support/accounts.ts';
+import { DEMO_ACCOUNTS, signInEach } from './support/accounts.ts';
 import { expect, test } from './support/fixtures.ts';
 import { callPlatform, requestAccessToken } from './support/opentdf.ts';
 
@@ -36,8 +36,10 @@ function stringsOf(claims: unknown, name: string): string[] {
   return Array.isArray(value) ? value.filter((item): item is string => typeof item === 'string').sort() : [];
 }
 
-test("OpenTDF resolves each person's clearance from the clearance directory", async ({ page }) => {
+test("OpenTDF resolves each person's clearance from the clearance directory", async ({ page, browser }) => {
   const accounts = [DEMO_ACCOUNTS.alice, DEMO_ACCOUNTS.bob, DEMO_ACCOUNTS.chloe, DEMO_ACCOUNTS.dan, DEMO_ACCOUNTS.erin];
+  // OpenTDF finds a clearance by the subject that a sign-in attaches it to.
+  await signInEach(browser, accounts);
   const tokens = [];
   for (const account of accounts) {
     tokens.push({ ephemeralId: account.login, jwt: await requestAccessToken(page, account) });
