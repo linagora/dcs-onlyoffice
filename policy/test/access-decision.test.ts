@@ -2,10 +2,9 @@ import assert from 'node:assert/strict';
 import path from 'node:path';
 import { after, before, describe, it } from 'node:test';
 import type { FastifyInstance } from 'fastify';
-import { asClient, policyServer } from './client.ts';
+import { asClient, EXAMPLE_POLICIES, policyServer } from './client.ts';
 
 const DEMO_SPIFS = path.join(import.meta.dirname, '..', '..', 'deploy', 'spif');
-const EXAMPLE_SPIFS = path.join(import.meta.dirname, 'fixtures', 'example');
 
 interface ClearanceBody {
   classification: string;
@@ -91,7 +90,7 @@ describe('access decisions under the demo policy', () => {
 describe('access decisions under the reference EXAMPLE policy', () => {
   let server: FastifyInstance;
   before(async () => {
-    server = await policyServer({ spifDirectory: EXAMPLE_SPIFS });
+    server = await policyServer(EXAMPLE_POLICIES);
   });
   after(async () => {
     await server.close();

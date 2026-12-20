@@ -13,6 +13,17 @@ data:
   {{- toYaml . | nindent 2 }}
 ---
 {{- end }}
+{{- with .Values.policy.spifs }}
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: policy-spifs
+  labels:
+    {{- include "dcs.labels" (dict "root" $root "name" "policy") | nindent 4 }}
+data:
+  {{- toYaml . | nindent 2 }}
+---
+{{- end }}
 {{- if $softhsm }}
 apiVersion: v1
 kind: PersistentVolumeClaim
@@ -69,6 +80,7 @@ spec:
         {{- include "dcs.labels" (dict "root" $root "name" "policy") | nindent 8 }}
       annotations:
         checksum/seeds: {{ toYaml .Values.policy.seeds | sha256sum }}
+        checksum/spifs: {{ toYaml .Values.policy.spifs | sha256sum }}
     spec:
       {{- include "dcs.podScheduling" . | nindent 6 }}
       securityContext:
@@ -112,9 +124,11 @@ spec:
           image: {{ include "dcs.image" (dict "root" $root "name" "policy") }}
           imagePullPolicy: {{ .Values.images.pullPolicy }}
           env:
-            # The security policies and the label mapping of the image.
+            # The security policies and the policy settings beside them that
+            # the values give, else those of the image, with its label
+            # mapping (ADR 0020).
             - name: SPIF_DIR
-              value: /repo/deploy/spif
+              value: {{ if .Values.policy.spifs }}/spif{{ else }}/repo/deploy/spif{{ end }}
             - name: MARKING_LANGUAGE
               value: {{ .Values.policy.markingLanguage | quote }}
             - name: ROLLUP_RULE
@@ -178,11 +192,16 @@ spec:
             failureThreshold: 6
           resources:
             {{- toYaml .Values.policy.resources | nindent 12 }}
-          {{- if or .Values.policy.seeds $softhsm }}
+          {{- if or .Values.policy.seeds .Values.policy.spifs $softhsm }}
           volumeMounts:
             {{- if .Values.policy.seeds }}
             - name: seeds
               mountPath: /directory/seeds
+              readOnly: true
+            {{- end }}
+            {{- if .Values.policy.spifs }}
+            - name: spifs
+              mountPath: /spif
               readOnly: true
             {{- end }}
             {{- if $softhsm }}
@@ -190,12 +209,17 @@ spec:
               mountPath: /var/lib/softhsm/tokens
             {{- end }}
           {{- end }}
-      {{- if or .Values.policy.seeds $softhsm }}
+      {{- if or .Values.policy.seeds .Values.policy.spifs $softhsm }}
       volumes:
         {{- if .Values.policy.seeds }}
         - name: seeds
           configMap:
             name: clearance-seeds
+        {{- end }}
+        {{- if .Values.policy.spifs }}
+        - name: spifs
+          configMap:
+            name: policy-spifs
         {{- end }}
         {{- if $softhsm }}
         - name: label-authority-token

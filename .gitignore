@@ -14,5 +14,6 @@ playwright-report/
 blob-report/
 # Seeds with real people's addresses stay on the host.
 deploy/directory/seeds/local-*.json
-# So does the label mapping of a real Microsoft 365 tenant.
-deploy/spif/local-*.json
+# So do the label mapping of a real Microsoft 365 tenant, and the SPIF and the
+# settings of a security policy that must not be published.
+deploy/spif/local-*

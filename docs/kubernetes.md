@@ -68,6 +68,8 @@ helm upgrade --install dcs deploy/helm/dcs --namespace dcs \
 
 The clearance directory starts from the image's `deploy/directory/seeds`, whose fictional accounts end in `@dcs.test`. To give the provider's accounts their clearances, pass a file in the format of the [hosting guide](hosting.md#accounts-and-clearances): `--set-file 'policy.seeds.hosted\.json'=hosted.json`.
 
+The policy service loads the image's `deploy/spif`, the demo policy, unless `policy.spifs` gives the deployment's security policies, as issued, each with its policy settings beside it ([hosting guide](hosting.md#security-policies)): `--set-file 'policy.spifs.national\.spif\.xml'=national.spif.xml --set-file 'policy.spifs.national\.spif\.json'=national.spif.json`. They then replace the image's folder, and a ConfigMap holds at most 1 MiB in all. A label mapping given among them is named as `/spif/<name>.json` in `policy.labelMappingFile`. Under `clear-parts`, the default of `policy.rollupRule`, a policy without a rollup indicator stops the policy service at its start: `--set policy.rollupRule=high-water-mark` needs none.
+
 ## Document Server
 
 The chart runs ONLYOFFICE Docs by default. To run the stack on Euro-Office or ElixirOffice, two of its forks ([Choose the Document Server](../README.md#choose-the-document-server)), set `documentServer.engine` in the values file to `euro-office` or `elixiroffice`, for instance:

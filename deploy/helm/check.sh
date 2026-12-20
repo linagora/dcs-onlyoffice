@@ -9,10 +9,11 @@
 # manifest readies SoftHSM's token in a volume of its own, or reaches the
 # module the values name, and gives the service no private key; the portal's
 # manifest readies the portal's token alike, unless it uses a shared secret.
-# The policy
-# service, the portal and the provisioning job hold the secret of the
-# service's clients. The network policies let the policy service reach the
-# sources of certificate status, unless the values forbid fetching it.
+# The policy service reads the SPIFs and policy settings that the values give,
+# else the image's. The policy service, the portal and the provisioning job
+# hold the secret of the service's clients. The network policies let the
+# policy service reach the sources of certificate status, unless the values
+# forbid fetching it.
 #
 # Requires helm.
 #
@@ -243,10 +244,19 @@ lacks to-status-sources
 render_policy 'policy.seeds.demo\.json=[]'
 holds "claimName: label-authority-token" "mountPath: /var/lib/softhsm/tokens" "configMap:" "mountPath: /directory/seeds"
 
+# With the deployment's SPIFs and the policy settings beside them, the policy
+# service reads them in place of the image's (ADR 0020); without them, the
+# image's.
+render_policy 'policy.spifs.national\.spif\.json=settings'
+holds "name: policy-spifs" "national.spif.json: settings" "mountPath: /spif" 'value: /spif'
+render_policy
+holds 'value: /repo/deploy/spif'
+lacks "mountPath: /spif" "policy-spifs"
+
 # A hardware token's module, which the image holds: no volume, no init
 # container, no security officer's PIN.
 render_policy policy.labelAuthorityToken.module=/opt/hsm/libvendor.so
 holds 'value: "/opt/hsm/libvendor.so"' "key: PKCS11_PIN"
 lacks label-authority-token provision-token PKCS11_SO_PIN softhsm
 
-echo "The chart renders each Document Server, the label authority's token, the portal's token, and the sources of certificate status."
+echo "The chart renders each Document Server, the label authority's token, the portal's token, the security policies, and the sources of certificate status."

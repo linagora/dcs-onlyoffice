@@ -10,6 +10,18 @@ Portion-level confidentiality labelling and encryption for documents edited in O
 The machine-readable rules of one organisation: classifications, categories, markings and access rules, read from an Open XML SPIF file.
 _Avoid_: SPIF (for the concept), policy file
 
+**Policy settings**:
+What the deployment gives beside a security policy that it loads as issued: the policy's name and OID, its attribute namespace and its rollup indicator.
+_Avoid_: SPIF settings, policy configuration
+
+**Attribute namespace**:
+The host name under which OpenTDF keeps the attributes derived from a security policy, which every envelope names and which can never change once documents exist.
+_Avoid_: attribute domain, OpenTDF namespace (for the concept)
+
+**Rollup indicator**:
+The informative category of a security policy that the clear-parts rule adds to a document label when a portion is more restrictive than the base label.
+_Avoid_: rollup marker, more-restrictive flag
+
 **Label**:
 An ADatP-4774 confidentiality label: one security policy, one classification and a set of categories.
 _Avoid_: tag, classification (for the whole label)

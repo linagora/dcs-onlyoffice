@@ -2,7 +2,8 @@ import { readdir, readFile } from 'node:fs/promises';
 import path from 'node:path';
 import type { Element } from '@xmldom/xmldom';
 import { childrenNamed, parseXml } from '../xml.ts';
-import { classificationNamed, sameName, tagSetNamed } from './lookup.ts';
+import { categoryNamed, classificationNamed, sameName, tagSetNamed } from './lookup.ts';
+import { readPolicySettings, settingsFileOf } from './policy-settings.ts';
 import type {
   CategoryGroup,
   CategoryTagSet,
@@ -50,13 +51,16 @@ const NAMED_COLORS: Readonly<Record<string, string>> = {
 export class SpifError extends Error {}
 
 export async function loadPolicies(directory: string): Promise<SecurityPolicy[]> {
-  const files = (await readdir(directory)).filter((file) => file.endsWith('.xml')).sort();
+  const entries = await readdir(directory);
+  const files = entries.filter((file) => file.endsWith('.xml')).sort();
   if (files.length === 0) {
     throw new SpifError(`No SPIF file in ${directory}`);
   }
   const policies: SecurityPolicy[] = [];
   for (const file of files) {
-    const policy = parseSpif(await readFile(path.join(directory, file), 'utf8'), file);
+    const issued = parseSpif(await readFile(path.join(directory, file), 'utf8'), file);
+    const settingsFile = settingsFileOf(file);
+    const policy = entries.includes(settingsFile) ? withSettings(issued, await readFile(path.join(directory, settingsFile), 'utf8'), settingsFile) : issued;
     if (policies.some((existing) => sameName(existing.name, policy.name))) {
       throw new SpifError(`${file}: policy ${policy.name} is already defined by another SPIF`);
     }
@@ -65,12 +69,44 @@ export async function loadPolicies(directory: string): Promise<SecurityPolicy[]>
   return policies;
 }
 
+// A policy as its SPIF and the settings beside it give it; settings that do
+// not read, that name another policy, or that disagree with the SPIF's
+// extensions stop the service. A SPIF that the platform extended may keep
+// its extensions beside settings that agree with them.
+function withSettings(policy: SecurityPolicy, text: string, settingsFile: string): SecurityPolicy {
+  return inFile(settingsFile, () => {
+    const settings = readPolicySettings(text);
+    const { name, oid } = settings.policy;
+    if (!sameName(name, policy.name) || oid !== policy.oid) {
+      throw new SpifError(`the settings name policy ${name} (${oid}), not ${policy.name} (${policy.oid})`);
+    }
+    const namespace = settings.attributeNamespace === null ? null : attributeNamespaceOf(settings.attributeNamespace);
+    if (namespace !== null && policy.attributeNamespace !== null && namespace !== policy.attributeNamespace) {
+      throw new SpifError(`the settings give the attribute namespace ${namespace}, where the SPIF's extensions give ${policy.attributeNamespace}`);
+    }
+    const indicator = settings.rollupIndicator;
+    if (indicator !== null && policy.rollupIndicator !== null && !sameIndicator(indicator, policy.rollupIndicator)) {
+      throw new SpifError(`the settings give the rollup indicator ${described(indicator)}, where the SPIF's extensions give ${described(policy.rollupIndicator)}`);
+    }
+    return {
+      ...policy,
+      attributeNamespace: namespace ?? policy.attributeNamespace,
+      rollupIndicator: informativeRollupIndicator(policy, indicator ?? policy.rollupIndicator),
+    };
+  });
+}
+
 export function parseSpif(xml: string, sourceFile: string): SecurityPolicy {
+  return inFile(sourceFile, () => readPolicy(parseSpifXml(xml), sourceFile));
+}
+
+// A read of a file of the folder, whose errors name the file.
+function inFile<T>(file: string, read: () => T): T {
   try {
-    return readPolicy(parseSpifXml(xml), sourceFile);
+    return read();
   } catch (error: unknown) {
     const reason = error instanceof Error ? error.message : String(error);
-    throw new SpifError(`${sourceFile}: ${reason}`, { cause: error });
+    throw new SpifError(`${file}: ${reason}`, { cause: error });
   }
 }
 
@@ -112,7 +148,7 @@ function readPolicy(root: Element, sourceFile: string): SecurityPolicy {
     sourceFile,
   };
   checkConsistency(policy);
-  return policy;
+  return { ...policy, rollupIndicator: informativeRollupIndicator(policy, policy.rollupIndicator) };
 }
 
 function readClassification(element: Element): SecurityClassification {
@@ -249,10 +285,14 @@ function readRollupIndicator(root: Element): RollupIndicator | null {
   return indicator === null ? null : { tagSet: requiredAttribute(indicator, 'tagSet'), category: requiredAttribute(indicator, 'category') };
 }
 
-// Host names ignore case; OpenTDF writes them in lower case.
 function readAttributeNamespace(root: Element): string | null {
   const declaration = projectExtension(root, 'attributeNamespace');
-  return declaration === null ? null : requiredAttribute(declaration, 'name').toLowerCase();
+  return declaration === null ? null : attributeNamespaceOf(requiredAttribute(declaration, 'name'));
+}
+
+// Host names ignore case; OpenTDF writes them in lower case.
+function attributeNamespaceOf(name: string): string {
+  return name.toLowerCase();
 }
 
 // Project extensions sit in the SPIF's `extensions` element.
@@ -261,18 +301,35 @@ function projectExtension(root: Element, localName: string): Element | null {
   return extensions === null ? null : (Array.from(extensions.getElementsByTagNameNS(EXTENSION_NAMESPACE, localName))[0] ?? null);
 }
 
+// The rollup indicator, from the SPIF's extensions or the settings beside
+// it, which must name an informative category of the policy, as the SPIF
+// spells its tag set and category: the document label is computed from
+// those names.
+function informativeRollupIndicator(policy: SecurityPolicy, indicator: RollupIndicator | null): RollupIndicator | null {
+  if (indicator === null) {
+    return null;
+  }
+  const tagSet = tagSetNamed(policy, indicator.tagSet);
+  const category = tagSet === null || tagSet.type !== 'INFORMATIVE' ? null : categoryNamed(tagSet, indicator.category);
+  if (tagSet === null || category === null) {
+    throw new SpifError(`the rollup indicator must be an informative category (${described(indicator)})`);
+  }
+  return { tagSet: tagSet.name, category: category.name };
+}
+
+function sameIndicator(one: RollupIndicator, other: RollupIndicator): boolean {
+  return sameName(one.tagSet, other.tagSet) && sameName(one.category, other.category);
+}
+
+function described(indicator: RollupIndicator): string {
+  return `${indicator.tagSet} / ${indicator.category}`;
+}
+
 function checkConsistency(policy: SecurityPolicy): SecurityPolicy {
   assertUnique(policy.classifications.map((classification) => classification.name.toUpperCase()), 'classification name');
   assertUnique(policy.classifications.map((classification) => String(classification.lacv)), 'classification lacv');
   assertUnique(policy.tagSets.map((tagSet) => tagSet.name.toUpperCase()), 'tag set name');
   assertUnique(policy.tagSets.map((tagSet) => tagSet.codeArc), 'tag set OID last arc');
-  const indicator = policy.rollupIndicator;
-  if (indicator !== null) {
-    const tagSet = tagSetNamed(policy, indicator.tagSet);
-    if (tagSet === null || tagSet.type !== 'INFORMATIVE' || !tagSet.categories.some((category) => sameName(category.name, indicator.category))) {
-      throw new SpifError(`the rollup indicator must be an informative category (${indicator.tagSet} / ${indicator.category})`);
-    }
-  }
   for (const tagSet of policy.tagSets) {
     assertUnique(tagSet.categories.map((category) => category.name.toUpperCase()), `category name in ${tagSet.name}`);
     assertUnique(tagSet.categories.map((category) => String(category.lacv)), `category lacv in ${tagSet.name}`);
