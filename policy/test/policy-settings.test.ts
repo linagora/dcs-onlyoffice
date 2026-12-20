@@ -1,0 +1,180 @@
+import assert from 'node:assert/strict';
+import { copyFile, mkdir, mkdtemp, readFile, symlink, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
+import { describe, it } from 'node:test';
+import { asClient, policyServer } from './client.ts';
+
+// A SPIF as issued, which carries none of the platform's extensions: the
+// deployment gives its policy settings beside it.
+const EXAMPLE_SPIF = path.join(import.meta.dirname, 'fixtures', 'example', 'example.spif.xml');
+const EXAMPLE = { name: 'EXAMPLE', oid: '2.25.283505922519774543341581604402970826256' };
+
+// A folder holding the EXAMPLE SPIF as issued, and the settings beside it
+// when given.
+async function folderWithIssuedSpif(settings: unknown): Promise<string> {
+  const folder = await mkdtemp(path.join(tmpdir(), 'dcs-spif-'));
+  await copyFile(EXAMPLE_SPIF, path.join(folder, 'example.spif.xml'));
+  if (settings !== null) {
+    await writeFile(path.join(folder, 'example.spif.json'), typeof settings === 'string' ? settings : JSON.stringify(settings));
+  }
+  return folder;
+}
+
+const SETTINGS = {
+  policy: EXAMPLE,
+  attributeNamespace: 'example.fictional.test',
+  rollupIndicator: { tagSet: 'Administrative', category: 'STAFF' },
+};
+
+// The namespace under which the policy service provisions EXAMPLE's
+// attributes, loaded from the folder.
+async function namespaceOf(folder: string): Promise<unknown> {
+  const server = await policyServer({ spifDirectory: folder });
+  try {
+    const response = await server.inject({ headers: asClient, method: 'GET', url: '/policies/EXAMPLE/opentdf' });
+    assert.equal(response.statusCode, 200);
+    const state: unknown = response.json();
+    return typeof state === 'object' && state !== null && 'namespace' in state ? state.namespace : null;
+  } finally {
+    await server.close();
+  }
+}
+
+// The code of the document label that the clear-parts rule computes from
+// the base label EXAMPLE:1, UNCLASSIFIED, and the portion EXAMPLE:2,
+// RESTRICTED, which is more restrictive; Administrative is the informative
+// tag set (arc 3), whose STAFF is 1 and MEDICAL 2.
+async function documentLabelCode(folder: string): Promise<unknown> {
+  const server = await policyServer({ spifDirectory: folder, rollupRule: 'clear-parts' });
+  try {
+    const response = await server.inject({
+      headers: asClient,
+      method: 'POST',
+      url: '/policies/EXAMPLE/document-label',
+      payload: { base: 'EXAMPLE:1', portions: ['EXAMPLE:2'] },
+    });
+    assert.equal(response.statusCode, 200);
+    const body: unknown = response.json();
+    assert.ok(typeof body === 'object' && body !== null && 'label' in body && typeof body.label === 'object' && body.label !== null && 'code' in body.label);
+    return body.label.code;
+  } finally {
+    await server.close();
+  }
+}
+
+describe('policy settings beside a SPIF', () => {
+  // Names follow ADR 0003: the classification is a hierarchy, highest value
+  // first, a restrictive tag set an all-of attribute, a permissive one an
+  // any-of attribute, an informative one nothing.
+  it("provisions the attributes of a SPIF as issued under the namespace that its policy's settings give", async () => {
+    const server = await policyServer({ spifDirectory: await folderWithIssuedSpif(SETTINGS) });
+    try {
+      const response = await server.inject({ headers: asClient, method: 'GET', url: '/policies/EXAMPLE/opentdf' });
+
+      assert.equal(response.statusCode, 200);
+      const state: unknown = response.json();
+      assert.ok(typeof state === 'object' && state !== null && 'namespace' in state && 'attributes' in state);
+      assert.equal(state.namespace, 'example.fictional.test');
+      assert.deepEqual(state.attributes, [
+        { name: 'classification', rule: 'HIERARCHY', values: ['restricted', 'unclassified'] },
+        { name: 'special-handling', rule: 'ALL_OF', values: ['alpha', 'bravo'] },
+        { name: 'releasable-to', rule: 'ANY_OF', values: ['xaa', 'xbb'] },
+      ]);
+    } finally {
+      await server.close();
+    }
+  });
+
+  it("adds the rollup indicator that the policy's settings give to a document label under the clear-parts rule", async () => {
+    const rollupIndicator = { tagSet: 'Administrative', category: 'MEDICAL' };
+    assert.equal(await documentLabelCode(await folderWithIssuedSpif({ ...SETTINGS, rollupIndicator })), 'EXAMPLE:1/3.2');
+  });
+
+  it('starts with settings that name their policy in another case', async () => {
+    assert.equal(await namespaceOf(await folderWithIssuedSpif({ ...SETTINGS, policy: { ...EXAMPLE, name: 'example' } })), 'example.fictional.test');
+  });
+
+  const refusals: [string, unknown, RegExp][] = [
+    ['settings of another policy', { ...SETTINGS, policy: { ...EXAMPLE, name: 'OTHER' } }, /example\.spif\.json: the settings name policy OTHER \(2\.25\.283505922519774543341581604402970826256\), not EXAMPLE/],
+    ['settings of a policy with another OID', { ...SETTINGS, policy: { ...EXAMPLE, oid: '2.25.1' } }, /example\.spif\.json: the settings name policy EXAMPLE \(2\.25\.1\), not EXAMPLE \(2\.25\.283505922519774543341581604402970826256\)/],
+    ['settings that are not JSON', '{ "policy": ', /example\.spif\.json: the settings are not JSON/],
+    ['settings that name no policy', { attributeNamespace: 'example.fictional.test' }, /example\.spif\.json: the settings must name their policy/],
+    ['a rollup indicator that is not an informative category', { ...SETTINGS, rollupIndicator: { tagSet: 'Special Handling', category: 'ALPHA' } }, /example\.spif\.json: the rollup indicator must be an informative category \(Special Handling \/ ALPHA\)/],
+  ];
+  for (const [what, settings, error] of refusals) {
+    it(`does not start with ${what}`, async () => {
+      await assert.rejects(policyServer({ spifDirectory: await folderWithIssuedSpif(settings) }), error);
+    });
+  }
+});
+
+// The platform's extensions, which a SPIF it wrote itself may carry.
+const EXTENSIONS = `<spif:extensions xmlns:dcs="urn:linagora:dcs:spif:1">
+    <dcs:rollupIndicator tagSet="Administrative" category="STAFF"/>
+    <dcs:attributeNamespace name="example.fictional.test"/>
+  </spif:extensions>`;
+
+// A folder holding the EXAMPLE SPIF with the platform's extensions, and the
+// settings beside it when given.
+async function folderWithExtendedSpif(settings: unknown): Promise<string> {
+  const folder = await folderWithIssuedSpif(settings);
+  const spif = await readFile(EXAMPLE_SPIF, 'utf8');
+  assert.ok(spif.includes('</spif:SPIF>'));
+  await writeFile(path.join(folder, 'example.spif.xml'), spif.replace('</spif:SPIF>', `${EXTENSIONS}\n</spif:SPIF>`));
+  return folder;
+}
+
+describe('policy settings beside a SPIF that carries the extensions', () => {
+  it('reads the extensions of a SPIF without settings, as before', async () => {
+    assert.equal(await namespaceOf(await folderWithExtendedSpif(null)), 'example.fictional.test');
+  });
+
+  it('starts when the settings give what the extensions give, whatever the case of the namespace', async () => {
+    assert.equal(await namespaceOf(await folderWithExtendedSpif({ ...SETTINGS, attributeNamespace: 'Example.Fictional.Test' })), 'example.fictional.test');
+  });
+
+  it('does not start when the settings and the extensions disagree, and names both', async () => {
+    await assert.rejects(
+      policyServer({ spifDirectory: await folderWithExtendedSpif({ ...SETTINGS, attributeNamespace: 'other.fictional.test' }) }),
+      /example\.spif\.json: the settings give the attribute namespace other\.fictional\.test, where the SPIF's extensions give example\.fictional\.test/,
+    );
+    await assert.rejects(
+      policyServer({ spifDirectory: await folderWithExtendedSpif({ ...SETTINGS, rollupIndicator: { tagSet: 'Administrative', category: 'MEDICAL' } }) }),
+      /example\.spif\.json: the settings give the rollup indicator Administrative \/ MEDICAL, where the SPIF's extensions give Administrative \/ STAFF/,
+    );
+  });
+});
+
+// A deployment's folder of SPIFs holds other files, and Kubernetes lays a
+// ConfigMap volume out as links to a folder of its own.
+describe('the folder of the SPIFs', () => {
+  it('ignores a settings file that answers no SPIF', async () => {
+    const folder = await folderWithIssuedSpif(SETTINGS);
+    await writeFile(path.join(folder, 'other.spif.json'), '{ "policy": ');
+
+    assert.equal(await namespaceOf(folder), 'example.fictional.test');
+  });
+
+  it('pairs a SPIF whose name has no .spif with the settings of its name', async () => {
+    const folder = await mkdtemp(path.join(tmpdir(), 'dcs-spif-'));
+    await copyFile(EXAMPLE_SPIF, path.join(folder, 'example.xml'));
+    await writeFile(path.join(folder, 'example.json'), JSON.stringify(SETTINGS));
+
+    assert.equal(await namespaceOf(folder), 'example.fictional.test');
+  });
+
+  it('reads a folder laid out as a ConfigMap volume', async () => {
+    const folder = await mkdtemp(path.join(tmpdir(), 'dcs-spif-'));
+    const version = '..2026_12_20_10_00_00.000000000';
+    await mkdir(path.join(folder, version));
+    await copyFile(EXAMPLE_SPIF, path.join(folder, version, 'example.spif.xml'));
+    await writeFile(path.join(folder, version, 'example.spif.json'), JSON.stringify(SETTINGS));
+    await symlink(version, path.join(folder, '..data'));
+    for (const file of ['example.spif.xml', 'example.spif.json']) {
+      await symlink(path.join('..data', file), path.join(folder, file));
+    }
+
+    assert.equal(await namespaceOf(folder), 'example.fictional.test');
+  });
+});

@@ -132,7 +132,7 @@ describe('OpenTDF state of a policy without an attribute namespace', () => {
   });
 
   it('reports that the policy cannot be provisioned', async () => {
-    const expected = { error: 'EXAMPLE cannot be provisioned in OpenTDF: its SPIF declares no attribute namespace' };
+    const expected = { error: 'EXAMPLE cannot be provisioned in OpenTDF: neither its SPIF nor the settings beside it, example.spif.json, give an attribute namespace' };
 
     const state = await server.inject({ headers: asClient, method: 'GET', url: '/policies/EXAMPLE/opentdf' });
     assert.equal(state.statusCode, 422);

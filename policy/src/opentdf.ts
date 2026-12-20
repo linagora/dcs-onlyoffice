@@ -1,6 +1,7 @@
 import { CATEGORIES_CLAIM, CLASSIFICATIONS_CLAIM, categoryClaim, classificationClaim } from './directory/clearance.ts';
 import type { Label } from './labels.ts';
 import type { SecurityPolicy } from './spif/model.ts';
+import { settingsFileOf } from './spif/policy-settings.ts';
 
 // OpenTDF's attribute rules, as ADR 0003 maps the SPIF onto them.
 export type AttributeRule = 'HIERARCHY' | 'ALL_OF' | 'ANY_OF';
@@ -106,7 +107,7 @@ function derive(policy: SecurityPolicy, policies: SecurityPolicy[]): Derivation 
   const problem = (reason: string): Derivation => ({ ok: false, error: `${policy.name} cannot be provisioned in OpenTDF: ${reason}` });
   const namespace = policy.attributeNamespace;
   if (namespace === null) {
-    return problem('its SPIF declares no attribute namespace');
+    return problem(`neither its SPIF nor the settings beside it, ${settingsFileOf(policy.sourceFile)}, give an attribute namespace`);
   }
   if (!HOST_NAME.test(namespace)) {
     return problem(`its attribute namespace "${namespace}" is not a host name`);
