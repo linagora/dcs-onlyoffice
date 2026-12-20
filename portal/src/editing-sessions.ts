@@ -1,5 +1,5 @@
 import type { FastifyBaseLogger } from 'fastify';
-import type { UserIdentity } from './auth/sessions.ts';
+import type { SubjectIdentifier, UserIdentity } from './auth/sessions.ts';
 import type { DocumentAccessCheck } from './document-access.ts';
 import { DocumentQueues } from './document-queues.ts';
 import type { StoredDocument } from './documents.ts';
@@ -164,11 +164,11 @@ export class EditingSessions {
   }
 
   // Ends the sessions of the documents whose stored base label no longer
-  // lets in the person with the email address `email`, where they hold a
-  // configuration: a clearance change that lets them read less applies at
-  // once, and one that lets them read more ends nothing.
-  async applyClearanceChange(email: string): Promise<void> {
-    const editorUserIds = new Set([...this.#identities].filter(([, identity]) => sameEmailAddress(identity.email, email)).map(([id]) => id));
+  // lets in the person, known by the issuer and subject of their identity,
+  // where they hold a configuration: a clearance change that lets them read
+  // less applies at once, and one that lets them read more ends nothing.
+  async applyClearanceChange({ issuer, subject }: SubjectIdentifier): Promise<void> {
+    const editorUserIds = new Set([...this.#identities].filter(([, identity]) => identity.issuer === issuer && identity.id === subject).map(([id]) => id));
     await this.#endExcludedSessions(editorUserIds);
   }
 
@@ -300,10 +300,4 @@ export class EditingSessions {
       ),
     );
   }
-}
-
-// Whether an identity's email address is `email`, whatever the case: the
-// clearance directory writes addresses in lowercase.
-function sameEmailAddress(address: string | null, email: string): boolean {
-  return address !== null && address.toLowerCase() === email.toLowerCase();
 }

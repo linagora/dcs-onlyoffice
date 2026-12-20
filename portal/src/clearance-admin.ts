@@ -5,7 +5,7 @@ import { requireSession } from './auth/routes.ts';
 import type { UserIdentity } from './auth/sessions.ts';
 import type { EditingSessions } from './editing-sessions.ts';
 import { type Journal, journalPerson } from './journal.ts';
-import { type ClearanceChoice, type ClearanceChoices, type ClearanceEntry, type PageNotice, renderClearancesPage } from './pages.ts';
+import { type ClearanceChoice, type ClearanceChoices, type ClearanceEntry, isClearanceSource, type PageNotice, renderClearancesPage } from './pages.ts';
 import type { PolicyService } from './policy-service.ts';
 import { firstInstant, instantAfter } from './validity-period.ts';
 
@@ -50,41 +50,44 @@ export function registerClearanceAdmin(app: FastifyInstance, deps: ClearanceAdmi
       return forbidden(reply);
     }
     const form = request.body instanceof URLSearchParams ? request.body : new URLSearchParams();
-    const email = form.get('email') ?? '';
-    const policy = form.get('policy') ?? '';
+    const entry = form.get('entry') ?? '';
     const terms: ClearanceTerms = {
       classification: form.get('classification') ?? '',
       categories: form.getAll('category'),
       validFrom: firstInstant(form.get('validFrom'), form.get('validFromWas')),
       validUntil: instantAfter(form.get('validThrough'), form.get('validUntilWas')),
     };
-    const response = await deps.policyService.call(`/directory/policies/${encodeURIComponent(policy)}/clearances/${encodeURIComponent(email)}`, {
+    const response = await deps.policyService.call(`/directory/clearances/${encodeURIComponent(entry)}`, {
       method: 'PUT',
       body: terms,
       user,
       routeSecret: deps.administrationSecret,
     });
     if (response.ok) {
-      const change = clearanceChangeOf(await response.json());
+      const { before, after } = clearanceChangeOf(await response.json());
       deps.journal.record({
         category: 'clearance',
         level: 'info',
         message: 'Clearance changed',
         documentId: null,
-        fields: { policy: change.after.policy, before: termsOf(change.before), after: termsOf(change.after) },
-        // The directory knows its people by their email address.
-        people: [journalPerson('author', user), { role: 'holder', id: change.after.email, name: change.after.name, email: change.after.email }],
+        fields: { entry: after.id, policy: after.policy, issuer: after.issuer, before: termsOf(before), after: termsOf(after) },
+        // The directory knows its people by the subject of their identity,
+        // and those whose clearance waits by their e-mail address.
+        people: [journalPerson('author', user), { role: 'holder', id: after.subject ?? after.email, name: after.name, email: after.email }],
       });
       // Checked in the background: the administrator's page does not wait for
-      // the Document Server.
-      deps.editingSessions.applyClearanceChange(change.after.email).catch((error: unknown) => {
-        request.log.error({ err: error, email: change.after.email }, 'The editing sessions could not be checked after a clearance change');
-      });
-      return reply.redirect(`/admin/clearances?saved=${encodeURIComponent(email)}`, 303);
+      // the Document Server. A clearance that waits applies to nobody yet.
+      if (after.subject !== null) {
+        const holder = { issuer: after.issuer, subject: after.subject };
+        deps.editingSessions.applyClearanceChange(holder).catch((error: unknown) => {
+          request.log.error({ err: error, ...holder }, 'The editing sessions could not be checked after a clearance change');
+        });
+      }
+      return reply.redirect(`/admin/clearances?saved=${encodeURIComponent(after.email)}`, 303);
     }
     const body: unknown = await response.json();
     const reason = typeof body === 'object' && body !== null && 'error' in body && typeof body.error === 'string' ? body.error : `${response.status}`;
-    return sendPage(reply, user, deps, { saved: null, error: `The clearance of ${email} was not saved: ${reason}` }, 422);
+    return sendPage(reply, user, deps, { saved: null, error: `The clearance was not saved: ${reason}` }, 422);
   });
   return app;
 }
@@ -131,8 +134,10 @@ function isClearanceEntry(value: unknown): value is ClearanceEntry {
   }
   const entry = value as Record<string, unknown>; // SAFETY: object checked above
   return (
-    ['email', 'name', 'policy', 'classification', 'validFrom', 'validUntil'].every((field) => typeof entry[field] === 'string') &&
+    ['id', 'issuer', 'email', 'name', 'policy', 'classification', 'validFrom', 'validUntil'].every((field) => typeof entry[field] === 'string') &&
+    (entry.subject === null || typeof entry.subject === 'string') &&
     (entry.nationality === null || typeof entry.nationality === 'string') &&
+    isClearanceSource(entry.source) &&
     isStringList(entry.categories)
   );
 }

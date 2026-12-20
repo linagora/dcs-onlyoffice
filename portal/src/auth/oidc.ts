@@ -3,7 +3,7 @@ import { decodeJwt, errors } from 'jose';
 import * as client from 'openid-client';
 import { signedClientAssertion } from './client-assertion.ts';
 import { decryptedJwe, isCompactJwe } from './jwe.ts';
-import type { SessionTokens, UserIdentity } from './sessions.ts';
+import type { SessionTokens, SubjectIdentifier, UserIdentity } from './sessions.ts';
 
 // How the portal authenticates at the provider's token endpoint, under the
 // names of OpenID Connect's client metadata.
@@ -146,8 +146,9 @@ export class OidcClient {
     if (idClaims === undefined) {
       throw new Error('The IdP returned no ID token');
     }
+    // openid-client has checked that the token's issuer is the provider's.
     return {
-      user: toUserIdentity(idClaims.sub, idClaims, this.#settings.claimNames, this.#settings.administratorsGroup),
+      user: toUserIdentity({ issuer: idClaims.iss, subject: idClaims.sub }, idClaims, this.#settings.claimNames, this.#settings.administratorsGroup),
       tokens: {
         accessToken: tokens.access_token,
         refreshToken: tokens.refresh_token ?? null,
@@ -279,11 +280,12 @@ function expiryOf(accessToken: string, expiresIn: number | undefined): number | 
   }
 }
 
-function toUserIdentity(subject: string, claims: Record<string, unknown>, names: ClaimNames, administratorsGroup: string): UserIdentity {
+function toUserIdentity({ issuer, subject }: SubjectIdentifier, claims: Record<string, unknown>, names: ClaimNames, administratorsGroup: string): UserIdentity {
   const username = stringClaim(claims, names.username);
   const email = stringClaim(claims, names.email);
   const groups = groupsClaim(claims[names.groups]);
   return {
+    issuer,
     id: subject,
     name: stringClaim(claims, names.name) ?? username ?? email ?? subject,
     email,

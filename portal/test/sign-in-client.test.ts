@@ -32,8 +32,17 @@ const NEXT_KEY_LABEL = 'portal-client-next';
 const DECRYPTION_KEY_LABEL = 'portal-decryption';
 const NEXT_DECRYPTION_KEY_LABEL = 'portal-decryption-next';
 const ASSERTION_TYPE = 'urn:ietf:params:oauth:client-assertion-type:jwt-bearer';
-// The person the provider signs in, as the portal should see them.
-const ALICE = { id: 'alice', name: 'Alice Martin', email: 'alice.martin@dcs.test', username: 'alice', groups: ['dcs-maquette-admin'], administrator: true };
+// The person the provider signs in, as the portal should see them: known by
+// the issuer of their identity and the subject it names them by.
+const ALICE = {
+  issuer: 'https://idp.fictional.test',
+  id: 'alice',
+  name: 'Alice Martin',
+  email: 'alice.martin@dcs.test',
+  username: 'alice',
+  groups: ['dcs-maquette-admin'],
+  administrator: true,
+};
 
 function base64(text: string): string {
   return Buffer.from(text, 'utf8').toString('base64');

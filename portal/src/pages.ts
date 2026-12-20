@@ -7,8 +7,28 @@ import type { EditorLanguage, SignedEditorConfig } from './editor-config.ts';
 import { JOURNAL_CATEGORIES, type JournalCategory, type JournalPage, type JournalPerson, type StoredJournalEntry } from './journal.ts';
 import { firstDayOf, lastDayOf } from './validity-period.ts';
 
-// A clearance as the policy service's directory shows it.
+// Where an entry of the directory came from, as the policy service names it,
+// and as the clearances page words it.
+export const CLEARANCE_SOURCE_WORDING = {
+  administrator: 'Entered by an administrator',
+  seed: 'Seed file',
+  'identity-provider': 'Identity provider',
+  directory: 'Directory',
+} as const;
+export type ClearanceSource = keyof typeof CLEARANCE_SOURCE_WORDING;
+
+export function isClearanceSource(value: unknown): value is ClearanceSource {
+  return typeof value === 'string' && Object.hasOwn(CLEARANCE_SOURCE_WORDING, value);
+}
+
+// A clearance as the policy service's directory shows it, with the
+// identifier it gives the entry. Its person is known by the issuer of their
+// identity and their subject, which is null while the clearance waits for
+// their first sign-in.
 export interface ClearanceEntry {
+  id: string;
+  issuer: string;
+  subject: string | null;
   email: string;
   name: string;
   nationality: string | null;
@@ -18,6 +38,7 @@ export interface ClearanceEntry {
   categories: string[];
   validFrom: string;
   validUntil: string;
+  source: ClearanceSource;
 }
 
 // A choice of the clearances page: the name the directory keeps, and how a
@@ -331,8 +352,7 @@ export function renderClearancesPage(
   <td>${escapeHtml(entry.policy)}</td>
   <td>
     <form class="clearance" method="post" action="/admin/clearances" aria-label="Clearance of ${escapeHtml(entry.email)}">
-      <input type="hidden" name="email" value="${escapeHtml(entry.email)}">
-      <input type="hidden" name="policy" value="${escapeHtml(entry.policy)}">
+      <input type="hidden" name="entry" value="${escapeHtml(entry.id)}">
       <label>Highest classification <select name="classification">${classifications}</select></label>
       <fieldset><legend>Categories</legend>${categories}</fieldset>
       <input type="hidden" name="validFromWas" value="${escapeHtml(entry.validFrom)}">

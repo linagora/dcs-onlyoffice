@@ -1,7 +1,18 @@
 import { randomBytes } from 'node:crypto';
 import type { AuthorizationChecks } from './oidc.ts';
 
+// A person as the clearance directory knows them: by the issuer of their
+// identity, exactly as the tokens give it, and the subject that issuer names
+// them by.
+export interface SubjectIdentifier {
+  issuer: string;
+  subject: string;
+}
+
+// A person as the ID token names them: by their issuer and subject, their
+// id.
 export interface UserIdentity {
+  issuer: string;
   id: string;
   name: string;
   email: string | null;

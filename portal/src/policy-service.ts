@@ -64,9 +64,12 @@ export class PolicyService {
   }
 }
 
-// Header values must stay ASCII, so free-text fields are URI-encoded.
+// Header values must stay ASCII, so free-text fields are URI-encoded. The
+// service knows the person by the issuer of their identity and their subject,
+// their id.
 function identityHeaders(user: UserIdentity): Record<string, string> {
   return {
+    'X-User-Issuer': encodeURIComponent(user.issuer),
     'X-User-Id': encodeURIComponent(user.id),
     'X-User-Name': encodeURIComponent(user.name),
     'X-User-Email': encodeURIComponent(user.email ?? ''),
