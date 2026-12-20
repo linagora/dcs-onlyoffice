@@ -4,13 +4,14 @@ import { carriedCertificatesOf } from '../binding-signature.ts';
 import { distinguishedName } from '../certification-paths.ts';
 import { childElements } from '../xml.ts';
 import { profileDocument } from './document.ts';
+import { ProfileError } from './errors.ts';
 
 // A mission profile as fields, each a path and a value, for review and to
 // show what a version changes from the one before. The elements of a list
 // are told apart in their path by the attribute that names them or, in an
 // ordered list, by their position.
 
-interface Field {
+export interface Field {
   path: string;
   value: string;
 }
@@ -51,7 +52,8 @@ export function profileDifferences(before: string, after: string): string[] {
     .map(({ field, mark }) => `${mark} ${lineOf(field)}`);
 }
 
-function profileFields(xml: string): Field[] {
+// The fields of a profile, in the order the profile holds them.
+export function profileFields(xml: string): Field[] {
   const fields: Field[] = [];
   for (const child of childElements(profileDocument(xml).profile)) {
     fieldsOf(child, '', 1, fields);
@@ -84,7 +86,12 @@ function fieldsOf(element: Element, parent: string, position: number, fields: Fi
 }
 
 function anchorOf(der: string): string {
-  const certificate = new X509Certificate(Buffer.from(der, 'base64'));
+  let certificate: X509Certificate;
+  try {
+    certificate = new X509Certificate(Buffer.from(der, 'base64'));
+  } catch (error: unknown) {
+    throw new ProfileError('The profile holds a trust anchor that is not a certificate', { cause: error });
+  }
   return `${distinguishedName(certificate.subject)} (SHA-256 ${certificate.fingerprint256.replaceAll(':', '').toLowerCase()})`;
 }
 

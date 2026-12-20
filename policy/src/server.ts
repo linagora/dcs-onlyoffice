@@ -27,6 +27,8 @@ import { loadLabelMapping, mappedSensitivityLabel } from './label-mapping.ts';
 import { type Marking, renderMarking } from './marking.ts';
 import { isStringList, readTextField, unknownArray } from './guards.ts';
 import { registerLabelAssertions } from './label-assertion.ts';
+import { type MissionProfileOptions, MissionProfiles } from './mission-profile/registry.ts';
+import { registerMissionProfiles } from './mission-profile/routes.ts';
 import type { PackageKind } from './opc.ts';
 import { deriveOpentdfState, labelAttributes } from './opentdf.ts';
 import { acceptPackages, type DocumentLabelOf, registerPackageSignatures } from './package-signing.ts';
@@ -51,8 +53,13 @@ export interface PolicyServerOptions {
   // job, send with every call but the health check's.
   clientSecret: string;
   clearanceDirectory?: ClearanceDirectoryOptions;
-  // Shared with the portal, which alone administers the clearance directory.
+  // Shared with the portal, which alone administers the clearance directory
+  // and imports mission profiles.
   directoryAdministrationSecret?: string;
+  // Where mission profiles are kept, and the anchors and revocation lists
+  // their signatures are verified with; imported only with the clearance
+  // directory, which decides who sees the profile in force.
+  missionProfiles?: MissionProfileOptions;
   // The label authority's two keys, with their certificates: the P-384 key
   // that signs document label bindings, and the P-256 key that signs bound
   // labels, of portions and sealed copies (ADR 0013); and every certificate
@@ -697,6 +704,17 @@ export async function buildPolicyServer(options: PolicyServerOptions): Promise<F
     clearanceDirectory === undefined || directoryAdministrationSecret === undefined ? null : { store: clearanceDirectory.store, secret: directoryAdministrationSecret },
     policies,
   );
+
+  // Profiles are kept beside the clearance directory, which decides who may
+  // read the profile in force.
+  const missionProfiles = options.missionProfiles === undefined || clearanceDirectory === undefined ? null : new MissionProfiles(options.missionProfiles, now, app.log);
+  if (missionProfiles !== null) {
+    await missionProfiles.prepare();
+    app.addHook('onClose', async () => {
+      await missionProfiles.close();
+    });
+  }
+  registerMissionProfiles(app, missionProfiles, { administrationSecret: directoryAdministrationSecret ?? null, designatedLabel, callerClearance });
 
   app.post<{ Params: PolicyParams; Querystring: LanguageQuery }>(
     '/policies/:policy/document-label',

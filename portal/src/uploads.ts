@@ -26,8 +26,8 @@ export interface UploadOptions {
 // policy service reads that label, refuses what cannot become a document,
 // writes the platform's parts into it and signs its binding, as at a save;
 // the portal stores the result as a new document of the format its main part
-// gives, named after the uploaded file, and logs it. Only this route reads
-// multipart bodies.
+// gives, named after the uploaded file, and logs it. Only this route, and
+// the import of mission profiles, read multipart bodies.
 //
 // A file may come in a sealed copy, which the person's browser opened for
 // them: it asked the KAS for the key, so the portal never sees a copy, nor a

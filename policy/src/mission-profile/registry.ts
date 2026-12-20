@@ -1,0 +1,256 @@
+import type { X509Certificate } from 'node:crypto';
+import { XMLSerializer } from '@xmldom/xmldom';
+import type { FastifyBaseLogger } from 'fastify';
+import { type DesignatedLabel, readOriginatorLabel } from '../adatp4774.ts';
+import { carriedCertificatesOf } from '../binding-signature.ts';
+import { type CertificateStatuses, distinguishedName } from '../certification-paths.ts';
+import { FetchedStatuses } from '../fetched-statuses.ts';
+import { certificatesIn, pemBlocks } from '../pem.ts';
+import { readRevocationList, revocationListsFrom } from '../revocation-lists.ts';
+import { childElements, childrenNamed } from '../xml.ts';
+import { PROFILE_NAMESPACE } from './assemble.ts';
+import { profileDocument } from './document.ts';
+import { ProfileError } from './errors.ts';
+import { type Field, profileFields } from './listing.ts';
+import type { MissionState } from './settings.ts';
+import { type ProfileRole, ROLE_SIGNATURES } from './signatures.ts';
+import { carriedAuthorities, type ProfileVerification, profileVerification } from './verification.ts';
+
+// The mission profiles that the service imports: it verifies both
+// signatures of each from the anchors of its role, refuses a version that is
+// not newer than the newest it holds for the mission, keeps every version,
+// and knows the profile in force of each mission, the newest, once its
+// signatures verify again when the service starts (ADR 0018).
+
+// A version of a mission's profile, as the service keeps it.
+export interface MissionProfileRecord {
+  mission: string;
+  version: number;
+  profile: string;
+  importedAt: Date;
+  importedBy: string | null;
+}
+
+// Where the service keeps every version imported.
+export interface MissionProfileStore {
+  prepare(): Promise<void>;
+  // False when the store holds that version of the mission already.
+  add(record: MissionProfileRecord): Promise<boolean>;
+  list(): Promise<MissionProfileRecord[]>;
+  close(): Promise<void>;
+}
+
+// The certificates of the trust anchors of each role and the revocation
+// lists given, as PEM, one after the other. A revocation list counts for a
+// profile when an anchor signed it, or an authority whose certificate one of
+// the profile's signatures carries. A list is trusted up to its next update,
+// and up to `statusMaxAgeMs` after it was issued when given; unless
+// `fetchStatuses` is false, the status of a certificate is also fetched from
+// the sources it names.
+export interface MissionProfileOptions {
+  store: MissionProfileStore;
+  missionAuthorityAnchors: string;
+  endorsingAuthorityAnchors: string;
+  revocationLists?: string;
+  statusMaxAgeMs?: number | null;
+  fetchStatuses?: boolean;
+}
+
+export type Signers = Record<ProfileRole, string>;
+
+export type ImportResult =
+  | { ok: true; mission: string; version: number; signers: Signers }
+  // `signers` names whom a refused profile's signatures say signed it, as
+  // their certificates name them, unverified.
+  | { ok: false; mission: string | null; version: number | null; signers: Partial<Signers>; reason: string };
+
+export interface MissionHeader {
+  id: string;
+  version: number;
+  name: string;
+  state: MissionState;
+}
+
+// The profile in force of a mission, read once.
+export interface ProfileInForce {
+  record: MissionProfileRecord;
+  signers: Signers;
+  header: MissionHeader;
+  label: DesignatedLabel | null;
+  fields: Field[];
+}
+
+export class MissionProfiles {
+  readonly #options: MissionProfileOptions;
+  readonly #anchors: Readonly<Record<ProfileRole, readonly X509Certificate[]>>;
+  readonly #lists: readonly Uint8Array[];
+  readonly #now: () => Date;
+  readonly #log: FastifyBaseLogger;
+  readonly #inForce = new Map<string, ProfileInForce>();
+  // The newest version the service holds of each mission, in force or not.
+  readonly #newest = new Map<string, number>();
+  // Imports run one after the other, so that each compares its version with
+  // the newest that those before it stored.
+  #imports: Promise<unknown> = Promise.resolve();
+
+  constructor(options: MissionProfileOptions, now: () => Date, log: FastifyBaseLogger) {
+    this.#options = options;
+    this.#anchors = { 'mission authority': certificatesIn(options.missionAuthorityAnchors), 'endorsing authority': certificatesIn(options.endorsingAuthorityAnchors) };
+    if (this.#anchors['mission authority'].length === 0 || this.#anchors['endorsing authority'].length === 0) {
+      throw new Error('Mission profiles are imported with the trust anchors of both roles, the mission authorities and the endorsing authorities');
+    }
+    // A list that cannot be read stops the service, as a binding list does.
+    this.#lists = pemBlocks(options.revocationLists ?? '', 'X509 CRL');
+    for (const der of this.#lists) {
+      readRevocationList(der);
+    }
+    this.#now = now;
+    this.#log = log;
+  }
+
+  // Readies the store, and knows the profile in force of each mission.
+  async prepare(): Promise<void> {
+    await this.#options.store.prepare();
+    const newestRecords = new Map<string, MissionProfileRecord>();
+    for (const record of await this.#options.store.list()) {
+      const known = newestRecords.get(record.mission);
+      if (known === undefined || known.version < record.version) {
+        newestRecords.set(record.mission, record);
+      }
+    }
+    for (const record of newestRecords.values()) {
+      this.#newest.set(record.mission, record.version);
+      const read = await this.#read(record);
+      if (read.ok) {
+        this.#inForce.set(record.mission, read.inForce);
+      } else {
+        // Fails closed: an older version does not come back into force.
+        this.#log.warn({ mission: record.mission, version: record.version, reason: read.reason }, 'The newest profile of a mission no longer verifies: the mission has no profile in force');
+      }
+    }
+  }
+
+  import(xml: string, importedBy: string | null): Promise<ImportResult> {
+    const result = this.#imports.then(() => this.#importNow(xml, importedBy));
+    this.#imports = result.catch(() => undefined);
+    return result;
+  }
+
+  // The profile in force of each mission, by mission.
+  inForce(): ProfileInForce[] {
+    return [...this.#inForce.values()].sort((left, right) => left.record.mission.localeCompare(right.record.mission));
+  }
+
+  async close(): Promise<void> {
+    await this.#options.store.close();
+  }
+
+  async #importNow(xml: string, importedBy: string | null): Promise<ImportResult> {
+    let header: MissionHeader;
+    try {
+      header = missionHeaderOf(xml);
+    } catch (error: unknown) {
+      if (error instanceof ProfileError) {
+        return { ok: false, mission: null, version: null, signers: {}, reason: error.message };
+      }
+      throw error;
+    }
+    const refused = (reason: string): ImportResult => ({ ok: false, mission: header.id, version: header.version, signers: claimedSigners(xml), reason });
+    const newest = this.#newest.get(header.id) ?? 0;
+    if (header.version <= newest) {
+      return refused(`Version ${header.version} of mission ${header.id} is not newer than version ${newest}, the newest the service holds`);
+    }
+    const record = { mission: header.id, version: header.version, profile: xml, importedAt: this.#now(), importedBy };
+    const read = await this.#read(record);
+    if (!read.ok) {
+      return refused(read.reason);
+    }
+    if (!(await this.#options.store.add(record))) {
+      return refused(`The service holds version ${header.version} of mission ${header.id} already`);
+    }
+    this.#newest.set(header.id, header.version);
+    this.#inForce.set(header.id, read.inForce);
+    return { ok: true, mission: header.id, version: header.version, signers: read.inForce.signers };
+  }
+
+  // A version of a profile, once its signatures verify and its fields read
+  // as the format has them.
+  async #read(record: MissionProfileRecord): Promise<{ ok: true; inForce: ProfileInForce } | { ok: false; reason: string }> {
+    try {
+      const verification: ProfileVerification = await profileVerification(record.profile, this.#anchors, this.#statusesFor(record.profile), this.#now());
+      if (!verification.ok) {
+        return verification;
+      }
+      return {
+        ok: true,
+        inForce: { record, signers: verification.signers, header: missionHeaderOf(record.profile), label: profileLabelOf(record.profile), fields: profileFields(record.profile) },
+      };
+    } catch (error: unknown) {
+      if (error instanceof ProfileError) {
+        return { ok: false, reason: error.message };
+      }
+      throw error;
+    }
+  }
+
+  // The status of the certificates of a profile: from the lists that an
+  // anchor or an authority the profile's signatures carry signed, and from
+  // the sources the certificates name unless the deployment forbids it.
+  #statusesFor(xml: string): CertificateStatuses {
+    const issuers = [...this.#anchors['mission authority'], ...this.#anchors['endorsing authority'], ...carriedAuthorities(xml)];
+    const signedByIssuers = this.#lists.filter((der) => {
+      const list = readRevocationList(der);
+      return issuers.some((issuer) => list.signedBy(issuer));
+    });
+    const maxAgeMs = this.#options.statusMaxAgeMs ?? null;
+    const handLists = revocationListsFrom(signedByIssuers.map(pemOfList).join(''), issuers, maxAgeMs);
+    if (this.#options.fetchStatuses === false) {
+      return handLists;
+    }
+    return new FetchedStatuses(handLists, issuers, maxAgeMs, this.#now, (failure) => {
+      this.#log.warn({ failure }, 'A certificate status source failed for a mission profile');
+    });
+  }
+}
+
+// What a profile says of its mission.
+function missionHeaderOf(xml: string): MissionHeader {
+  const { profile } = profileDocument(xml);
+  const [mission] = childrenNamed(profile, PROFILE_NAMESPACE, 'Mission');
+  const id = mission?.getAttribute('id') ?? '';
+  const version = Number(mission?.getAttribute('version') ?? '');
+  const state = mission?.getAttribute('state');
+  if (mission === undefined || id === '' || !Number.isSafeInteger(version) || version < 1 || (state !== 'open' && state !== 'closed')) {
+    throw new ProfileError('The profile names no mission with a version and a state');
+  }
+  return { id, version, name: childrenNamed(mission, PROFILE_NAMESPACE, 'Name')[0]?.textContent ?? '', state };
+}
+
+// The profile's own label, as an ADatP-4774 originator label, null when the
+// profile holds none that can be read.
+function profileLabelOf(xml: string): DesignatedLabel | null {
+  const { profile } = profileDocument(xml);
+  const [label] = childrenNamed(profile, PROFILE_NAMESPACE, 'Label');
+  const [originatorLabel] = label === undefined ? [] : childElements(label);
+  return originatorLabel === undefined ? null : readOriginatorLabel(new XMLSerializer().serializeToString(originatorLabel));
+}
+
+// Whom the signatures a profile holds say signed it, as the first
+// certificate each carries names them, whether they hold or not.
+function claimedSigners(xml: string): Partial<Signers> {
+  const roles = Object.entries(ROLE_SIGNATURES) as [ProfileRole, { id: string }][]; // SAFETY: the entries of a record keyed by role
+  const claimed: Partial<Signers> = {};
+  for (const signature of profileDocument(xml).signatures) {
+    const role = roles.find(([, { id }]) => id === signature.getAttribute('Id'))?.[0];
+    const [certificate] = carriedCertificatesOf(signature) ?? [];
+    if (role !== undefined && certificate !== undefined) {
+      claimed[role] = distinguishedName(certificate.subject);
+    }
+  }
+  return claimed;
+}
+
+function pemOfList(der: Uint8Array): string {
+  const base64 = Buffer.from(der).toString('base64');
+  return `-----BEGIN X509 CRL-----\n${base64.replace(/(.{64})/g, '$1\n')}\n-----END X509 CRL-----\n`;
+}

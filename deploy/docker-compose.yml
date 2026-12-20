@@ -167,6 +167,12 @@ services:
       BINDING_STATUS_FETCH: ${BINDING_STATUS_FETCH:-true}
       ALGORITHMS: ${ALGORITHMS:-}
       BINDING_PREVIOUS_CERTIFICATES: ${BINDING_PREVIOUS_CERTIFICATES:-}
+      # The anchors of each role of mission profiles, and the lists that give
+      # the status of their certificates (ADR 0018); without the anchors of
+      # both, the service imports no profile.
+      MISSION_AUTHORITY_TRUST_ANCHORS: ${MISSION_AUTHORITY_TRUST_ANCHORS:-}
+      ENDORSING_AUTHORITY_TRUST_ANCHORS: ${ENDORSING_AUTHORITY_TRUST_ANCHORS:-}
+      MISSION_REVOCATION_LISTS: ${MISSION_REVOCATION_LISTS:-}
     volumes:
       - ./spif:/spif:ro
       - ./directory/seeds:/directory/seeds:ro

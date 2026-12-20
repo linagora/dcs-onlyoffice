@@ -11,7 +11,10 @@
 # that earlier versions kept in deploy/.env
 # goes, since the token generates and keeps the key (ADR 0012): the
 # certificate of the key that goes joins the previous signing certificates,
-# which still check what it signed.
+# which still check what it signed. A deploy/.env that trusts no authority of
+# mission profiles, of either role, gets a demo mission authority and a demo
+# endorsing authority, with their lists (ADR 0018); one whose demo
+# authorities of missions have no lists gets them.
 set -eu
 umask 077
 
@@ -23,6 +26,10 @@ SECRETS="ONLYOFFICE_JWT_SECRET OIDC_CLIENT_SECRET OPENTDF_DB_PASSWORD OPENTDF_PL
 # The settings of the demo authority that certifies the label authority's
 # key, when deploy/.env trusts no authority.
 AUTHORITY_SETTINGS="BINDING_TRUST_ANCHORS BINDING_AUTHORITY_KEY"
+# Those of the demo authorities of mission profiles' two roles, when
+# deploy/.env trusts no authority of either: no service reads their keys,
+# with which the tests certify the signers of their profiles.
+MISSION_AUTHORITY_SETTINGS="MISSION_AUTHORITY_TRUST_ANCHORS MISSION_AUTHORITY_KEY ENDORSING_AUTHORITY_TRUST_ANCHORS ENDORSING_AUTHORITY_KEY"
 
 # Where the keys and certificates are generated.
 KEY_DIR=$(mktemp -d)
@@ -62,22 +69,46 @@ encoded() {
   openssl base64 -A < "$KEY_DIR/$1"
 }
 
-# A new demo certificate authority, ECDSA P-256, generated before deploy/.env
-# is written, so that a failure leaves it unchanged.
-new_authority() {
-  openssl ecparam -name prime256v1 -genkey -noout -out "$KEY_DIR/authority.key"
-  openssl req -new -key "$KEY_DIR/authority.key" -subj "/CN=DCS ONLYOFFICE demo signing authority" -out "$KEY_DIR/authority.csr"
-  quietly openssl x509 -req -in "$KEY_DIR/authority.csr" -signkey "$KEY_DIR/authority.key" -days 3650 -sha256 \
-    -extfile "$KEY_DIR/extensions.cnf" -extensions authority -out "$KEY_DIR/authority.pem"
+# A new demo certificate authority, ECDSA P-256, as $KEY_DIR/$1.key and
+# $1.pem, named $2, generated before deploy/.env is written, so that a
+# failure leaves it unchanged.
+new_role_authority() {
+  openssl ecparam -name prime256v1 -genkey -noout -out "$KEY_DIR/$1.key"
+  openssl req -new -key "$KEY_DIR/$1.key" -subj "/CN=$2" -out "$KEY_DIR/$1.csr"
+  quietly openssl x509 -req -in "$KEY_DIR/$1.csr" -signkey "$KEY_DIR/$1.key" -days 3650 -sha256 \
+    -extfile "$KEY_DIR/extensions.cnf" -extensions authority -out "$KEY_DIR/$1.pem"
 }
 
-# The demo authority's revocation list, which revokes nothing, fresh ten
-# years, generated before deploy/.env is written.
+# The revocation list of the authority $KEY_DIR/$1, which revokes nothing,
+# fresh ten years, as $KEY_DIR/$1.crl, generated before deploy/.env is
+# written.
+new_role_list() {
+  mkdir "$KEY_DIR/$1-ca"
+  : > "$KEY_DIR/$1-ca/index.txt"
+  printf '01\n' > "$KEY_DIR/$1-ca/crlnumber"
+  printf '[ ca ]\ndefault_ca = demo\n[ demo ]\ndatabase = index.txt\ncrlnumber = crlnumber\ndefault_md = sha256\n' > "$KEY_DIR/$1-ca/ca.cnf"
+  (cd "$KEY_DIR/$1-ca" && quietly openssl ca -config ca.cnf -gencrl -keyfile "../$1.key" -cert "../$1.pem" -crldays 3650 -out "../$1.crl")
+}
+
+# The demo authority that certifies the label authority's keys, and its list.
+new_authority() {
+  new_role_authority authority "DCS ONLYOFFICE demo signing authority"
+}
+
 new_revocation_list() {
-  : > "$KEY_DIR/index.txt"
-  printf '01\n' > "$KEY_DIR/crlnumber"
-  printf '[ ca ]\ndefault_ca = demo\n[ demo ]\ndatabase = index.txt\ncrlnumber = crlnumber\ndefault_md = sha256\n' > "$KEY_DIR/ca.cnf"
-  (cd "$KEY_DIR" && quietly openssl ca -config ca.cnf -gencrl -keyfile authority.key -cert authority.pem -crldays 3650 -out authority.crl)
+  new_role_list authority
+}
+
+new_mission_authorities() {
+  new_role_authority mission-authority "DCS ONLYOFFICE demo mission authority"
+  new_role_authority endorsing-authority "DCS ONLYOFFICE demo endorsing authority"
+}
+
+# The lists of both demo authorities of missions, one after the other.
+new_mission_lists() {
+  new_role_list mission-authority
+  new_role_list endorsing-authority
+  cat "$KEY_DIR/mission-authority.crl" "$KEY_DIR/endorsing-authority.crl" > "$KEY_DIR/mission-lists.crl"
 }
 
 # A line of .env.example, with a fresh value when it is an empty secret.
@@ -96,6 +127,16 @@ with_secret() {
       printf '%s%s\n' "$1" "$(encoded authority.key)" ;;
     BINDING_REVOCATION_LISTS=)
       printf '%s%s\n' "$1" "$(encoded authority.crl)" ;;
+    MISSION_AUTHORITY_TRUST_ANCHORS=)
+      printf '%s%s\n' "$1" "$(encoded mission-authority.pem)" ;;
+    MISSION_AUTHORITY_KEY=)
+      printf '%s%s\n' "$1" "$(encoded mission-authority.key)" ;;
+    ENDORSING_AUTHORITY_TRUST_ANCHORS=)
+      printf '%s%s\n' "$1" "$(encoded endorsing-authority.pem)" ;;
+    ENDORSING_AUTHORITY_KEY=)
+      printf '%s%s\n' "$1" "$(encoded endorsing-authority.key)" ;;
+    MISSION_REVOCATION_LISTS=)
+      printf '%s%s\n' "$1" "$(encoded mission-lists.crl)" ;;
     *)
       printf '%s\n' "$1" ;;
   esac
@@ -113,6 +154,8 @@ if [ ! -e "$ENV_FILE" ]; then
   require_openssl
   new_authority
   new_revocation_list
+  new_mission_authorities
+  new_mission_lists
   while IFS= read -r line || [ -n "$line" ]; do
     with_secret "$line"
   done < "$EXAMPLE" > "$ENV_FILE"
@@ -182,6 +225,19 @@ fi
 if [ "$demo_list" != none ]; then
   missing="$missing BINDING_REVOCATION_LISTS"
 fi
+# The demo authorities of missions come with a deploy/.env that trusts no
+# authority of either role; they, new or not, come with their lists when
+# deploy/.env gives none.
+mission_lists=none
+if ! is_set MISSION_AUTHORITY_TRUST_ANCHORS && ! is_set ENDORSING_AUTHORITY_TRUST_ANCHORS; then
+  missing="$missing $MISSION_AUTHORITY_SETTINGS"
+  is_set MISSION_REVOCATION_LISTS || mission_lists=new
+elif ! is_set MISSION_REVOCATION_LISTS && is_set MISSION_AUTHORITY_KEY && is_set ENDORSING_AUTHORITY_KEY; then
+  mission_lists=existing
+fi
+if [ "$mission_lists" != none ]; then
+  missing="$missing MISSION_REVOCATION_LISTS"
+fi
 
 # A line of deploy/.env: none for the key that earlier versions kept, and no
 # value for its certificate, which joins the previous signing certificates
@@ -220,6 +276,18 @@ if [ -n "$missing" ] || [ "$migrated" = true ]; then
   fi
   if [ "$demo_list" != none ]; then
     new_revocation_list
+  fi
+  case " $missing " in
+    *" MISSION_AUTHORITY_KEY "*) new_mission_authorities ;;
+  esac
+  if [ "$mission_lists" = existing ]; then
+    decoded MISSION_AUTHORITY_KEY > "$KEY_DIR/mission-authority.key"
+    decoded MISSION_AUTHORITY_TRUST_ANCHORS | openssl x509 -out "$KEY_DIR/mission-authority.pem"
+    decoded ENDORSING_AUTHORITY_KEY > "$KEY_DIR/endorsing-authority.key"
+    decoded ENDORSING_AUTHORITY_TRUST_ANCHORS | openssl x509 -out "$KEY_DIR/endorsing-authority.pem"
+  fi
+  if [ "$mission_lists" != none ]; then
+    new_mission_lists
   fi
   # The previous signing certificates, then the one of the key that goes.
   if [ "$migrated" = true ] && [ "$issued_certificate" = true ]; then

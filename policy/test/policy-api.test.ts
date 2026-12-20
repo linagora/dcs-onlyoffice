@@ -75,6 +75,8 @@ const ROUTES: { method: 'GET' | 'POST'; url: string }[] = [
   { method: 'POST', url: '/labels/lowering' },
   { method: 'POST', url: '/documents/fictional-document/portions/p-1/lock' },
   { method: 'GET', url: '/directory/clearances' },
+  { method: 'GET', url: '/missions/profiles' },
+  { method: 'POST', url: '/missions/profiles' },
   { method: 'GET', url: '/no-such-route' },
 ];
 

@@ -96,7 +96,7 @@ The policy service, as the signer of labels' bindings: a document label's bindin
 _Avoid_: label signer, trusted labeller, authority (alone, which names a certificate authority)
 
 **Client secret**:
-The secret that the policy service's two clients, the portal and the OpenTDF provisioning job, send it with every call but those of signing and of the clearance directory's administration, which take secrets of their own that only the portal holds. The policy service refuses any call that carries none of them, before it reads who the caller names (`POLICY_CLIENT_SECRET`).
+The secret that the policy service's two clients, the portal and the OpenTDF provisioning job, send it with every call but those of signing, of the clearance directory's administration and of the import of mission profiles, which take secrets of their own that only the portal holds. The policy service refuses any call that carries none of them, before it reads who the caller names (`POLICY_CLIENT_SECRET`).
 _Avoid_: client credential, portal secret (the provisioning job holds it too), OIDC client secret (the portal's secret at the identity provider)
 
 **Label authority's token**:
@@ -159,7 +159,7 @@ The marking of a workbook's document label, shown above and below its editor on 
 _Avoid_: banner
 
 **Journal**:
-The record of what changed labels and access, which administrators read: each change of a base label or of a protected portion, each deletion of a protected portion and each protection of existing content, made in the panel, with who made it; each copy in clear a panel finds, with whose panel found it and where, as the editor names a paragraph or as a workbook's sheet position and row number do, never as a sheet's name; each upload, with the label read from the file and the base label it got, and, for a file that came in a sealed copy, the document label bound to the copy; each export of a sealed copy, with who exported it, the document label it carries, the KAS key it is sealed for and those of the portions it holds, and each export refused, with its reason; each save that lowers a label or removes a protected portion, with who took part in the editing session; each change of a clearance, with the administrator who made it; each editing session ended because someone may no longer open the document; and each stored file served that no longer matches its signature, whose signature uses an algorithm the algorithm setting does not accept, whose signing certificate is untrusted or revoked, whose signature could not be verified for lack of certificate status, that another tool signed in a way the platform could not validate, that holds none, or that holds a Sensitivity Label Information part. Entries are only ever added, and never hold a portion's text.
+The record of what changed labels and access, which administrators read: each change of a base label or of a protected portion, each deletion of a protected portion and each protection of existing content, made in the panel, with who made it; each copy in clear a panel finds, with whose panel found it and where, as the editor names a paragraph or as a workbook's sheet position and row number do, never as a sheet's name; each upload, with the label read from the file and the base label it got, and, for a file that came in a sealed copy, the document label bound to the copy; each export of a sealed copy, with who exported it, the document label it carries, the KAS key it is sealed for and those of the portions it holds, and each export refused, with its reason; each save that lowers a label or removes a protected portion, with who took part in the editing session; each change of a clearance, with the administrator who made it; each editing session ended because someone may no longer open the document; and each stored file served that no longer matches its signature, whose signature uses an algorithm the algorithm setting does not accept, whose signing certificate is untrusted or revoked, whose signature could not be verified for lack of certificate status, that another tool signed in a way the platform could not validate, that holds none, or that holds a Sensitivity Label Information part; and each import of a mission profile, with the mission, the version and the signers, and each import refused, with the reason and whom the signatures name. Entries are only ever added, and never hold a portion's text.
 _Avoid_: audit trail, history, log (for the concept)
 
 **Envelope**:
@@ -195,6 +195,14 @@ _Avoid_: operation (for the concept), project, campaign
 **Mission profile**:
 The signed XML document that holds everything that grounds trust for one mission: the security policies it relies on, by OID, version and digest, the identity issuers whose tokens it accepts, with their claims, its security officers, participants, label syntax, algorithms, key access mode, journal rules, authentication levels and its own label. A version only grows; a closed one ends the mission.
 _Avoid_: mission settings, mission configuration
+
+**Profile in force**:
+The newest version of a mission's profile that the instance holds, once its signatures verify, which applies to the mission; a newest version that no longer verifies leaves the mission with none.
+_Avoid_: current profile, active profile
+
+**Profile import**:
+An administrator's giving the instance a version of a mission's profile, which it keeps once both signatures verify and the version is newer than the newest it holds for the mission; a document comes in by an upload instead.
+_Avoid_: upload (for a profile), profile deployment
 
 **Mission authority**:
 Who signs a mission's profile, first, through PKCS#11.
