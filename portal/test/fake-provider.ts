@@ -40,6 +40,9 @@ export class FakeProvider {
   claims: Record<string, unknown> = {};
   signsWithUnpublishedKey = false;
   encryption: Encryption | null = null;
+  // Whether the token responses hold an ID token, which those to a refresh may
+  // leave out (OpenID Connect Core, section 12.2).
+  issuesIdTokens = true;
   // What a test makes of each encrypted ID token before the provider sends
   // it, as an attacker on the way would.
   alteration: ((jwe: string) => string) | null = null;
@@ -118,7 +121,7 @@ export class FakeProvider {
       token_type: 'Bearer',
       expires_in: 300,
       refresh_token: 'fictional-refresh-token',
-      id_token: this.encryption === null ? idToken : (this.alteration ?? ((jwe: string) => jwe))(await encrypted(idToken, this.encryption)),
+      id_token: !this.issuesIdTokens ? undefined : this.encryption === null ? idToken : (this.alteration ?? ((jwe: string) => jwe))(await encrypted(idToken, this.encryption)),
     });
   }
 }

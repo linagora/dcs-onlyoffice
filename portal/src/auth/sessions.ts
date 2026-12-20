@@ -22,8 +22,10 @@ export interface UserIdentity {
   administrator: boolean;
 }
 
-// Tokens never leave the portal: the browser only holds the session cookie.
-// The ID token serves as the hint of RP-initiated logout.
+// The access and refresh tokens never leave the portal: the browser only holds
+// the session cookie. The ID token serves as the hint of RP-initiated logout,
+// which carries it through the browser: it is null when the provider encrypted
+// it, so that the portal alone reads it.
 export interface SessionTokens {
   accessToken: string;
   refreshToken: string | null;
