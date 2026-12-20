@@ -558,6 +558,21 @@ describe("The portal's sign-in client", () => {
     assert.equal(refreshed.idToken, tokens.idToken);
   });
 
+  it('still sends no ID token at the end of a session whose ID token came encrypted once a refresh brings none', async () => {
+    const provider = await FakeProvider.forClient(CLIENT_ID);
+    const client = clientFacing(provider);
+    provider.claims = STANDARD_CLAIMS;
+    provider.encryption = { key: encryptionKeyOf(client), alg: 'ECDH-ES', enc: 'A256GCM', namesKey: true };
+    const { tokens } = await signIn(client, provider);
+
+    provider.issuesIdTokens = false;
+    const refreshed = await client.refreshTokens(tokens.refreshToken ?? '', tokens.idToken);
+    const { searchParams } = await client.endSessionUrl(refreshed.idToken);
+
+    assert.equal(refreshed.idToken, null);
+    assert.equal(searchParams.get('id_token_hint'), null);
+  });
+
   it('decrypts with each key management and content encryption algorithm it accepts', async () => {
     const provider = await FakeProvider.forClient(CLIENT_ID);
     const client = clientFacing(provider);
