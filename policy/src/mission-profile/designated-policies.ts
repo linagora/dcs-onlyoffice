@@ -31,8 +31,9 @@ export type PolicyCheck = { ok: true; governing: GoverningPolicy } | { ok: false
 // The policy that governs the mission of a profile, among those the service
 // loads, and what the mission takes from it, once every policy the profile
 // designates, governing or not, is loaded with the version and the digest
-// it designates. A file that is not a mission profile throws a ProfileError.
-export function checkedPolicies(xml: string, policies: readonly SecurityPolicy[]): PolicyCheck {
+// it designates, and `spifProblem` finds nothing wrong with the signature of
+// its SPIF. A file that is not a mission profile throws a ProfileError.
+export async function checkedPolicies(xml: string, policies: readonly SecurityPolicy[], spifProblem: (policy: SecurityPolicy) => Promise<string | null>): Promise<PolicyCheck> {
   const designations = designationsOf(xml);
   const [governing, ...others] = designations.filter((designation) => designation.governing);
   if (governing === undefined || others.length > 0) {
@@ -42,10 +43,11 @@ export function checkedPolicies(xml: string, policies: readonly SecurityPolicy[]
   if (!governingPolicy.ok) {
     return governingPolicy;
   }
-  for (const designation of designations.filter((designated) => designated !== governing)) {
+  for (const designation of [governing, ...designations.filter((designated) => designated !== governing)]) {
     const loaded = loadedAsDesignated(designation, policies);
-    if (!loaded.ok) {
-      return loaded;
+    const problem = loaded.ok ? await spifProblem(loaded.policy) : loaded.reason;
+    if (problem !== null) {
+      return { ok: false, reason: problem };
     }
   }
   const { policy } = governingPolicy;

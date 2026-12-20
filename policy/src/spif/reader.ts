@@ -2,6 +2,7 @@ import { createHash } from 'node:crypto';
 import { readdir, readFile } from 'node:fs/promises';
 import path from 'node:path';
 import type { Element } from '@xmldom/xmldom';
+import { ancestorNamed, SIGNATURE_NAMESPACE } from '../binding-signature.ts';
 import { childrenNamed, parseXml } from '../xml.ts';
 import { categoryNamed, classificationNamed, sameName, tagSetNamed } from './lookup.ts';
 import { readPolicySettings, settingsFileOf } from './policy-settings.ts';
@@ -305,10 +306,13 @@ function attributeNamespaceOf(name: string): string {
   return name.toLowerCase();
 }
 
-// Project extensions sit in the SPIF's `extensions` element.
+// Project extensions sit in the SPIF's `extensions` element, outside any
+// signature there: a signature over the whole SPIF covers all of it but
+// itself.
 function projectExtension(root: Element, localName: string): Element | null {
   const extensions = optionalChild(root, 'extensions');
-  return extensions === null ? null : (Array.from(extensions.getElementsByTagNameNS(EXTENSION_NAMESPACE, localName))[0] ?? null);
+  const found = extensions === null ? [] : Array.from(extensions.getElementsByTagNameNS(EXTENSION_NAMESPACE, localName));
+  return found.find((element) => ancestorNamed(element, SIGNATURE_NAMESPACE, 'Signature') === null) ?? null;
 }
 
 // The rollup indicator, from the SPIF's extensions or the settings beside

@@ -1,13 +1,14 @@
-import type { X509Certificate } from 'node:crypto';
+import { X509Certificate } from 'node:crypto';
 import type { FastifyBaseLogger } from 'fastify';
 import type { DesignatedLabel } from '../adatp4774.ts';
 import { carriedCertificatesOf } from '../binding-signature.ts';
 import { type CertificateStatuses, distinguishedName } from '../certification-paths.ts';
 import { FetchedStatuses } from '../fetched-statuses.ts';
-import { certificatesIn, pemBlocks } from '../pem.ts';
+import { certificatesIn, expectedPemBlocks, pemBlocks } from '../pem.ts';
 import { readRevocationList, revocationListsFrom } from '../revocation-lists.ts';
 import { sameName } from '../spif/lookup.ts';
 import type { SecurityPolicy } from '../spif/model.ts';
+import { type PolicyAuthorityTrust, spifSignatureProblem } from '../spif/signature.ts';
 import { childrenNamed } from '../xml.ts';
 import { PROFILE_NAMESPACE } from './assemble.ts';
 import { checkedPolicies, designationsOf, type GoverningPolicy, missionTermsOf, profileLabelOf } from './designated-policies.ts';
@@ -49,10 +50,17 @@ export interface MissionProfileStore {
 // and up to `statusMaxAgeMs` after it was issued when given; unless
 // `fetchStatuses` is false, the status of a certificate is also fetched from
 // the sources it names.
+//
+// The certificates of the trust anchors of the policy authorities verify
+// the signatures of the SPIFs a profile designates: without them, a profile
+// that designates a signed SPIF is refused. A revocation list counts for a
+// SPIF's signature when one of them signed it, or an authority whose
+// certificate that signature carries.
 export interface MissionProfileOptions {
   store: MissionProfileStore;
   missionAuthorityAnchors: string;
   endorsingAuthorityAnchors: string;
+  policyAuthorityAnchors?: string;
   revocationLists?: string;
   statusMaxAgeMs?: number | null;
   fetchStatuses?: boolean;
@@ -105,6 +113,7 @@ export class MissionProfiles {
   readonly #options: MissionProfileOptions;
   readonly #policies: readonly SecurityPolicy[];
   readonly #anchors: Readonly<Record<ProfileRole, readonly X509Certificate[]>>;
+  readonly #policyAnchors: readonly X509Certificate[];
   readonly #lists: readonly Uint8Array[];
   readonly #now: () => Date;
   readonly #log: FastifyBaseLogger;
@@ -126,6 +135,9 @@ export class MissionProfiles {
     if (this.#anchors['mission authority'].length === 0 || this.#anchors['endorsing authority'].length === 0) {
       throw new Error('Mission profiles are imported with the trust anchors of both roles, the mission authorities and the endorsing authorities');
     }
+    this.#policyAnchors = expectedPemBlocks(options.policyAuthorityAnchors ?? '', 'CERTIFICATE', 'The trust anchors of the policy authorities hold no certificate').map(
+      (der) => new X509Certificate(der),
+    );
     // A list that cannot be read stops the service, as a binding list does.
     this.#lists = pemBlocks(options.revocationLists ?? '', 'X509 CRL');
     for (const der of this.#lists) {
@@ -243,7 +255,7 @@ export class MissionProfiles {
       if (!verification.ok) {
         return verification;
       }
-      const policies = checkedPolicies(record.profile, this.#policies);
+      const policies = await checkedPolicies(record.profile, this.#policies, (policy) => spifSignatureProblem(policy, this.#policyAuthorityTrust()));
       if (!policies.ok) {
         return policies;
       }
@@ -264,6 +276,15 @@ export class MissionProfiles {
       }
       throw error;
     }
+  }
+
+  // What verifies the signature of a SPIF, null without the anchors of the
+  // policy authorities.
+  #policyAuthorityTrust(): PolicyAuthorityTrust | null {
+    const anchors = this.#policyAnchors;
+    return anchors.length === 0
+      ? null
+      : { anchors, statusesFor: (carried) => this.#statuses([...anchors, ...carried.filter((certificate) => certificate.ca)]), now: this.#now };
   }
 
   // The status of certificates: from the lists that one of the `issuers`

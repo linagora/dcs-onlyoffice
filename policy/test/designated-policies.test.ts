@@ -1,8 +1,11 @@
 import assert from 'node:assert/strict';
+import { spawn } from 'node:child_process';
 import { createHash } from 'node:crypto';
+import { once } from 'node:events';
 import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
+import { createInterface } from 'node:readline';
 import { after, before, describe, it } from 'node:test';
 import type { FastifyInstance } from 'fastify';
 import { assembleProfile } from '../src/mission-profile/assemble.ts';
@@ -11,15 +14,18 @@ import { signedProfile } from '../src/mission-profile/signatures.ts';
 import type { MissionProfileOptions } from '../src/mission-profile/registry.ts';
 import { parseSpif } from '../src/spif/reader.ts';
 import { type Authority, authority, bindingSigner, freshAround, issued, NOW, revocationList, type Signer } from './certificates.ts';
-import { DEMO_ISSUER, type Person, policyServer, relayHeaders } from './client.ts';
+import { CLIENT_SECRET, DEMO_ISSUER, type Person, policyServer, relayHeaders } from './client.ts';
 import { MemoryClearanceStore } from './clearance-store.ts';
 import { MemoryMissionProfileStore } from './mission-profile-store.ts';
+import { throwawayDatabase } from './postgres.ts';
+import { signedSpifWithXmlsec } from './xmlsec.ts';
 
 // The policies that a mission profile designates, which the service checks
 // against those it loads, at each import and when it starts (ADR 0021), and
 // the open missions it gives each person.
 
 const FIXTURES = path.join(import.meta.dirname, 'fixtures', 'missions');
+const POLICY_SERVICE = path.join(import.meta.dirname, '..', 'src', 'main.ts');
 const NATIONAL_SPIF = path.join(FIXTURES, 'national.spif.xml');
 const ALLIANCE_SPIF = path.join(FIXTURES, 'alliance.spif.xml');
 const SECRET = 'fictional-administration-secret';
@@ -515,4 +521,268 @@ describe('policies that a mission profile designates', () => {
       [422, 'The profile holds no ADatP-4774 label that can be read'],
     ]);
   });
+
+  describe('signed SPIFs', () => {
+    let policyRoot: Authority;
+    let policyAuthority: Signer;
+    let policyLists: string;
+
+    before(async () => {
+      policyRoot = await authority('Fictional Policy Authorities Root', 'P-384');
+      policyAuthority = await issued(policyRoot, '0301', { namedCurve: 'P-384' });
+      policyLists = await revocationList(policyRoot, [], freshAround(NOW));
+    });
+
+    // The service, loading DEMO-NATION's SPIF as given beside DEMO-ALLIANCE's,
+    // with the anchor of the policy authorities, unless told otherwise, and
+    // the answer to the import of a profile that designates both.
+    async function importedWith(nationalSpif: Uint8Array, missionProfiles: Partial<MissionProfileOptions> = { policyAuthorityAnchors: policyRoot.pem }): Promise<{ status: number; body: Record<string, unknown> }> {
+      const server = await service({ 'national.spif.xml': nationalSpif, 'alliance.spif.xml': allianceBytes }, new MemoryMissionProfileStore(), { revocationLists: `${lists}${policyLists}`, ...missionProfiles });
+      return imported(server, profile({}, [designationOf(nationalSpif, true), designationOf(allianceBytes, false)]));
+    }
+
+    function signed(template: string, by: Signer = policyAuthority): Promise<Uint8Array> {
+      return signedSpifWithXmlsec(template, by);
+    }
+
+    it('imports a profile that designates a SPIF signed over its whole by a policy authority, wherever the signature sits in the SPIF', async () => {
+      for (const placement of ['extensions', 'end'] as const) {
+        const { status, body } = await importedWith(await signed(spifTemplate(nationalBytes, { placement })));
+
+        assert.equal(status, 201, `${placement}: ${JSON.stringify(body)}`);
+      }
+    });
+
+    it('does not start with trust anchors of policy authorities that hold no certificate', async () => {
+      await assert.rejects(service(issuedSpifs(), new MemoryMissionProfileStore(), { policyAuthorityAnchors: 'not a certificate' }), /The trust anchors of the policy authorities hold no certificate/);
+    });
+
+    it('refuses a profile that designates a signed SPIF when the service has no trust anchors of policy authorities', async () => {
+      const { status, body } = await importedWith(await signed(spifTemplate(nationalBytes)), {});
+
+      assert.deepEqual([status, body.error], [422, 'The SPIF of DEMO-NATION, national.spif.xml, is signed, and the service has no trust anchors of policy authorities to verify it with']);
+    });
+
+    // The certificate is checked when the policy authority says it created
+    // the SPIF, which its signature covers; its status, now.
+    it("checks the certificate of a SPIF's signer at the SPIF's creation date, and its status now", async () => {
+      const validThen = await issued(policyRoot, '0303', { namedCurve: 'P-384', notBefore: new Date('2026-12-01T00:00:00Z'), notAfter: new Date('2026-12-31T00:00:00Z') });
+      const expiredThen = await issued(policyRoot, '0304', { namedCurve: 'P-384', notBefore: new Date('2026-08-01T00:00:00Z'), notAfter: new Date('2026-11-30T00:00:00Z') });
+
+      const createdWhileValid = await importedWith(await signed(spifTemplate(nationalBytes), validThen));
+      const createdAfterExpiry = await importedWith(await signed(spifTemplate(nationalBytes), expiredThen));
+      const revoked = await importedWith(await signed(spifTemplate(nationalBytes)), {
+        policyAuthorityAnchors: policyRoot.pem,
+        revocationLists: `${lists}${await revocationList(policyRoot, [policyAuthority.serialNumber], freshAround(NOW))}`,
+      });
+
+      assert.equal(createdWhileValid.status, 201, JSON.stringify(createdWhileValid.body));
+      assert.deepEqual(
+        [createdAfterExpiry, revoked].map(({ status, body }) => [status, body.error]),
+        [
+          [422, "The signature of the SPIF of DEMO-NATION, national.spif.xml, is not trusted: The signature was made outside its certificate's validity"],
+          [422, 'The signature of the SPIF of DEMO-NATION, national.spif.xml, is not trusted: The signing certificate was revoked'],
+        ],
+      );
+    });
+
+    it('refuses, with the reason, a SPIF whose signature does not hold, is not trusted, or is not one over the whole SPIF with its certificate and algorithms of Version 2', async () => {
+      // Canonical XML 1.1, which the service does not apply, and ecdsa-sha1,
+      // which Version 2's tables do not list.
+      const C14N_11 = 'http://www.w3.org/2006/12/xml-c14n11';
+      const ECDSA_SHA1 = 'http://www.w3.org/2001/04/xmldsig-more#ecdsa-sha1';
+      const otherRoot = await authority('Fictional Other Root', 'P-384');
+      const stranger = await issued(otherRoot, '0901', { namedCurve: 'P-384' });
+      const whole = await signed(spifTemplate(nationalBytes));
+      const signature = /<ds:Signature[\s\S]*<\/ds:Signature>/.exec(new TextDecoder().decode(whole))?.[0] ?? '';
+      const undated = new TextEncoder().encode(new TextDecoder().decode(nationalBytes).replace('creationDate="20261215120000Z"', 'creationDate="mid-December"'));
+      const spifs: [string, Uint8Array][] = [
+        ['altered', new TextEncoder().encode(new TextDecoder().decode(whole).replace('name="XIT"', 'name="XPT"'))],
+        ['untrusted', await signed(spifTemplate(nationalBytes), stranger)],
+        ['partial', await signed(spifTemplate(nationalBytes, { reference: '#classifications' }))],
+        ['c14n 1.1', await signed(spifTemplate(nationalBytes, { canonicalization: C14N_11 }))],
+        ['c14n 1.1 transform', await signed(spifTemplate(nationalBytes, { transform: C14N_11 }))],
+        ['ecdsa-sha1', await signed(spifTemplate(nationalBytes, { method: ECDSA_SHA1 }))],
+        // xml-crypto takes the first method in the signature, wherever it is.
+        ['decoy method', await signed(spifTemplate(nationalBytes, { object: `<ds:SignatureMethod Algorithm="${ECDSA_SHA1}"/>` }))],
+        ['sha1', await signed(spifTemplate(nationalBytes, { digest: 'http://www.w3.org/2000/09/xmldsig#sha1' }))],
+        ['no certificate', await signed(spifTemplate(nationalBytes, { certificate: false }))],
+        ['two signatures', new TextEncoder().encode(new TextDecoder().decode(whole).replace('</spif:SPIF>', `${signature}</spif:SPIF>`))],
+        ['undated', await signed(spifTemplate(undated))],
+      ];
+
+      const refusals = [];
+      for (const [kind, spif] of spifs) {
+        const { status, body } = await importedWith(spif);
+        refusals.push([kind, status, body.error]);
+      }
+
+      const of = 'The signature of the SPIF of DEMO-NATION, national.spif.xml,';
+      assert.deepEqual(refusals, [
+        ['altered', 422, `${of} does not hold`],
+        ['untrusted', 422, `${of} is not trusted: The signing certificate is not trusted`],
+        ['partial', 422, `${of} must reference the whole SPIF, and nothing else`],
+        ['c14n 1.1', 422, `${of} uses a canonicalization method that the service does not apply: ${C14N_11}`],
+        ['c14n 1.1 transform', 422, `${of} uses a transform that the service does not apply: ${C14N_11}`],
+        ['ecdsa-sha1', 422, `${of} uses a signature algorithm that ADatP-4778.2 Version 2 does not list: ${ECDSA_SHA1}`],
+        ['decoy method', 422, `${of} uses a signature algorithm that ADatP-4778.2 Version 2 does not list: ${ECDSA_SHA1}`],
+        ['sha1', 422, `${of} uses a digest algorithm that ADatP-4778.2 Version 2 does not list: http://www.w3.org/2000/09/xmldsig#sha1`],
+        ['no certificate', 422, `${of} carries no certificate`],
+        ['two signatures', 422, 'The SPIF of DEMO-NATION, national.spif.xml, holds several signatures, where one over the whole SPIF is accepted'],
+        ['undated', 422, 'The SPIF of DEMO-NATION, national.spif.xml, is signed, and gives no creation date that reads as a time'],
+      ]);
+    });
+
+    // The settings reach the import: without the anchors, the profile would
+    // be refused. The service runs as its image runs it, on the real clock.
+    it('imports, as its image starts it, a profile that designates a SPIF whose policy authority POLICY_AUTHORITY_TRUST_ANCHORS trusts', async () => {
+      const database = await throwawayDatabase();
+      const today = freshAround(new Date());
+      const spifs = await temporaryFolder('dcs-started-spifs-');
+      const spif = await signed(spifTemplate(nationalBytes));
+      await writeFile(path.join(spifs, 'national.spif.xml'), spif);
+      await writeFile(path.join(spifs, 'alliance.spif.xml'), allianceBytes);
+      const base64 = (text: string): string => Buffer.from(text).toString('base64');
+      const todayLists = await Promise.all([missionRoot, endorsingRoot, policyRoot].map((root) => revocationList(root, [], today)));
+      const service = await listeningService({
+        POLICY_CLIENT_SECRET: CLIENT_SECRET,
+        SPIF_DIR: spifs,
+        ROLLUP_RULE: 'high-water-mark',
+        DIRECTORY_DB_HOST: database.directory.host,
+        DIRECTORY_DB_PORT: String(database.directory.port),
+        DIRECTORY_DB_NAME: database.directory.database,
+        DIRECTORY_DB_USER: database.directory.user,
+        DIRECTORY_DB_PASSWORD: database.directory.password,
+        DIRECTORY_ISSUER: DEMO_ISSUER,
+        DIRECTORY_ADMINISTRATION_SECRET: SECRET,
+        MISSION_AUTHORITY_TRUST_ANCHORS: base64(missionRoot.pem),
+        ENDORSING_AUTHORITY_TRUST_ANCHORS: base64(endorsingRoot.pem),
+        POLICY_AUTHORITY_TRUST_ANCHORS: base64(policyRoot.pem),
+        MISSION_REVOCATION_LISTS: base64(todayLists.join('')),
+        BINDING_STATUS_FETCH: 'false',
+        PORT: '0',
+      });
+      try {
+        const response = await fetch(`${service.url}/missions/profiles`, {
+          method: 'POST',
+          headers: { ...asAdministrator(ALICE), 'content-type': 'application/json' },
+          body: JSON.stringify({ profile: profile({}, [designationOf(spif, true), designationOf(allianceBytes, false)]) }),
+        });
+
+        assert.equal(response.status, 201, await response.text());
+      } finally {
+        await service.stop();
+        await database.stop();
+      }
+    });
+
+    it('leaves a mission without a profile in force once the service starts without the anchor that its SPIF signature leads to, and shows why', async () => {
+      const store = new MemoryMissionProfileStore();
+      const spif = await signed(spifTemplate(nationalBytes));
+      const spifs = { 'national.spif.xml': spif, 'alliance.spif.xml': allianceBytes };
+      const withAnchor = await service(spifs, store, { policyAuthorityAnchors: policyRoot.pem, revocationLists: `${lists}${policyLists}` });
+      assert.equal((await imported(withAnchor, profile({}, [designationOf(spif, true), designationOf(allianceBytes, false)]))).status, 201);
+
+      const restarted = await service(spifs, store, { revocationLists: `${lists}${policyLists}` });
+      const answer = await restarted.inject({ method: 'GET', url: '/missions/profiles', headers: asAdministrator(ALICE) });
+
+      assert.deepEqual(answer.json(), {
+        profiles: [],
+        withoutProfile: [{ mission: 'northwind', version: 1, reason: 'The SPIF of DEMO-NATION, national.spif.xml, is signed, and the service has no trust anchors of policy authorities to verify it with' }],
+        hidden: 0,
+      });
+    });
+
+    // Its signature covers the whole SPIF but itself: an extension that
+    // stands in it would be read unsigned, against the settings beside.
+    it('reads nothing of a signed SPIF from inside its signature', async () => {
+      const spif = new TextDecoder()
+        .decode(await signed(spifTemplate(nationalBytes)))
+        .replace('</ds:Signature>', '<ds:Object><dcs:attributeNamespace xmlns:dcs="urn:linagora:dcs:spif:1" name="unsigned.example"/></ds:Object></ds:Signature>');
+      const settings = JSON.stringify({ policy: { name: 'DEMO-NATION', oid: '2.25.143208112468129358745121396417640823221' }, attributeNamespace: 'demo-nation.dcs.test' });
+      const bytes = new TextEncoder().encode(spif);
+      const server = await service({ 'national.spif.xml': bytes, 'national.spif.json': settings, 'alliance.spif.xml': allianceBytes }, new MemoryMissionProfileStore(), {
+        policyAuthorityAnchors: policyRoot.pem,
+        revocationLists: `${lists}${policyLists}`,
+      });
+
+      const { status, body } = await imported(server, profile({}, [designationOf(bytes, true), designationOf(allianceBytes, false)]));
+      const state = await server.inject({ method: 'GET', url: '/policies/DEMO-NATION/opentdf', headers: relayHeaders(ALICE) });
+
+      assert.equal(status, 201, JSON.stringify(body));
+      assert.equal(state.statusCode, 200, state.body);
+      assert.match(state.body, /demo-nation\.dcs\.test/);
+      assert.doesNotMatch(state.body, /unsigned\.example/);
+    });
+  });
 });
+
+// The policy service started as its image starts it, with these settings
+// alone, once it listens; it is stopped by the test.
+async function listeningService(settings: Record<string, string>): Promise<{ url: string; stop: () => Promise<void> }> {
+  const child = spawn(process.execPath, [POLICY_SERVICE], { env: settings, stdio: ['ignore', 'pipe', 'pipe'] });
+  let errors = '';
+  child.stderr.on('data', (chunk: Buffer) => {
+    errors += chunk.toString();
+  });
+  const exited = once(child, 'exit');
+  const stop = async (): Promise<void> => {
+    if (child.exitCode === null) {
+      child.kill('SIGTERM');
+      await exited;
+    }
+  };
+  try {
+    for await (const line of createInterface({ input: child.stdout })) {
+      const port = /Server listening at http:\/\/[^:]+:(\d+)/.exec(line)?.[1];
+      if (port !== undefined) {
+        return { url: `http://127.0.0.1:${port}`, stop };
+      }
+    }
+    throw new Error(`The policy service ended before it listened: ${errors}`);
+  } catch (error: unknown) {
+    await stop();
+    throw error;
+  }
+}
+
+// A signature template in a SPIF, which xmlsec1 fills: by default an
+// enveloped signature over the whole SPIF, in ecdsa-sha384 with SHA-384,
+// canonicalized in exclusive XML canonicalization, in the SPIF's extensions,
+// with an empty X509Data for the signer's certificate.
+interface SignatureTemplate {
+  placement?: 'extensions' | 'end';
+  reference?: '' | '#classifications';
+  canonicalization?: string;
+  transform?: string;
+  method?: string;
+  digest?: string;
+  certificate?: boolean;
+  // What an Object of the signature holds, after its key information.
+  object?: string;
+}
+
+const EXCLUSIVE_C14N = 'http://www.w3.org/2001/10/xml-exc-c14n#';
+
+function spifTemplate(
+  bytes: Uint8Array,
+  {
+    placement = 'extensions',
+    reference = '',
+    canonicalization = EXCLUSIVE_C14N,
+    transform = EXCLUSIVE_C14N,
+    method = 'http://www.w3.org/2001/04/xmldsig-more#ecdsa-sha384',
+    digest = 'http://www.w3.org/2001/04/xmldsig-more#sha384',
+    certificate = true,
+    object,
+  }: SignatureTemplate = {},
+): string {
+  const signature =
+    '<ds:Signature xmlns:ds="http://www.w3.org/2000/09/xmldsig#"><ds:SignedInfo>' +
+    `<ds:CanonicalizationMethod Algorithm="${canonicalization}"/><ds:SignatureMethod Algorithm="${method}"/>` +
+    `<ds:Reference URI="${reference}"><ds:Transforms><ds:Transform Algorithm="http://www.w3.org/2000/09/xmldsig#enveloped-signature"/><ds:Transform Algorithm="${transform}"/></ds:Transforms>` +
+    `<ds:DigestMethod Algorithm="${digest}"/><ds:DigestValue/></ds:Reference></ds:SignedInfo><ds:SignatureValue/>${certificate ? '<ds:KeyInfo><ds:X509Data/></ds:KeyInfo>' : ''}` +
+    `${object === undefined ? '' : `<ds:Object>${object}</ds:Object>`}</ds:Signature>`;
+  const spif = new TextDecoder().decode(bytes).replace('<spif:securityClassifications>', reference === '' ? '<spif:securityClassifications>' : '<spif:securityClassifications Id="classifications">');
+  return spif.replace('</spif:SPIF>', placement === 'end' ? `${signature}\n</spif:SPIF>` : `<spif:extensions>${signature}</spif:extensions>\n</spif:SPIF>`);
+}
