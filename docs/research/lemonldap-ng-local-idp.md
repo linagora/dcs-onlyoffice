@@ -21,6 +21,9 @@ Inside the image: Debian 13.7, Perl 5.40.1, nginx 1.26.3, OpenSSL 3.5.7, jq 1.7.
 - **VERIFIED**: observed in the throwaway container, see section 8.6.
   **UNVERIFIED**: not observed, inferred from documentation or code reading.
 
+The stack has since moved to 2.24.0 (#336): sections 11 and 12 say what that
+changed, and the others still describe 2.23.4, on which they were written.
+
 ## TL;DR
 
 1. The image is multi-arch (amd64, arm64, arm/v7, s390x), serves plain HTTP on
@@ -937,9 +940,9 @@ token (VERIFIED by the end-to-end test that signs in with
 
 Added with the portal's decryption of ID tokens (#334), on 2026-12-19, by
 reading the source in the images `yadd/lemonldap-ng-full:2.23.4-1`, which the
-stack runs, `yadd/lemonldap-ng-full:latest` as published on 2026-12-11, also
+stack then ran, `yadd/lemonldap-ng-full:latest` as published on 2026-12-11, also
 2.23.4, and `yadd/lemonldap-ng-full:dev` as published on 2026-12-17, 2.24.0.
-Nothing below was tried.
+Nothing below was tried, except where it says so.
 
 LemonLDAP::NG 2.23.4 encrypts no token to a relying party, whatever the
 relying party's options say (read in the source of both 2.23.4 images,
@@ -960,11 +963,26 @@ UNVERIFIED by a run):
 
 The development version, 2.24.0, fixes all three, and writes `cty` `JWT` and
 the key's `kid` in the JWE's header (read in its source, UNVERIFIED by a
-run). Until the stack
-runs a release that encrypts, the portal's own tests show the decryption with
-a fictional provider, and #336 is to make the local IdP encrypt.
+run).
 
-How the relying party's keys and the algorithms meet, in both versions (read
+Tried on 2026-12-20 on the development version of 2.24.0, image `dev` as
+published that day, and why the stack now runs 2.24 rather than a plugin of
+its own on 2.23.4 (VERIFIED, with sign-ins and refreshes of the portal's
+client):
+
+- With `oidcRPMetaDataOptionsIdTokenEncKeyMgtAlg` and
+  `oidcRPMetaDataOptionsIdTokenEncContentEncAlg`, the IdP encrypts every ID
+  token it issues to the portal, at the sign-in and at each refresh, as a
+  nested JWT. `IDP_ID_TOKEN_ENCRYPTION_ALG` and `IDP_ID_TOKEN_ENCRYPTION_ENC`
+  set them.
+- `Crypt::JWT` 0.037, Debian 13's, writes the `epk` header of ECDH-ES as a
+  string that holds JSON, where RFC 7518, section 4.6.1.1, wants a JSON object
+  (https://github.com/DCIT/perl-Crypt-JWT/pull/47), and derives wrong keys
+  with ECDH-ES and A192CBC-HS384 or A256CBC-HS512, whose keys take two rounds
+  of the derivation, as 0.038 no longer does. The portal refuses such tokens,
+  as it should. The image patches both.
+
+How the relying party's keys and the algorithms meet, in 2.23.4 (read
 in the source, UNVERIFIED by a run, but for the key set itself: the IdP of
 the stack takes the portal's key set, its key for encryption included, and
 people sign in, VERIFIED by the end-to-end tests):
@@ -978,7 +996,11 @@ people sign in, VERIFIED by the end-to-end tests):
   `RSA-OAEP-256`, `ECDH-ES+A256KW`, `ECDH-ES+A192KW`, `ECDH-ES+A128KW`,
   `RSA1_5` ([S:OIDC/Constants.pm], `ENC_ALG_SUPPORTED`). It encrypts only
   with the algorithm that the key names: with the portal's key, the key
-  management option must be `ECDH-ES`.
+  management option must be `ECDH-ES`. 2.24 keeps one key for each algorithm,
+  looks the option's up, and issues the token in clear, with an error in its
+  log, when it finds none (read in the source of the image `dev`): the seed
+  script of the stack's IdP has the IdP's copy of the portal's key name the
+  algorithm of `IDP_ID_TOKEN_ENCRYPTION_ALG`, and stops without such a key.
 - Content encryption: `A256CBC-HS512`, `A256GCM`, `A192CBC-HS384`, `A192GCM`,
   `A128CBC-HS256` and `A128GCM` (`ENC_SUPPORTED`), `A128CBC-HS256` when the
   options name none.

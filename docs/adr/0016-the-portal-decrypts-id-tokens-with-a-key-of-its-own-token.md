@@ -19,4 +19,4 @@ A change of key publishes the new key alone, and the portal still decrypts with 
 - The portal decrypts only when it signs in with its key: with a shared secret, it holds no token, and refuses an encrypted ID token.
 - The portal refuses at its start a key to decrypt with on another curve than P-256, the curve of the keys that the job generates, on which its decryption is tested.
 - The portal does not ask for UserInfo, whose encrypted answers therefore do not concern it.
-- LemonLDAP::NG 2.23.4, the stack's local IdP, encrypts no token to a relying party whatever its options say: the end-to-end tests do not see an encrypted ID token until the local IdP encrypts, and the portal's own tests show the decryption with a fictional provider.
+- The stack's local IdP, LemonLDAP::NG, encrypts ID tokens to the portal from version 2.24.0 on, when a setting says so: the end-to-end tests sign in with them, and the portal's own tests show the decryption with a fictional provider, algorithm by algorithm.
