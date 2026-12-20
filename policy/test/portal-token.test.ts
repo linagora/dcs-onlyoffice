@@ -213,4 +213,13 @@ describe("The portal's token", () => {
       return true;
     });
   });
+
+  it('refuses one label for a key that signs and a key that decrypts', async () => {
+    const settings = { CLIENT_ASSERTION_PUBLISHED_KEY_LABELS: 'portal-both-uses', TOKEN_DECRYPTION_PREVIOUS_KEY_LABELS: 'portal-both-uses' };
+
+    await assert.rejects(provisioningJob(settings), (error: unknown) => {
+      assert.match(String(fieldOf(error, 'stderr')), /"portal-both-uses" both to sign its client assertions \(CLIENT_ASSERTION_KEY_LABEL, .* and to decrypt ID tokens \(TOKEN_DECRYPTION_KEY_LABEL, /);
+      return true;
+    });
+  });
 });
