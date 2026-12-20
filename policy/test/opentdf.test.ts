@@ -10,12 +10,20 @@ import { asClient, EXAMPLE_POLICIES, policyServer } from './client.ts';
 const DEMO_SPIFS = path.join(import.meta.dirname, '..', '..', 'deploy', 'spif');
 const DEMO_ATTRIBUTES = 'https://demo-fr.dcs.linagora.com/attr';
 const DEMO_SPIF = readFileSync(path.join(DEMO_SPIFS, 'demo-fr.spif.xml'), 'utf8');
+// The demo policy's settings, beside its SPIF.
+const DEMO_SETTINGS = {
+  policy: { name: 'DEMO-FR', oid: '2.25.166231019600111174217682845337071458325' },
+  attributeNamespace: 'demo-fr.dcs.linagora.com',
+  rollupIndicator: { tagSet: 'Composition', category: 'MORE RESTRICTIVE PORTIONS' },
+};
 
-// A folder holding the demo SPIF, changed as a test needs.
-async function spifFolder(...spifs: string[]): Promise<string> {
+// A folder holding SPIFs, the demo's changed as a test needs, each with the
+// settings beside it.
+async function spifFolder(...policies: { spif: string; settings: unknown }[]): Promise<string> {
   const folder = await mkdtemp(path.join(tmpdir(), 'dcs-spif-'));
-  for (const [index, spif] of spifs.entries()) {
+  for (const [index, { spif, settings }] of policies.entries()) {
     await writeFile(path.join(folder, `policy-${index}.spif.xml`), spif);
+    await writeFile(path.join(folder, `policy-${index}.spif.json`), JSON.stringify(settings));
   }
   return folder;
 }
@@ -25,8 +33,8 @@ function changed(spif: string, from: string, to: string): string {
   return spif.replace(from, to);
 }
 
-async function stateError(spif: string): Promise<unknown> {
-  const server = await policyServer({ spifDirectory: await spifFolder(spif) });
+async function stateError(spif: string, settings: unknown = DEMO_SETTINGS): Promise<unknown> {
+  const server = await policyServer({ spifDirectory: await spifFolder({ spif, settings }) });
   try {
     const response = await server.inject({ headers: asClient, method: 'GET', url: '/policies/DEMO-FR/opentdf' });
     assert.equal(response.statusCode, 422);
@@ -142,7 +150,7 @@ describe('OpenTDF state of a policy without an attribute namespace', () => {
 
 describe('policies OpenTDF cannot hold', () => {
   it('refuses an attribute namespace that is not a host name', async () => {
-    assert.deepEqual(await stateError(changed(DEMO_SPIF, 'name="demo-fr.dcs.linagora.com"', 'name="demo fr"')), {
+    assert.deepEqual(await stateError(DEMO_SPIF, { ...DEMO_SETTINGS, attributeNamespace: 'demo fr' }), {
       error: 'DEMO-FR cannot be provisioned in OpenTDF: its attribute namespace "demo fr" is not a host name',
     });
   });
@@ -165,7 +173,8 @@ describe('policies OpenTDF cannot hold', () => {
 
   it('refuses two policies that declare the same attribute namespace', async () => {
     const other = changed(DEMO_SPIF, 'securityPolicyId name="DEMO-FR"', 'securityPolicyId name="DEMO-FR-2"');
-    const server = await policyServer({ spifDirectory: await spifFolder(DEMO_SPIF, other) });
+    const otherSettings = { ...DEMO_SETTINGS, policy: { ...DEMO_SETTINGS.policy, name: 'DEMO-FR-2' } };
+    const server = await policyServer({ spifDirectory: await spifFolder({ spif: DEMO_SPIF, settings: DEMO_SETTINGS }, { spif: other, settings: otherSettings }) });
     try {
       const first = await server.inject({ headers: asClient, method: 'GET', url: '/policies/DEMO-FR/opentdf' });
       const second = await server.inject({ headers: asClient, method: 'GET', url: '/policies/DEMO-FR-2/opentdf' });
