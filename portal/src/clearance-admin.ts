@@ -33,13 +33,14 @@ interface ClearanceChange {
 // OpenTDF reads it at the next key request, and the portal ends the editing
 // sessions that a change letting someone read less excludes them from.
 export function registerClearanceAdmin(app: FastifyInstance, deps: ClearanceAdminDeps): FastifyInstance {
-  app.get<{ Querystring: { saved?: unknown } }>('/admin/clearances', async (request, reply) => {
+  app.get<{ Querystring: { saved?: unknown; search?: unknown } }>('/admin/clearances', async (request, reply) => {
     const { user } = requireSession(request);
     if (!isAdministrator(user)) {
       return forbidden(reply);
     }
     const saved = typeof request.query.saved === 'string' ? request.query.saved : null;
-    return sendPage(reply, user, deps, { saved, error: null }, 200);
+    const search = typeof request.query.search === 'string' ? request.query.search.trim() : '';
+    return sendPage(reply, user, deps, { saved, error: null }, search, 200);
   });
 
   app.post('/admin/clearances', async (request, reply) => {
@@ -87,13 +88,14 @@ export function registerClearanceAdmin(app: FastifyInstance, deps: ClearanceAdmi
     }
     const body: unknown = await response.json();
     const reason = typeof body === 'object' && body !== null && 'error' in body && typeof body.error === 'string' ? body.error : `${response.status}`;
-    return sendPage(reply, user, deps, { saved: null, error: `The clearance was not saved: ${reason}` }, 422);
+    return sendPage(reply, user, deps, { saved: null, error: `The clearance was not saved: ${reason}` }, '', 422);
   });
   return app;
 }
 
-async function sendPage(reply: FastifyReply, user: UserIdentity, deps: ClearanceAdminDeps, notice: PageNotice, status: number): Promise<FastifyReply> {
-  const entries = entriesOf(await deps.policyService.json('/directory/clearances', { user, routeSecret: deps.administrationSecret }));
+async function sendPage(reply: FastifyReply, user: UserIdentity, deps: ClearanceAdminDeps, notice: PageNotice, search: string, status: number): Promise<FastifyReply> {
+  const listed = search === '' ? '/directory/clearances' : `/directory/clearances?search=${encodeURIComponent(search)}`;
+  const entries = entriesOf(await deps.policyService.json(listed, { user, routeSecret: deps.administrationSecret }));
   const choices = new Map<string, ClearanceChoices>();
   for (const policy of new Set(entries.map((entry) => entry.policy))) {
     // A policy the service no longer holds leaves its entries' own terms.
@@ -106,7 +108,7 @@ async function sendPage(reply: FastifyReply, user: UserIdentity, deps: Clearance
     .code(status)
     .header('Content-Security-Policy', NO_FRAMING)
     .type('text/html; charset=utf-8')
-    .send(renderClearancesPage(user, entries, choices, notice));
+    .send(renderClearancesPage(user, entries, choices, notice, search));
 }
 
 function entriesOf(body: unknown): ClearanceEntry[] {

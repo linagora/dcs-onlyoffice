@@ -138,7 +138,7 @@ const STYLE = `
   .notice { padding: 0.5rem 0.8rem; border-radius: 4px; background: #e3f9e5; }
   .notice.error { background: #ffe3e3; }
   .label-swatch { display: inline-block; width: 0.8rem; height: 0.8rem; margin-right: 0.4rem; border-radius: 2px; vertical-align: middle; }
-  form.journal-filters { display: flex; flex-wrap: wrap; gap: 0.6rem; align-items: end; margin-bottom: 1rem; }
+  form.journal-filters, form.clearance-search { display: flex; flex-wrap: wrap; gap: 0.6rem; align-items: end; margin-bottom: 1rem; }
   table.journal { font-size: 0.9rem; }
   table.journal td { word-break: break-word; }
   .portion { border: 1px solid #e4e7eb; border-radius: 4px; padding: 0.8rem 1rem; display: grid; gap: 0.6rem; justify-items: start; }
@@ -320,13 +320,16 @@ function renderMarking(marking: Marking | null): string {
   return `<span class="marking">${swatch}${escapeHtml(marking.text)}</span>`;
 }
 
-// One form per entry: the person and the policy are fixed, the terms and
-// the validity period are edited, among the choices the SPIF offers.
+// One form per entry, of the entries whose person's name or e-mail address
+// holds the text searched, if any: the person and the policy are fixed, the
+// terms and the validity period are edited, among the choices the SPIF
+// offers.
 export function renderClearancesPage(
   user: UserIdentity,
   entries: ClearanceEntry[],
   choices: ReadonlyMap<string, ClearanceChoices>,
   notice: PageNotice,
+  search: string,
 ): string {
   const rows = entries
     .map((entry) => {
@@ -346,10 +349,13 @@ export function renderClearancesPage(
             `<label><input type="checkbox" name="category" value="${escapeHtml(choice.name)}"${entry.categories.includes(choice.name) ? ' checked' : ''}> ${escapeHtml(choice.marking)}</label>`,
         )
         .join('<br>');
+      const subject = entry.subject === null ? '<em>Waiting for the first sign-in</em>' : escapeHtml(entry.subject);
       return `<tr>
   <td>${escapeHtml(entry.name)}<br><small>${escapeHtml(entry.email)}</small></td>
+  <td>${subject}<br><small>${escapeHtml(entry.issuer)}</small></td>
   <td>${escapeHtml(entry.nationality ?? '')}</td>
   <td>${escapeHtml(entry.policy)}</td>
+  <td>${escapeHtml(CLEARANCE_SOURCE_WORDING[entry.source])}</td>
   <td>
     <form class="clearance" method="post" action="/admin/clearances" aria-label="Clearance of ${escapeHtml(entry.email)}">
       <input type="hidden" name="entry" value="${escapeHtml(entry.id)}">
@@ -369,17 +375,26 @@ export function renderClearancesPage(
     notice.saved === null ? '' : `<p class="notice" role="status">Clearance of ${escapeHtml(notice.saved)} saved.</p>`,
     notice.error === null ? '' : `<p class="notice error" role="alert">${escapeHtml(notice.error)}</p>`,
   ].join('');
+  const table =
+    entries.length === 0
+      ? `<p>${search === '' ? 'The directory holds no clearance.' : 'No clearance matches the search.'}</p>`
+      : `<table>
+    <thead><tr><th>Person</th><th>Identity</th><th>Nationality</th><th>Policy</th><th>Source</th><th>Clearance</th></tr></thead>
+    <tbody>${rows}</tbody>
+  </table>`;
   return page(
     'Clearances',
     `${renderHeader(user)}
 <main>
   <h2>Clearances</h2>
   <p>A change applies at once: OpenTDF reads it at the next key request, a change that lets someone read less ends their editing sessions on the documents it no longer lets them open, and their labelling panel forgets within seconds the portions it no longer lets them read. A clearance is valid from the start of its first day to the end of its last day, UTC.</p>
+  <p>Each person is known by the issuer of their identity and the subject it names them by. A clearance granted before the person's first sign-in waits under their issuer and e-mail address, and is attached to their subject at that sign-in.</p>
   ${messages}
-  <table>
-    <thead><tr><th>Person</th><th>Nationality</th><th>Policy</th><th>Clearance</th></tr></thead>
-    <tbody>${rows}</tbody>
-  </table>
+  <form class="clearance-search" role="search" method="get" action="/admin/clearances" aria-label="Search the clearances">
+    <label>Name or e-mail address <input type="search" name="search" value="${escapeHtml(search)}"></label>
+    <button type="submit">Search</button>
+  </form>
+  ${table}
 </main>`,
   );
 }
