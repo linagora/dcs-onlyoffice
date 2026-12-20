@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import type { Clearance, DirectoryEntry, SubjectIdentifier } from '../src/directory/clearance.ts';
-import type { ClearanceStore } from '../src/directory/store.ts';
+import type { Attachment, ClearanceStore } from '../src/directory/store.ts';
 
 // Stands for PostgreSQL: remembers what the service adds, and finds it again.
 export class MemoryClearanceStore implements ClearanceStore {
@@ -39,6 +39,24 @@ export class MemoryClearanceStore implements ClearanceStore {
 
   async entry(id: string): Promise<DirectoryEntry | null> {
     return this.#entries.find((entry) => entry.id === id) ?? null;
+  }
+
+  async pendingOf(issuer: string, email: string): Promise<DirectoryEntry[]> {
+    return this.#entries.filter((entry) => entry.issuer === issuer && entry.subject === null && entry.email === email);
+  }
+
+  async attach(person: SubjectIdentifier, email: string): Promise<Attachment> {
+    const attachment: Attachment = { attached: [], alreadyHeld: [] };
+    for (const pending of await this.pendingOf(person.issuer, email)) {
+      if ((await this.clearanceOf(person, pending.policy)) !== null) {
+        attachment.alreadyHeld.push(pending);
+        continue;
+      }
+      const attached = { ...pending, subject: person.subject };
+      this.#entries[this.#entries.indexOf(pending)] = attached;
+      attachment.attached.push(attached);
+    }
+    return attachment;
   }
 
   async list(): Promise<DirectoryEntry[]> {

@@ -28,11 +28,24 @@ export interface ClearanceStore {
   clearanceOf(person: SubjectIdentifier, policy: string): Promise<DirectoryEntry | null>;
   // The entry the directory gives this identifier, if it holds it.
   entry(id: string): Promise<DirectoryEntry | null>;
+  // The pending entries of a person, by issuer and lower-case e-mail address.
+  pendingOf(issuer: string, email: string): Promise<DirectoryEntry[]>;
+  // Attaches a person's pending entries to their subject, each under a policy
+  // they hold no entry under yet; those under a policy they do hold one under
+  // keep waiting.
+  attach(person: SubjectIdentifier, email: string): Promise<Attachment>;
   list(): Promise<DirectoryEntry[]>;
   // Replaces the terms, the validity period and the source of an entry, by
   // its identifier; false when the directory no longer holds it.
   update(entry: DirectoryEntry): Promise<boolean>;
   close(): Promise<void>;
+}
+
+// The entries an attachment attached, as they now are, and those it left
+// waiting because their person already holds an entry under their policy.
+export interface Attachment {
+  attached: DirectoryEntry[];
+  alreadyHeld: DirectoryEntry[];
 }
 
 export interface DatabaseSettings {
@@ -110,7 +123,20 @@ const SELECT_BY_SUBJECT = `SELECT ${COLUMNS} FROM directory.clearances WHERE iss
 
 const SELECT_BY_ID = `SELECT ${COLUMNS} FROM directory.clearances WHERE id = $1`;
 
+const SELECT_PENDING = `SELECT ${COLUMNS} FROM directory.clearances WHERE issuer = $1 AND email = $2 AND subject IS NULL ${ORDER}`;
+
 const SELECT_ALL = `SELECT ${COLUMNS} FROM directory.clearances ${ORDER}`;
+
+// A pending entry under a policy its person holds an entry under keeps
+// waiting.
+const ATTACH = `
+UPDATE directory.clearances AS pending
+SET subject = $3
+WHERE pending.issuer = $1 AND pending.email = $2 AND pending.subject IS NULL
+  AND NOT EXISTS (
+    SELECT FROM directory.clearances AS held
+    WHERE held.issuer = $1 AND held.subject = $3 AND held.policy = pending.policy)
+RETURNING ${COLUMNS}`;
 
 const UPDATE_TERMS = `
 UPDATE directory.clearances
@@ -182,6 +208,19 @@ export class PostgresClearanceStore implements ClearanceStore {
 
   async entry(id: string): Promise<DirectoryEntry | null> {
     return ID_PATTERN.test(id) ? this.#one(SELECT_BY_ID, [id]) : null;
+  }
+
+  async pendingOf(issuer: string, email: string): Promise<DirectoryEntry[]> {
+    return this.#all(SELECT_PENDING, [issuer, email]);
+  }
+
+  async attach(person: SubjectIdentifier, email: string): Promise<Attachment> {
+    return this.#transaction(async (client) => {
+      const attached = await client.query(ATTACH, [person.issuer, email, person.subject]);
+      const waiting = await client.query(SELECT_PENDING, [person.issuer, email]);
+      const rows = (result: pg.QueryResult): unknown[] => result.rows;
+      return { attached: rows(attached).map(entryOfRow), alreadyHeld: rows(waiting).map(entryOfRow) };
+    });
   }
 
   async list(): Promise<DirectoryEntry[]> {

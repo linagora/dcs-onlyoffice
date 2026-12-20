@@ -380,6 +380,126 @@ describe('administrators of the group a deployment names', () => {
   });
 });
 
+// A clearance granted before the person's first sign-in waits under their
+// issuer and e-mail address; the portal asks for it to be attached to their
+// subject at each sign-in, with what the ID token says of the address.
+describe('pending clearances', () => {
+  const SECRET = 'fictional-administration-secret';
+  const admin = { authorization: `Bearer ${SECRET}` };
+  const NORTH = 'https://idp.north.fictional.test/';
+  const period = { validFrom: '2026-01-01T00:00:00Z', validUntil: '2036-01-01T00:00:00Z' };
+  const servers: FastifyInstance[] = [];
+  after(async () => {
+    await Promise.all(servers.map((server) => server.close()));
+  });
+
+  // A directory where Alice holds her clearance, attached, and where Dan's
+  // waits under the deployment's issuer, beside a namesake's under another
+  // issuer; Alice's new address has one waiting too.
+  async function directory(): Promise<FastifyInstance> {
+    const folder = await seedFolder([
+      { ...period, issuer: DEMO_ISSUER, subject: ALICE.id, email: ALICE.email, name: ALICE.name, nationality: 'FRA', policy: 'DEMO-FR', classification: 'DIFFUSION RESTREINTE', categories: [] },
+      { ...period, email: 'alice.new@dcs.test', name: ALICE.name, nationality: 'FRA', policy: 'DEMO-FR', classification: 'NON PROTEGE', categories: [] },
+      { ...period, email: DAN.email, name: DAN.name, nationality: 'FRA', policy: 'DEMO-FR', classification: 'DIFFUSION RESTREINTE', categories: ['Releasable To:NATO'] },
+      { ...period, issuer: NORTH, email: DAN.email, name: 'Dan of the North', nationality: 'FRA', policy: 'DEMO-FR', classification: 'NON PROTEGE', categories: [] },
+    ]);
+    const server = await policyServer({
+      spifDirectory: DEMO_SPIFS,
+      clearanceDirectory: { store: new MemoryClearanceStore(), seedFolder: folder, issuer: DEMO_ISSUER },
+      directoryAdministrationSecret: SECRET,
+      now: (): Date => new Date('2026-09-26T12:00:00Z'),
+    });
+    servers.push(server);
+    return server;
+  }
+
+  interface SignIn {
+    issuer: string;
+    subject: string;
+    email: string;
+    emailVerified: boolean | null;
+  }
+
+  async function attachment(server: FastifyInstance, signIn: SignIn, headers: Record<string, string> = admin): Promise<{ statusCode: number; body: unknown }> {
+    const response = await server.inject({ method: 'POST', url: '/directory/attachments', headers, payload: signIn });
+    return { statusCode: response.statusCode, body: response.json() };
+  }
+
+  // The e-mail addresses and subjects of the entries an attachment names.
+  function named(body: unknown, list: 'attached' | 'refused'): unknown[] {
+    const entries: unknown = typeof body === 'object' && body !== null && list in body ? (body as Record<string, unknown>)[list] : null; // SAFETY: object checked
+    assert.ok(Array.isArray(entries), `expected the ${list} entries`);
+    return entries.map((entry: unknown) => {
+      const clearance: unknown = list === 'refused' && typeof entry === 'object' && entry !== null && 'clearance' in entry ? entry.clearance : entry;
+      const reason = list === 'refused' && typeof entry === 'object' && entry !== null && 'reason' in entry ? entry.reason : undefined;
+      assert.ok(typeof clearance === 'object' && clearance !== null && 'email' in clearance && 'issuer' in clearance && 'subject' in clearance, 'expected an entry');
+      return reason === undefined ? [clearance.issuer, clearance.email, clearance.subject] : [clearance.issuer, clearance.email, clearance.subject, reason];
+    });
+  }
+
+  it("attaches the person's pending clearance to their subject at sign-in, which then applies to them", async () => {
+    const server = await directory();
+    assert.deepEqual(await allowedCodes(server, relayHeaders(DAN)), []);
+
+    const { statusCode, body } = await attachment(server, { issuer: DEMO_ISSUER, subject: DAN.id, email: DAN.email, emailVerified: null });
+
+    assert.equal(statusCode, 200);
+    assert.deepEqual(named(body, 'attached'), [[DEMO_ISSUER, DAN.email, DAN.id]]);
+    assert.deepEqual(named(body, 'refused'), []);
+    assert.deepEqual(await allowedCodes(server, relayHeaders(DAN)), ['DEMO-FR:1', 'DEMO-FR:2', 'DEMO-FR:2/2.1']);
+    // Another issuer's namesake keeps waiting.
+    assert.deepEqual(await allowedCodes(server, relayHeaders(DAN, NORTH)), []);
+  });
+
+  it('finds the pending clearance whatever the case of the e-mail address, and attaches it once', async () => {
+    const server = await directory();
+
+    const first = await attachment(server, { issuer: DEMO_ISSUER, subject: DAN.id, email: 'Dan.Moreau@DCS.test', emailVerified: true });
+    const again = await attachment(server, { issuer: DEMO_ISSUER, subject: DAN.id, email: DAN.email, emailVerified: true });
+
+    assert.deepEqual(named(first.body, 'attached'), [[DEMO_ISSUER, DAN.email, DAN.id]]);
+    assert.deepEqual([named(again.body, 'attached'), named(again.body, 'refused')], [[], []]);
+  });
+
+  it('attaches nothing to a subject of another issuer that gives the same address', async () => {
+    const server = await directory();
+
+    const { body } = await attachment(server, { issuer: 'https://idp.south.fictional.test/', subject: DAN.id, email: DAN.email, emailVerified: true });
+
+    assert.deepEqual([named(body, 'attached'), named(body, 'refused')], [[], []]);
+    assert.deepEqual(await allowedCodes(server, relayHeaders(DAN)), []);
+  });
+
+  it('refuses to attach when the identity provider says it has not verified the address, and the clearance keeps waiting', async () => {
+    const server = await directory();
+
+    const refused = await attachment(server, { issuer: DEMO_ISSUER, subject: DAN.id, email: DAN.email, emailVerified: false });
+    const verified = await attachment(server, { issuer: DEMO_ISSUER, subject: DAN.id, email: DAN.email, emailVerified: true });
+
+    assert.deepEqual([named(refused.body, 'attached'), named(refused.body, 'refused')], [[], [[DEMO_ISSUER, DAN.email, null, 'email-not-verified']]]);
+    assert.deepEqual(named(verified.body, 'attached'), [[DEMO_ISSUER, DAN.email, DAN.id]]);
+  });
+
+  it('refuses to attach a clearance under a policy the person already holds one under, which alone applies', async () => {
+    const server = await directory();
+
+    const { body } = await attachment(server, { issuer: DEMO_ISSUER, subject: ALICE.id, email: 'alice.new@dcs.test', emailVerified: true });
+
+    assert.deepEqual([named(body, 'attached'), named(body, 'refused')], [[], [[DEMO_ISSUER, 'alice.new@dcs.test', null, 'already-held']]]);
+    assert.deepEqual(await allowedCodes(server, relayHeaders({ ...ALICE, email: 'alice.new@dcs.test' })), ['DEMO-FR:1', 'DEMO-FR:2']);
+  });
+
+  it('keeps attachments to the portal, which holds the secret, and refuses a malformed request', async () => {
+    const server = await directory();
+    const signIn = { issuer: DEMO_ISSUER, subject: DAN.id, email: DAN.email, emailVerified: null };
+
+    assert.equal((await attachment(server, signIn, asClient)).statusCode, 403);
+    assert.equal((await attachment(server, signIn, {})).statusCode, 401);
+    assert.equal((await attachment(server, { ...signIn, subject: '' })).statusCode, 400);
+    assert.deepEqual(await allowedCodes(server, relayHeaders(DAN)), []);
+  });
+});
+
 describe('clearance directory administration', () => {
   let server: FastifyInstance;
   const SECRET = 'fictional-administration-secret';

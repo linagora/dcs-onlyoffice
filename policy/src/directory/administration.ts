@@ -3,7 +3,16 @@ import { holdsSecret } from '../bearer.ts';
 import { callerEmail } from '../caller.ts';
 import { isStringList } from '../guards.ts';
 import type { SecurityPolicy } from '../spif/model.ts';
-import { type ClearanceTermsRequest, checkClearance, clearanceHolder, clearanceView } from './clearance.ts';
+import {
+  type ClearanceTermsRequest,
+  checkClearance,
+  clearanceHolder,
+  clearanceView,
+  type DirectoryEntry,
+  normalizedEmail,
+  type SubjectIdentifier,
+} from './clearance.ts';
+import { fieldOf } from './record.ts';
 import type { ClearanceStore } from './store.ts';
 
 // The directory's administration, which only the portal may call: every
@@ -22,6 +31,17 @@ interface TermsUpdate extends ClearanceTermsRequest {
   validFrom: Date;
   validUntil: Date;
 }
+
+// A sign-in at the portal, as its ID token gave it: whether the provider
+// verified the e-mail address is null when the token does not say.
+interface SignIn {
+  person: SubjectIdentifier;
+  email: string;
+  emailVerified: boolean | null;
+}
+
+// Why a pending entry stays pending at a sign-in.
+type AttachmentRefusal = 'email-not-verified' | 'already-held';
 
 export function registerDirectoryAdministration(app: FastifyInstance, administration: DirectoryAdministration | null, policies: SecurityPolicy[]): void {
   app.register(
@@ -74,6 +94,29 @@ export function registerDirectoryAdministration(app: FastifyInstance, administra
         request.log.info({ by: callerEmail(request), ...change }, 'Clearance changed');
         return change;
       });
+
+      // Attaches to the subject of a person who signs in the entries granted
+      // to their issuer and e-mail address before their first sign-in, and
+      // answers with those it attached and those it left waiting, which the
+      // portal journals. The issuer vouches for the address: one whose
+      // provider says it has not verified it attaches nothing (ADR 0019).
+      directory.post('/attachments', async (request, reply) => {
+        const { store } = requireAdministration(administration);
+        const signIn = readSignIn(request.body);
+        if (signIn === null) {
+          return reply.code(400).send({ error: 'Expected { issuer, subject, email, emailVerified: true | false | null }' });
+        }
+        const refused = (entries: DirectoryEntry[], reason: AttachmentRefusal) => entries.map((entry) => ({ clearance: clearanceView(entry), reason }));
+        if (signIn.emailVerified === false) {
+          return { attached: [], refused: refused(await store.pendingOf(signIn.person.issuer, signIn.email), 'email-not-verified') };
+        }
+        const { attached, alreadyHeld } = await store.attach(signIn.person, signIn.email);
+        const answer = { attached: attached.map(clearanceView), refused: refused(alreadyHeld, 'already-held') };
+        if (attached.length > 0 || alreadyHeld.length > 0) {
+          request.log.info({ ...signIn.person, ...answer }, 'Pending clearances attached');
+        }
+        return answer;
+      });
     },
     { prefix: '/directory' },
   );
@@ -85,6 +128,25 @@ function requireAdministration(administration: DirectoryAdministration | null): 
     throw new Error('The clearance directory is not administered by this service');
   }
   return administration;
+}
+
+function readSignIn(body: unknown): SignIn | null {
+  const issuer = fieldOf(body, 'issuer');
+  const subject = fieldOf(body, 'subject');
+  const email = fieldOf(body, 'email');
+  const emailVerified = fieldOf(body, 'emailVerified');
+  if (
+    typeof issuer !== 'string' ||
+    issuer === '' ||
+    typeof subject !== 'string' ||
+    subject === '' ||
+    typeof email !== 'string' ||
+    email === '' ||
+    (emailVerified !== null && typeof emailVerified !== 'boolean')
+  ) {
+    return null;
+  }
+  return { person: { issuer, subject }, email: normalizedEmail(email), emailVerified };
 }
 
 function readTermsUpdate(body: unknown): TermsUpdate | null {

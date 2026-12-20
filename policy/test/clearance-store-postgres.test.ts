@@ -103,7 +103,7 @@ describe("the clearance directory's PostgreSQL store", () => {
     await store.close();
   });
 
-  it('keeps the entries of a directory that knew people by e-mail address alone, pending under the deployment issuer', async () => {
+  it('keeps the entries of a directory that knew people by e-mail address alone, pending under the deployment issuer, until each attaches', async () => {
     await database.query(database.directory, TABLE_BEFORE_ISSUERS);
     for (const { email, name, nationality, policy, classification } of [ALICE, BOB]) {
       await database.query(
@@ -115,6 +115,7 @@ describe("the clearance directory's PostgreSQL store", () => {
 
     await store.prepare(ISSUER);
     const migrated = await store.list();
+    const attachment = await store.attach({ issuer: ISSUER, subject: 'alice' }, ALICE.email);
     await store.prepare(ISSUER);
 
     assert.deepEqual(migrated.map(holderOf), [
@@ -122,19 +123,26 @@ describe("the clearance directory's PostgreSQL store", () => {
       [ISSUER, null, BOB.email, 'seed'],
     ]);
     assert.equal(new Set(migrated.map((entry) => entry.id)).size, 2, 'each entry has an identifier of its own');
+    assert.deepEqual(attachment.attached.map(holderOf), [[ISSUER, 'alice', ALICE.email, 'seed']]);
+    assert.equal((await store.clearanceOf({ issuer: ISSUER, subject: 'alice' }, 'DEMO-FR'))?.classification, 'DIFFUSION RESTREINTE');
     // Started again, the store changes nothing.
-    assert.deepEqual(await store.list(), migrated);
+    assert.deepEqual(
+      (await store.list()).map((entry) => [entry.id, entry.subject]),
+      migrated.map((entry) => [entry.id, entry.email === ALICE.email ? 'alice' : null]),
+    );
   });
 
-  it('adds a seed entry once, whether it still waits or names its subject', async () => {
+  it('adds a seed entry once, whether it still waits or has been attached since', async () => {
     await store.prepare(ISSUER);
 
     const added = [await store.addMissing([ALICE, BOB]), await store.addMissing([ALICE])];
+    await store.attach({ issuer: ISSUER, subject: 'alice' }, ALICE.email);
+    added.push(await store.addMissing([ALICE, { ...ALICE, subject: 'alice' }]));
     added.push(await store.addMissing([{ ...ALICE, issuer: OTHER_ISSUER }]));
     // Bob's entry waits for his sign-in: one that names his subject is his.
     added.push(await store.addMissing([{ ...BOB, subject: 'bob' }]));
 
-    assert.deepEqual(added, [2, 0, 1, 0]);
+    assert.deepEqual(added, [2, 0, 0, 1, 0]);
   });
 
   it("keeps the entry of another person whom the issuer gives an attached person's address", async () => {
@@ -146,6 +154,18 @@ describe("the clearance directory's PostgreSQL store", () => {
     assert.equal(added, 1);
     assert.equal((await store.clearanceOf({ issuer: ISSUER, subject: 'alice' }, 'DEMO-FR'))?.classification, 'DIFFUSION RESTREINTE');
     assert.equal((await store.clearanceOf({ issuer: ISSUER, subject: 'alice-2' }, 'DEMO-FR'))?.classification, 'NON PROTEGE');
+  });
+
+  it('attaches pending entries to a subject, leaving waiting those under a policy the person holds one under', async () => {
+    await store.prepare(ISSUER);
+    await store.addMissing([{ ...ALICE, subject: 'alice' }, { ...ALICE, email: 'alice.new@dcs.test', classification: 'NON PROTEGE', categories: [] }, BOB]);
+
+    const refused = await store.attach({ issuer: ISSUER, subject: 'alice' }, 'alice.new@dcs.test');
+    const elsewhere = await store.attach({ issuer: OTHER_ISSUER, subject: 'bob' }, BOB.email);
+
+    assert.deepEqual([refused.attached, refused.alreadyHeld.map(holderOf)], [[], [[ISSUER, null, 'alice.new@dcs.test', 'seed']]]);
+    assert.deepEqual([elsewhere.attached, elsewhere.alreadyHeld], [[], []]);
+    assert.deepEqual((await store.pendingOf(ISSUER, BOB.email)).map(holderOf), [[ISSUER, null, BOB.email, 'seed']]);
   });
 
   it('finds an entry by issuer and subject, and by identifier', async () => {
