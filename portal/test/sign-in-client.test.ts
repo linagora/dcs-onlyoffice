@@ -266,6 +266,78 @@ describe("The portal's sign-in client", () => {
     });
   });
 
+  it('still finishes a sign-in in its browser after another one was refused its return', async () => {
+    const provider = await FakeProvider.forClient(CLIENT_ID);
+    provider.claims = STANDARD_CLAIMS;
+
+    await withSignInRoutes(provider, async (app) => {
+      const login = await app.inject({ method: 'GET', url: '/auth/login' });
+      const otherLogin = await app.inject({ method: 'GET', url: '/auth/login' });
+      const callback = provider.authorize(new URL(String(login.headers.location)));
+      const url = `${callback.pathname}${callback.search}`;
+      const [[name = ''] = []] = Object.entries(cookiesOf(login));
+      const [otherValue = ''] = Object.values(cookiesOf(otherLogin));
+      for (const cookies of [{}, { [name]: otherValue }]) {
+        assert.equal((await app.inject({ method: 'GET', url, cookies })).statusCode, 400);
+      }
+
+      const answer = await app.inject({ method: 'GET', url, cookies: cookiesOf(login) });
+      const replay = await app.inject({ method: 'GET', url, cookies: cookiesOf(login) });
+
+      assert.equal(answer.statusCode, 303);
+      assert.notEqual(cookiesOf(answer)[SESSION_COOKIE], undefined);
+      assert.equal(replay.statusCode, 400, 'a sign-in finishes once');
+    });
+  });
+
+  it('removes the cookie of a sign-in it no longer knows, as after a restart', async () => {
+    const provider = await FakeProvider.forClient(CLIENT_ID);
+    provider.claims = STANDARD_CLAIMS;
+    let cookies: Record<string, string> = {};
+    let url = '';
+    await withSignInRoutes(provider, async (app) => {
+      const login = await app.inject({ method: 'GET', url: '/auth/login' });
+      const callback = provider.authorize(new URL(String(login.headers.location)));
+      cookies = cookiesOf(login);
+      url = `${callback.pathname}${callback.search}`;
+    });
+
+    await withSignInRoutes(provider, async (app) => {
+      const answer = await app.inject({ method: 'GET', url, cookies });
+
+      assert.equal(answer.statusCode, 400);
+      assert.deepEqual(
+        answer.cookies.map(({ name, value, expires }) => [name, value, expires?.getTime()]),
+        Object.keys(cookies).map((name) => [name, '', 0]),
+      );
+    });
+  });
+
+  it('refuses a state that it cannot have drawn, whatever cookie comes with it', async () => {
+    await withSignInRoutes(await FakeProvider.forClient(CLIENT_ID), async (app) => {
+      for (const query of ['state=a%20b', 'state=%C3%A9', 'state=a&state=b', '']) {
+        const answer = await app.inject({ method: 'GET', url: `/auth/callback?code=fictional&${query}`, headers: { cookie: '__Host-dcs_sign_in_a b=x; __Host-dcs_sign_in_\u00e9=x; __Host-dcs_sign_in_a,b=x' } });
+
+        assert.equal(answer.statusCode, 400, query);
+        assert.match(answer.body, /Sign-in expired/);
+        assert.deepEqual(answer.cookies, []);
+      }
+    });
+  });
+
+  it('finishes no sign-in after the ten minutes in which it awaits the person', (context) => {
+    context.mock.timers.enable({ apis: ['Date'] });
+    const sessions = new SessionStore(60_000);
+    for (const state of ['in-time', 'late']) {
+      sessions.savePendingSignIn({ checks: { state, nonce: 'fictional-nonce', codeVerifier: 'fictional-verifier' }, browser: 'fictional-browser', returnTo: '/' });
+    }
+
+    context.mock.timers.tick(10 * 60 * 1000 - 1);
+    assert.notEqual(sessions.takePendingSignIn('in-time', 'fictional-browser'), null);
+    context.mock.timers.tick(1);
+    assert.equal(sessions.takePendingSignIn('late', 'fictional-browser'), null);
+  });
+
   it('refuses the return of a sign-in from a browser that started none', async () => {
     const provider = await FakeProvider.forClient(CLIENT_ID);
     provider.claims = STANDARD_CLAIMS;

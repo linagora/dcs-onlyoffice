@@ -2,7 +2,7 @@ import { randomBytes } from 'node:crypto';
 import type { FastifyBaseLogger, FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import { acceptsPage, sendMessagePage } from '../pages.ts';
 import type { OidcClient, SignInResult } from './oidc.ts';
-import { PENDING_SIGN_IN_LIFETIME_MS, type Session, type SessionStore } from './sessions.ts';
+import { PENDING_SIGN_IN_LIFETIME_MS, type PendingSignIn, type Session, type SessionStore } from './sessions.ts';
 
 declare module 'fastify' {
   interface FastifyRequest {
@@ -44,6 +44,10 @@ function signInCookie(state: string): string {
   return `__Host-dcs_sign_in_${state}`;
 }
 
+// The states the portal draws: 32 random bytes, in base64url. Anything else
+// that a callback brings names no sign-in, and may not go in a cookie's name.
+const STATE = /^[A-Za-z0-9_-]{43}$/;
+
 // The public keys of the portal's own keys: a provider that registers the
 // portal by its key set reads them there (jwks_uri).
 export const KEY_SET_PATH = '/.well-known/jwks.json';
@@ -80,9 +84,15 @@ export function registerAuth(app: FastifyInstance, deps: AuthDependencies): Fast
 
   app.get<{ Querystring: CallbackQuery }>('/auth/callback', async (request, reply) => {
     const { state } = request.query;
-    const pending = state === undefined ? null : deps.sessions.takePendingSignIn(state, request.cookies[signInCookie(state)]);
-    if (pending !== null) {
-      reply.clearCookie(signInCookie(pending.checks.state), COOKIE_OPTIONS);
+    let pending: PendingSignIn | null = null;
+    if (typeof state === 'string' && STATE.test(state)) {
+      const browser = request.cookies[signInCookie(state)];
+      if (browser !== undefined) {
+        pending = deps.sessions.takePendingSignIn(state, browser);
+        // The cookie goes with its sign-in, even one that the portal no
+        // longer knows, as after a restart.
+        reply.clearCookie(signInCookie(state), COOKIE_OPTIONS);
+      }
     }
     if (request.query.error !== undefined) {
       return sendMessagePage(reply, 403, 'Sign-in refused', `The identity provider refused the sign-in (${request.query.error}).`);

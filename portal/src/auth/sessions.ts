@@ -107,13 +107,14 @@ export class SessionStore {
   // A pending sign-in is single use: taking it removes it. It is only for the
   // browser that started it: anyone could otherwise have someone else's browser
   // finish a sign-in of their own, and work under their identity unawares.
-  takePendingSignIn(state: string, browser: string | undefined): PendingSignIn | null {
+  // Another browser leaves it there, for the one that started it.
+  takePendingSignIn(state: string, browser: string): PendingSignIn | null {
     const pending = this.#pendingSignIns.get(state) ?? null;
-    this.#pendingSignIns.delete(state);
-    if (pending === null || pending.browser !== browser || pending.expiresAt <= Date.now()) {
+    if (pending === null || pending.browser !== browser) {
       return null;
     }
-    return pending;
+    this.#pendingSignIns.delete(state);
+    return pending.expiresAt <= Date.now() ? null : pending;
   }
 
   #dropExpiredPendingSignIns(): number {
