@@ -38,13 +38,16 @@ export interface Session {
   expiresAt: number;
 }
 
+// A sign-in that awaits the person's return from the provider, in the browser
+// that started it, which a cookie tells from any other.
 export interface PendingSignIn {
   checks: AuthorizationChecks;
+  browser: string;
   returnTo: string;
   expiresAt: number;
 }
 
-const PENDING_SIGN_IN_LIFETIME_MS = 10 * 60 * 1000;
+export const PENDING_SIGN_IN_LIFETIME_MS = 10 * 60 * 1000;
 
 // Sessions and their tokens stay in the portal's memory: the browser only gets
 // an opaque session id. A portal restart signs everyone out, which is fine for
@@ -101,11 +104,13 @@ export class SessionStore {
     return saved;
   }
 
-  // A pending sign-in is single use: taking it removes it.
-  takePendingSignIn(state: string): PendingSignIn | null {
+  // A pending sign-in is single use: taking it removes it. It is only for the
+  // browser that started it: anyone could otherwise have someone else's browser
+  // finish a sign-in of their own, and work under their identity unawares.
+  takePendingSignIn(state: string, browser: string | undefined): PendingSignIn | null {
     const pending = this.#pendingSignIns.get(state) ?? null;
     this.#pendingSignIns.delete(state);
-    if (pending === null || pending.expiresAt <= Date.now()) {
+    if (pending === null || pending.browser !== browser || pending.expiresAt <= Date.now()) {
       return null;
     }
     return pending;

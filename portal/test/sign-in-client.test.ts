@@ -9,10 +9,10 @@ import { promisify } from 'node:util';
 import type { PortalKeyLabels, PublicJwk, TokenSettings } from '@dcs/pkcs11';
 import { fictionalAuthority, softHsmConfiguration, softHsmModule } from '@dcs/pkcs11/testing';
 import { fastifyCookie } from '@fastify/cookie';
-import { fastify } from 'fastify';
+import { fastify, type FastifyInstance } from 'fastify';
 import { calculateJwkThumbprint, exportJWK, generateKeyPair, type JWK, jwtVerify } from 'jose';
 import { type ClaimNames, type ClientCredentials, OidcClient, type OidcSettings, type SignInResult, STANDARD_CLAIM_NAMES } from '../src/auth/oidc.ts';
-import { registerAuth } from '../src/auth/routes.ts';
+import { registerAuth, SESSION_COOKIE } from '../src/auth/routes.ts';
 import { SessionStore } from '../src/auth/sessions.ts';
 import { attachPendingClearances, type ClearanceAttachment } from '../src/clearance-attachment.ts';
 import type { JournalEntry } from '../src/journal.ts';
@@ -226,12 +226,102 @@ describe("The portal's sign-in client", () => {
       });
       const login = await app.inject({ method: 'GET', url: '/auth/login' });
       const callback = provider.authorize(new URL(String(login.headers.location)));
-      const answer = await app.inject({ method: 'GET', url: `${callback.pathname}${callback.search}` });
+      const answer = await app.inject({ method: 'GET', url: `${callback.pathname}${callback.search}`, cookies: cookiesOf(login) });
       return { statusCode: answer.statusCode, type: String(answer.headers['content-type']), body: answer.body, logLines };
     } finally {
       await app.close();
     }
   }
+
+  // The cookies an answer sets, as the browser sends them back.
+  function cookiesOf(answer: { cookies: { name: string; value: string }[] }): Record<string, string> {
+    return Object.fromEntries(answer.cookies.map(({ name, value }) => [name, value]));
+  }
+
+  // Runs the test against the portal's sign-in routes, at that provider.
+  async function withSignInRoutes(provider: FakeProvider, test: (app: FastifyInstance) => Promise<void>): Promise<void> {
+    const app = fastify();
+    try {
+      await app.register(fastifyCookie);
+      registerAuth(app, { oidc: clientFacing(provider), sessions: new SessionStore(60_000), portalPublicUrl: 'https://portail.fictional.test', onSignIn: null });
+      await test(app);
+    } finally {
+      await app.close();
+    }
+  }
+
+  it('finishes a sign-in only in the browser that started it', async () => {
+    const provider = await FakeProvider.forClient(CLIENT_ID);
+    provider.claims = STANDARD_CLAIMS;
+
+    await withSignInRoutes(provider, async (app) => {
+      const login = await app.inject({ method: 'GET', url: '/auth/login' });
+      const otherLogin = await app.inject({ method: 'GET', url: '/auth/login' });
+      const callback = provider.authorize(new URL(String(login.headers.location)));
+      const answer = await app.inject({ method: 'GET', url: `${callback.pathname}${callback.search}`, cookies: cookiesOf(otherLogin) });
+
+      assert.equal(answer.statusCode, 400);
+      assert.equal(cookiesOf(answer)[SESSION_COOKIE], undefined);
+      assert.equal(provider.tokenRequests.length, 0, 'the portal does not redeem the code');
+    });
+  });
+
+  it('refuses the return of a sign-in from a browser that started none', async () => {
+    const provider = await FakeProvider.forClient(CLIENT_ID);
+    provider.claims = STANDARD_CLAIMS;
+
+    await withSignInRoutes(provider, async (app) => {
+      const login = await app.inject({ method: 'GET', url: '/auth/login' });
+      const callback = provider.authorize(new URL(String(login.headers.location)));
+      const answer = await app.inject({ method: 'GET', url: `${callback.pathname}${callback.search}` });
+
+      assert.equal(answer.statusCode, 400);
+      assert.equal(cookiesOf(answer)[SESSION_COOKIE], undefined);
+    });
+  });
+
+  it('finishes sign-ins that the same browser started together, in several tabs', async () => {
+    const provider = await FakeProvider.forClient(CLIENT_ID);
+    provider.claims = STANDARD_CLAIMS;
+
+    await withSignInRoutes(provider, async (app) => {
+      const first = await app.inject({ method: 'GET', url: '/auth/login' });
+      const second = await app.inject({ method: 'GET', url: '/auth/login' });
+      const cookies = { ...cookiesOf(first), ...cookiesOf(second) };
+
+      for (const login of [first, second]) {
+        const callback = provider.authorize(new URL(String(login.headers.location)));
+        const answer = await app.inject({ method: 'GET', url: `${callback.pathname}${callback.search}`, cookies });
+        assert.equal(answer.statusCode, 303);
+        assert.notEqual(cookiesOf(answer)[SESSION_COOKIE], undefined);
+      }
+    });
+  });
+
+  it('ties a sign-in to its browser with a cookie that no script reads and no other host sets, which goes once the person returns', async () => {
+    const provider = await FakeProvider.forClient(CLIENT_ID);
+    provider.claims = STANDARD_CLAIMS;
+
+    await withSignInRoutes(provider, async (app) => {
+      for (const refusal of [null, 'access_denied']) {
+        const login = await app.inject({ method: 'GET', url: '/auth/login' });
+        const [{ name, value, ...attributes } = { name: '', value: '' }, ...others] = login.cookies;
+        assert.deepEqual(others, []);
+        assert.match(name, /^__Host-/);
+        assert.deepEqual(attributes, { path: '/', httpOnly: true, secure: true, sameSite: 'Lax', maxAge: 600 });
+
+        const callback = provider.authorize(new URL(String(login.headers.location)));
+        if (refusal !== null) {
+          callback.searchParams.set('error', refusal);
+        }
+        const answer = await app.inject({ method: 'GET', url: `${callback.pathname}${callback.search}`, cookies: { [name]: value } });
+        const cleared = answer.cookies.find((cookie) => cookie.name === name);
+        assert.equal(cleared?.value, '');
+        assert.equal(cleared?.secure, true, 'a browser ignores the removal of such a cookie otherwise');
+        assert.equal(cleared?.expires?.getTime(), 0);
+      }
+    });
+  });
 
   it('asks the person to sign in again when the ID token does not verify', async () => {
     const provider = await FakeProvider.forClient(CLIENT_ID);

@@ -1,7 +1,8 @@
+import { randomBytes } from 'node:crypto';
 import type { FastifyBaseLogger, FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import { acceptsPage, sendMessagePage } from '../pages.ts';
 import type { OidcClient, SignInResult } from './oidc.ts';
-import type { Session, SessionStore } from './sessions.ts';
+import { PENDING_SIGN_IN_LIFETIME_MS, type Session, type SessionStore } from './sessions.ts';
 
 declare module 'fastify' {
   interface FastifyRequest {
@@ -31,6 +32,16 @@ interface CallbackQuery {
 
 export const SESSION_COOKIE = 'dcs_session';
 
+// The cookie that tells the browser that starts the sign-in of that state from
+// any other, until the person returns from the provider: one for each, so that
+// sign-ins started together, in several tabs, can all finish. With the __Host-
+// prefix, no other host of the domain can set it. Lax, since the provider
+// sends the person back from another site.
+function signInCookie(state: string): string {
+  return `__Host-dcs_sign_in_${state}`;
+}
+const SIGN_IN_COOKIE_OPTIONS = { path: '/', httpOnly: true, secure: true, sameSite: 'lax' } as const;
+
 // The public keys of the portal's own keys: a provider that registers the
 // portal by its key set reads them there (jwks_uri).
 export const KEY_SET_PATH = '/.well-known/jwks.json';
@@ -58,17 +69,24 @@ export function registerAuth(app: FastifyInstance, deps: AuthDependencies): Fast
 
   app.get<{ Querystring: LoginQuery }>('/auth/login', async (request, reply) => {
     const authorization = await deps.oidc.startAuthorization();
-    deps.sessions.savePendingSignIn({ checks: authorization.checks, returnTo: safeReturnPath(request.query.returnTo) });
-    return reply.redirect(authorization.url.href, 303);
+    const browser = randomBytes(32).toString('base64url');
+    deps.sessions.savePendingSignIn({ checks: authorization.checks, browser, returnTo: safeReturnPath(request.query.returnTo) });
+    return reply
+      .setCookie(signInCookie(authorization.checks.state), browser, { ...SIGN_IN_COOKIE_OPTIONS, maxAge: PENDING_SIGN_IN_LIFETIME_MS / 1000 })
+      .redirect(authorization.url.href, 303);
   });
 
   app.get<{ Querystring: CallbackQuery }>('/auth/callback', async (request, reply) => {
+    const { state } = request.query;
+    const pending = state === undefined ? null : deps.sessions.takePendingSignIn(state, request.cookies[signInCookie(state)]);
+    if (pending !== null) {
+      reply.clearCookie(signInCookie(pending.checks.state), SIGN_IN_COOKIE_OPTIONS);
+    }
     if (request.query.error !== undefined) {
       return sendMessagePage(reply, 403, 'Sign-in refused', `The identity provider refused the sign-in (${request.query.error}).`);
     }
-    const pending = request.query.state === undefined ? null : deps.sessions.takePendingSignIn(request.query.state);
     if (pending === null) {
-      return sendMessagePage(reply, 400, 'Sign-in expired', 'This sign-in attempt has expired or was already used.');
+      return sendMessagePage(reply, 400, 'Sign-in expired', 'This sign-in attempt has expired, was already used, or started in another browser.');
     }
     let result: SignInResult;
     try {
