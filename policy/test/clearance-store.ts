@@ -59,8 +59,9 @@ export class MemoryClearanceStore implements ClearanceStore {
     return attachment;
   }
 
-  async list(): Promise<DirectoryEntry[]> {
-    return [...this.#entries];
+  async list(search: string | null): Promise<DirectoryEntry[]> {
+    const searched = search?.toLowerCase() ?? '';
+    return this.#entries.filter((entry) => entry.name.toLowerCase().includes(searched) || entry.email.includes(searched));
   }
 
   async update(entry: DirectoryEntry): Promise<boolean> {

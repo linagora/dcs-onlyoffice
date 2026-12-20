@@ -519,9 +519,11 @@ describe('clearance directory administration', () => {
     await server.close();
   });
 
-  // The entries the directory lists, each as a record.
-  async function listedEntries(): Promise<Record<string, unknown>[]> {
-    const response = await server.inject({ method: 'GET', url: '/directory/clearances', headers: admin });
+  // The entries the directory lists, of the people whose name or address
+  // holds the text searched when given, each as a record.
+  async function listedEntries(search: string | null = null): Promise<Record<string, unknown>[]> {
+    const url = search === null ? '/directory/clearances' : `/directory/clearances?search=${encodeURIComponent(search)}`;
+    const response = await server.inject({ method: 'GET', url, headers: admin });
     assert.equal(response.statusCode, 200);
     const body: unknown = response.json();
     const clearances: unknown[] = typeof body === 'object' && body !== null && 'clearances' in body && Array.isArray(body.clearances) ? body.clearances : [];
@@ -557,6 +559,18 @@ describe('clearance directory administration', () => {
       validUntil: '2036-01-01T00:00:00.000Z',
       source: 'seed',
     });
+  });
+
+  it('finds the entries of people by part of their name or e-mail address, whatever its case', async () => {
+    const found = async (search: string): Promise<unknown[]> => (await listedEntries(search)).map((entry) => entry.email);
+
+    assert.deepEqual(await found('walker'), [BOB.email]);
+    assert.deepEqual(await found('Chloe B'), [CHLOE.email]);
+    assert.deepEqual(await found('ALICE.MARTIN@'), [ALICE.email]);
+    assert.deepEqual(await found('@dcs.test'), [ALICE.email, BOB.email, CHLOE.email, ERIN.email]);
+    // Searched as written: no character stands for others.
+    assert.deepEqual(await found('%'), []);
+    assert.deepEqual(await found('_'), []);
   });
 
   it('offers what a clearance under a policy can hold, each choice as the directory writes it and as a marking words it', async () => {

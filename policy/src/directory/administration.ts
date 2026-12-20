@@ -56,8 +56,9 @@ export function registerDirectoryAdministration(app: FastifyInstance, administra
         return undefined;
       });
 
-      directory.get('/clearances', async () => {
-        const views = (await requireAdministration(administration).store.list()).map(clearanceView);
+      directory.get<{ Querystring: { search?: string } }>('/clearances', async (request) => {
+        const search = request.query.search?.trim() ?? '';
+        const views = (await requireAdministration(administration).store.list(search === '' ? null : search)).map(clearanceView);
         return {
           clearances: views.sort(
             (left, right) => left.email.localeCompare(right.email) || left.policy.localeCompare(right.policy) || left.issuer.localeCompare(right.issuer),

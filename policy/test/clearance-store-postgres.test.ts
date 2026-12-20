@@ -114,7 +114,7 @@ describe("the clearance directory's PostgreSQL store", () => {
     }
 
     await store.prepare(ISSUER);
-    const migrated = await store.list();
+    const migrated = await store.list(null);
     const attachment = await store.attach({ issuer: ISSUER, subject: 'alice' }, ALICE.email);
     await store.prepare(ISSUER);
 
@@ -127,7 +127,7 @@ describe("the clearance directory's PostgreSQL store", () => {
     assert.equal((await store.clearanceOf({ issuer: ISSUER, subject: 'alice' }, 'DEMO-FR'))?.classification, 'DIFFUSION RESTREINTE');
     // Started again, the store changes nothing.
     assert.deepEqual(
-      (await store.list()).map((entry) => [entry.id, entry.subject]),
+      (await store.list(null)).map((entry) => [entry.id, entry.subject]),
       migrated.map((entry) => [entry.id, entry.email === ALICE.email ? 'alice' : null]),
     );
   });
@@ -168,21 +168,24 @@ describe("the clearance directory's PostgreSQL store", () => {
     assert.deepEqual((await store.pendingOf(ISSUER, BOB.email)).map(holderOf), [[ISSUER, null, BOB.email, 'seed']]);
   });
 
-  it('finds an entry by issuer and subject, and by identifier', async () => {
+  it('finds an entry by issuer and subject, by identifier, and entries by part of a name or address as written', async () => {
     await store.prepare(ISSUER);
     await store.addMissing([{ ...ALICE, subject: 'alice' }, BOB]);
-    const [alice] = await store.list();
+    const [alice] = await store.list('alice');
 
     assert.equal(await store.clearanceOf({ issuer: OTHER_ISSUER, subject: 'alice' }, 'DEMO-FR'), null);
     assert.deepEqual(await store.clearanceOf({ issuer: ISSUER, subject: 'alice' }, 'DEMO-FR'), alice);
     assert.deepEqual(await store.entry(alice?.id ?? ''), alice);
     assert.equal(await store.entry('not-an-identifier'), null);
+    assert.deepEqual((await store.list('WALKER')).map((entry) => entry.email), [BOB.email]);
+    assert.deepEqual(await store.list('%'), []);
+    assert.deepEqual(await store.list('_'), []);
   });
 
   it('replaces the terms, the validity period and the source of an entry by its identifier', async () => {
     await store.prepare(ISSUER);
     await store.addMissing([BOB]);
-    const [bob] = await store.list();
+    const [bob] = await store.list(null);
     assert.ok(bob !== undefined);
     const changed: DirectoryEntry = { ...bob, classification: 'NON PROTEGE', categories: [], validUntil: new Date('2030-01-01T00:00:00Z'), source: 'administrator' };
 

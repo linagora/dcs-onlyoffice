@@ -34,7 +34,9 @@ export interface ClearanceStore {
   // they hold no entry under yet; those under a policy they do hold one under
   // keep waiting.
   attach(person: SubjectIdentifier, email: string): Promise<Attachment>;
-  list(): Promise<DirectoryEntry[]>;
+  // Every entry, or those whose person's name or e-mail address holds the
+  // text searched, whatever its case.
+  list(search: string | null): Promise<DirectoryEntry[]>;
   // Replaces the terms, the validity period and the source of an entry, by
   // its identifier; false when the directory no longer holds it.
   update(entry: DirectoryEntry): Promise<boolean>;
@@ -125,7 +127,12 @@ const SELECT_BY_ID = `SELECT ${COLUMNS} FROM directory.clearances WHERE id = $1`
 
 const SELECT_PENDING = `SELECT ${COLUMNS} FROM directory.clearances WHERE issuer = $1 AND email = $2 AND subject IS NULL ${ORDER}`;
 
-const SELECT_ALL = `SELECT ${COLUMNS} FROM directory.clearances ${ORDER}`;
+// The text searched holds no wildcard: the backslash, LIKE's escape
+// character, escapes any it has.
+const SELECT_LIST = `
+SELECT ${COLUMNS} FROM directory.clearances
+WHERE $1::text IS NULL OR name ILIKE $1 OR email ILIKE $1
+${ORDER}`;
 
 // A pending entry under a policy its person holds an entry under keeps
 // waiting.
@@ -223,8 +230,9 @@ export class PostgresClearanceStore implements ClearanceStore {
     });
   }
 
-  async list(): Promise<DirectoryEntry[]> {
-    return this.#all(SELECT_ALL, []);
+  async list(search: string | null): Promise<DirectoryEntry[]> {
+    const pattern = search === null ? null : `%${search.replace(/[\\%_]/g, (character) => `\\${character}`)}%`;
+    return this.#all(SELECT_LIST, [pattern]);
   }
 
   async update(entry: DirectoryEntry): Promise<boolean> {
