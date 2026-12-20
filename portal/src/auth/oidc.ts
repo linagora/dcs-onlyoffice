@@ -243,7 +243,7 @@ function clientAuthentication(credentials: ClientCredentials): ClientAuthenticat
     }
     case 'client_secret_jwt':
       return {
-        clientAuth: client.ClientSecretJwt(credentials.secret),
+        clientAuth: signedClientAssertion(secretJwtSigner(credentials.secret)),
         requestSigner: credentials.signsRequests ? secretJwtSigner(credentials.secret) : null,
         keySet: { keys: [] },
         decryptionKeys: [],

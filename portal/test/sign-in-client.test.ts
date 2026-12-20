@@ -498,7 +498,7 @@ describe("The portal's sign-in client", () => {
     assert.deepEqual(client.publishedKeySet(), { keys: [] });
   });
 
-  it('signs in with an assertion that the shared secret authenticates, and never sends the secret', async () => {
+  it('signs in with an assertion of its type that the shared secret authenticates, and never sends the secret', async () => {
     const provider = await FakeProvider.forClient(CLIENT_ID);
     provider.claims = STANDARD_CLAIMS;
     const client = clientFacing(provider, { credentials: { method: 'client_secret_jwt', secret: SHARED_SECRET, signsRequests: false } });
@@ -508,7 +508,14 @@ describe("The portal's sign-in client", () => {
     assert.deepEqual(user, ALICE);
     const [request] = provider.tokenRequests;
     assert.equal(request?.parameters.get('client_assertion_type'), ASSERTION_TYPE);
-    await jwtVerify(request?.parameters.get('client_assertion') ?? '', Buffer.from(SHARED_SECRET), { algorithms: ['HS256'], issuer: CLIENT_ID, subject: CLIENT_ID, audience: provider.issuer });
+    const { protectedHeader } = await jwtVerify(request?.parameters.get('client_assertion') ?? '', Buffer.from(SHARED_SECRET), {
+      algorithms: ['HS256'],
+      typ: 'client-authentication+jwt',
+      issuer: CLIENT_ID,
+      subject: CLIENT_ID,
+      audience: provider.issuer,
+    });
+    assert.deepEqual(protectedHeader, { alg: 'HS256', typ: 'client-authentication+jwt' });
     assert.equal(request?.parameters.get('client_secret'), null);
     assert.equal(request?.headers.authorization, undefined);
   });
