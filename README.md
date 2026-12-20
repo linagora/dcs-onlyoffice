@@ -418,7 +418,7 @@ Copyright © 2026 [LINAGORA](https://linagora.com).
 
 DCS ONLYOFFICE is free software, released under the [GNU Affero General Public License v3.0](LICENSE). If you run a modified version on a server, you must offer its source code to the users of that server.
 
-The text of the [format specification](docs/specification/protected-portions-in-ooxml.md) is the one exception: it is licensed under [Creative Commons Attribution 4.0 International](https://creativecommons.org/licenses/by/4.0/) (CC BY 4.0), as it states at its top, so that other implementations can build on it. The code that implements it stays under the AGPL.
+The texts of the format specifications, of [protected portions](docs/specification/protected-portions-in-ooxml.md) and of [mission profiles](docs/specification/mission-profiles.md) with its schema, are the exceptions: they are licensed under [Creative Commons Attribution 4.0 International](https://creativecommons.org/licenses/by/4.0/) (CC BY 4.0), as each states at its top, so that other implementations can build on them. The code that implements them stays under the AGPL.
 
 ## Acknowledgements
 

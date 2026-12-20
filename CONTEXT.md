@@ -186,6 +186,36 @@ _Avoid_: legacy portion, clear portion
 All or part of the text of a protected portion whose label is more restrictive than the base label, found in the unprotected content of the portion's own document, in a paragraph of a text document or across the cells of one row of a workbook's sheet, where it is stored in clear for anyone who may open the document.
 _Avoid_: leak, leaked text, duplicate, unencrypted portion
 
+### Missions
+
+**Mission**:
+What an organisation undertakes, nationally or with partners, from a start to an end, with its participants: a value of the context category of the national security policy, whose rules its mission profile gives.
+_Avoid_: operation (for the concept), project, campaign
+
+**Mission profile**:
+The signed XML document that holds everything that grounds trust for one mission: the security policies it relies on, by OID, version and digest, the identity issuers whose tokens it accepts, with their claims, its security officers, participants, label syntax, algorithms, key access mode, journal rules, authentication levels and its own label. A version only grows; a closed one ends the mission.
+_Avoid_: mission settings, mission configuration
+
+**Mission authority**:
+Who signs a mission's profile, first, through PKCS#11.
+_Avoid_: mission owner, profile signer
+
+**Endorsement**:
+The second signature of a mission profile, over the profile and the mission authority's signature, by the endorsing authority, so that no mission brings a trust anchor, a KAS or an algorithm it has not reviewed.
+_Avoid_: countersignature, approval
+
+**Endorsing authority**:
+The national authority that accredits the system, and endorses each mission profile, through PKCS#11.
+_Avoid_: accreditor (for the signer), countersigner
+
+**Participant**:
+A nation or organisation that takes part in a mission, with its entry and exit dates, the trust anchors and certificate status sources of its PKI, the identity issuer that vouches for its people, and its key access groups.
+_Avoid_: member, partner (for one participant)
+
+**Security officer**:
+A person a mission profile names, by issuer and subject, who manages the mission's context value in clearances, within the profile's participants and dates.
+_Avoid_: mission administrator, security manager
+
 ### People and access
 
 **Clearance**:

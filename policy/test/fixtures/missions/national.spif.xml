@@ -1,0 +1,51 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- A fictional national security policy, modelled on NATO's in ADatP-4774:
+     its missions are values of a permissive context category, beside the
+     national context, and a permissive category names the nations a
+     document may be released to. -->
+<spif:SPIF xmlns:spif="http://www.xmlspif.org/spif"
+    schemaVersion="2.1" version="3" creationDate="20261215120000Z"
+    originatorDN="CN=Fictional National Policy Authority,O=Fictional Nation,C=XX"
+    keyIdentifier="00"
+    privilegeId="1.3.26.0.4774.5.24.1" rbacId="1.3.26.0.4774.5.24.1">
+  <spif:securityPolicyId name="DEMO-NATION" id="2.25.143208112468129358745121396417640823221"/>
+  <spif:securityClassifications>
+    <spif:securityClassification name="UNPROTECTED" lacv="1" hierarchy="1" color="green">
+      <spif:markingData phrase="UNPROTECTED">
+        <spif:code>pageTopBottom</spif:code>
+      </spif:markingData>
+    </spif:securityClassification>
+    <spif:securityClassification name="RESTRICTED" lacv="2" hierarchy="2" color="#FF8C00">
+      <spif:markingData phrase="RESTRICTED">
+        <spif:code>pageTopBottom</spif:code>
+      </spif:markingData>
+    </spif:securityClassification>
+  </spif:securityClassifications>
+  <spif:securityCategoryTagSets>
+    <spif:securityCategoryTagSet name="Context"
+        id="2.25.143208112468129358745121396417640823221.1">
+      <spif:securityCategoryTag name="Context" tagType="enumerated" enumType="permissive">
+        <spif:tagCategory name="NATIONAL" lacv="1"/>
+        <spif:tagCategory name="NORTHWIND 26" lacv="2"/>
+        <spif:tagCategory name="SOUTHERN CROSS 27" lacv="3"/>
+        <spif:markingQualifier markingCode="pageTopBottom">
+          <spif:qualifier markingQualifier=" / " qualifierCode="prefix"/>
+          <spif:qualifier markingQualifier=", " qualifierCode="separator"/>
+        </spif:markingQualifier>
+      </spif:securityCategoryTag>
+    </spif:securityCategoryTagSet>
+    <spif:securityCategoryTagSet name="Releasable To"
+        id="2.25.143208112468129358745121396417640823221.2">
+      <spif:securityCategoryTag name="Releasable To" tagType="enumerated" enumType="permissive">
+        <spif:tagCategory name="XFR" lacv="1"/>
+        <spif:tagCategory name="XDE" lacv="2"/>
+        <spif:tagCategory name="XIT" lacv="3"/>
+        <spif:tagCategory name="XES" lacv="4"/>
+        <spif:markingQualifier markingCode="pageTopBottom">
+          <spif:qualifier markingQualifier=" REL TO " qualifierCode="prefix"/>
+          <spif:qualifier markingQualifier=", " qualifierCode="separator"/>
+        </spif:markingQualifier>
+      </spif:securityCategoryTag>
+    </spif:securityCategoryTagSet>
+  </spif:securityCategoryTagSets>
+</spif:SPIF>

@@ -102,6 +102,7 @@ function readPolicy(root: Element, sourceFile: string): SecurityPolicy {
   const policy: SecurityPolicy = {
     name: requiredAttribute(policyId, 'name'),
     oid: requiredAttribute(policyId, 'id'),
+    version: root.getAttribute('version') || null,
     rollupIndicator: readRollupIndicator(root),
     attributeNamespace: readAttributeNamespace(root),
     classifications,

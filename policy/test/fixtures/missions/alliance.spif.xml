@@ -1,0 +1,22 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- A fictional alliance's security policy, under which a mission's
+     documents may be released. -->
+<spif:SPIF xmlns:spif="http://www.xmlspif.org/spif"
+    schemaVersion="2.1" version="7" creationDate="20261201120000Z"
+    originatorDN="CN=Fictional Alliance Policy Authority,O=Fictional Alliance,C=XX"
+    keyIdentifier="00"
+    privilegeId="1.3.26.0.4774.5.24.1" rbacId="1.3.26.0.4774.5.24.1">
+  <spif:securityPolicyId name="DEMO-ALLIANCE" id="2.25.262009453715340211736487108547298361412"/>
+  <spif:securityClassifications>
+    <spif:securityClassification name="ALLIANCE UNCLASSIFIED" lacv="1" hierarchy="1" color="green">
+      <spif:markingData phrase="ALLIANCE UNCLASSIFIED">
+        <spif:code>pageTopBottom</spif:code>
+      </spif:markingData>
+    </spif:securityClassification>
+    <spif:securityClassification name="ALLIANCE RESTRICTED" lacv="2" hierarchy="2" color="#FF8C00">
+      <spif:markingData phrase="ALLIANCE RESTRICTED">
+        <spif:code>pageTopBottom</spif:code>
+      </spif:markingData>
+    </spif:securityClassification>
+  </spif:securityClassifications>
+</spif:SPIF>

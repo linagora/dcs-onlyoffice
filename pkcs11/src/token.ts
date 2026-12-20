@@ -11,7 +11,7 @@ import type { Handle } from 'pkcs11js';
 // the jobs that ready it.
 
 // Who keeps their keys in a token, as messages name them.
-export type TokenHolder = 'label authority' | 'portal';
+export type TokenHolder = 'label authority' | 'portal' | 'mission authority' | 'endorsing authority';
 
 // Where a token is: the PKCS#11 library that reaches it, the label of the
 // token, which designates the slot that holds it whatever number the slot

@@ -75,6 +75,9 @@ export interface RollupIndicator {
 export interface SecurityPolicy {
   name: string;
   oid: string;
+  // The SPIF's version, which a mission profile designates it by with its
+  // OID; null for a SPIF that gives none.
+  version: string | null;
   rollupIndicator: RollupIndicator | null;
   // Where OpenTDF keeps the attributes derived from the policy (ADR 0003).
   attributeNamespace: string | null;
