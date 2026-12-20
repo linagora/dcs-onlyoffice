@@ -1,16 +1,33 @@
 import assert from 'node:assert/strict';
+import { execFile } from 'node:child_process';
+import { randomUUID } from 'node:crypto';
 import { mkdtemp, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { after, before, describe, it } from 'node:test';
+import { promisify } from 'node:util';
 import type { FastifyInstance } from 'fastify';
 import type { Clearance } from '../src/directory/clearance.ts';
+import { fieldOf } from '../src/directory/record.ts';
 import { buildPolicyServer } from '../src/server.ts';
 import { MemoryClearanceStore } from './clearance-store.ts';
-import { asClient, policyServer } from './client.ts';
+import { asClient, DEMO_ISSUER, type Person, policyServer, relayHeaders } from './client.ts';
+import { demoClearanceDirectory } from './demo-directory.ts';
 
+const run = promisify(execFile);
 const DEMO_SPIFS = path.join(import.meta.dirname, '..', '..', 'deploy', 'spif');
 const DEMO_SEEDS = path.join(import.meta.dirname, '..', '..', 'deploy', 'directory', 'seeds');
+const POLICY_SERVICE = path.join(import.meta.dirname, '..', 'src', 'main.ts');
+
+// The demo accounts, as the portal's relay names them: each one's subject is
+// its user name at the stack's identity provider. Dan holds no clearance.
+const ALICE = { id: 'alice', name: 'Alice Martin', email: 'alice.martin@dcs.test' };
+const BOB = { id: 'bob', name: 'Bob Walker', email: 'bob.walker@dcs.test' };
+const CHLOE = { id: 'chloe', name: 'Chloe Bernard', email: 'chloe.bernard@dcs.test' };
+const DAN = { id: 'dan', name: 'Dan Moreau', email: 'dan.moreau@dcs.test' };
+const ERIN = { id: 'erin', name: 'Erin Petit', email: 'erin.petit@dcs.test' };
+
+const EVERY_LABEL = ['DEMO-FR:1', 'DEMO-FR:2', 'DEMO-FR:2/1.1', 'DEMO-FR:2/2.1'];
 
 async function seedFolder(clearances: unknown[]): Promise<string> {
   const folder = await mkdtemp(path.join(tmpdir(), 'dcs-seed-'));
@@ -18,11 +35,28 @@ async function seedFolder(clearances: unknown[]): Promise<string> {
   return folder;
 }
 
+// The entries a seed folder gives, without the identifiers the directory
+// gives them.
 async function seededClearances(folder: string): Promise<Clearance[]> {
   const store = new MemoryClearanceStore();
-  const server = await policyServer({ spifDirectory: DEMO_SPIFS, clearanceDirectory: { store, seedFolder: folder } });
+  const server = await policyServer({ spifDirectory: DEMO_SPIFS, clearanceDirectory: { store, seedFolder: folder, issuer: DEMO_ISSUER } });
   await server.close();
-  return store.added;
+  return store.added.map(({ id: _, ...clearance }) => clearance);
+}
+
+// The codes of the labels a route answers a call with.
+async function labelCodes(server: FastifyInstance, url: string, headers: Record<string, string>): Promise<string[]> {
+  const response = await server.inject({ method: 'GET', url, headers });
+  assert.equal(response.statusCode, 200);
+  const labels: unknown = response.json();
+  assert.ok(Array.isArray(labels), 'expected a label list');
+  return labels.map((label: unknown) => (typeof label === 'object' && label !== null && 'code' in label ? String(label.code) : ''));
+}
+
+// The codes of the labels of the demo policy that the caller's clearance
+// allows.
+async function allowedCodes(server: FastifyInstance, headers: Record<string, string>): Promise<string[]> {
+  return labelCodes(server, '/policies/DEMO-FR/labels/allowed', headers);
 }
 
 // Names written in another case than the SPIF's.
@@ -56,6 +90,8 @@ describe('clearance directory seeding', () => {
     const [clearance] = await seededClearances(await seedFolder([REQUEST]));
 
     assert.deepEqual(clearance, {
+      issuer: DEMO_ISSUER,
+      subject: null,
       email: 'someone@example.org',
       name: 'Someone',
       nationality: 'FRA',
@@ -67,7 +103,34 @@ describe('clearance directory seeding', () => {
       ],
       validFrom: new Date('2026-01-01T00:00:00Z'),
       validUntil: new Date('2027-01-01T00:00:00Z'),
+      source: 'seed',
     });
+  });
+
+  // The address is an attribute of an attached person: the issuer may give it
+  // to another person, whose entry is their own; an entry that waits under
+  // the address is added once.
+  it('adds the entry of each person an issuer names, whatever address they share, and an entry that waits once', async () => {
+    const shared = { ...REQUEST, issuer: 'https://idp.north.fictional.test/' };
+
+    const clearances = await seededClearances(
+      await seedFolder([
+        { ...shared, subject: 'n-1' },
+        { ...shared, subject: 'n-2', classification: 'NON PROTEGE', categories: [] },
+        { ...shared, subject: 'n-1', classification: 'NON PROTEGE', categories: [] },
+        REQUEST,
+        { ...REQUEST, classification: 'NON PROTEGE', categories: [] },
+      ]),
+    );
+
+    assert.deepEqual(
+      clearances.map((clearance) => [clearance.issuer, clearance.subject, clearance.classification]),
+      [
+        ['https://idp.north.fictional.test/', 'n-1', 'DIFFUSION RESTREINTE'],
+        ['https://idp.north.fictional.test/', 'n-2', 'NON PROTEGE'],
+        [DEMO_ISSUER, null, 'DIFFUSION RESTREINTE'],
+      ],
+    );
   });
 
   const refusals: [string, unknown, RegExp][] = [
@@ -83,16 +146,27 @@ describe('clearance directory seeding', () => {
       await assert.rejects(seededClearances(await seedFolder([entry])), error);
     });
   }
+
+  // The service stops at its start, before it reaches the database.
+  it('refuses to start with a clearance directory but no issuer for its people', async () => {
+    const settings = { POLICY_CLIENT_SECRET: 'fictional-policy-client-secret', DIRECTORY_DB_HOST: 'fictional-database.internal', DIRECTORY_ISSUER: '' };
+
+    await assert.rejects(run(process.execPath, [POLICY_SERVICE], { env: { ...process.env, ...settings } }), (error: unknown) => {
+      assert.match(String(fieldOf(error, 'stderr')), /DIRECTORY_ISSUER must be set/);
+      return true;
+    });
+  });
 });
 
-// The demo seed's clearances (deploy/directory/seeds/demo.json), on a day when
-// erin's has ended; the codes are those of the demo SPIF's labels.
+// The demo seed's clearances (deploy/directory/seeds/demo.json), attached to
+// the demo accounts, on a day when erin's has ended; the codes are those of
+// the demo SPIF's labels.
 describe('labels a clearance allows', () => {
   let server: FastifyInstance;
   before(async () => {
     server = await policyServer({
       spifDirectory: DEMO_SPIFS,
-      clearanceDirectory: { store: new MemoryClearanceStore(), seedFolder: DEMO_SEEDS },
+      clearanceDirectory: await demoClearanceDirectory(),
       now: (): Date => new Date('2026-09-26T12:00:00Z'),
     });
   });
@@ -100,46 +174,65 @@ describe('labels a clearance allows', () => {
     await server.close();
   });
 
-  // The portal relay sends the caller's email address URI-encoded.
-  async function allowedCodes(email: string | null): Promise<string[]> {
-    const headers = email === null ? asClient : { ...asClient, 'x-user-email': encodeURIComponent(email) };
-    const response = await server.inject({ method: 'GET', url: '/policies/DEMO-FR/labels/allowed', headers });
-    assert.equal(response.statusCode, 200);
-    const labels: unknown = response.json();
-    assert.ok(Array.isArray(labels), 'expected a label list');
-    return labels.map((label: unknown) => (typeof label === 'object' && label !== null && 'code' in label ? String(label.code) : ''));
-  }
-
   it('offers every label to a clearance that allows them all', async () => {
-    assert.deepEqual(await allowedCodes('alice.martin@dcs.test'), ['DEMO-FR:1', 'DEMO-FR:2', 'DEMO-FR:2/1.1', 'DEMO-FR:2/2.1']);
+    assert.deepEqual(await allowedCodes(server, relayHeaders(ALICE)), EVERY_LABEL);
   });
 
   it('names the labels of nobody to a caller without the client secret', async () => {
-    const response = await server.inject({
-      method: 'GET',
-      url: '/policies/DEMO-FR/labels/allowed',
-      headers: { 'x-user-email': encodeURIComponent('alice.martin@dcs.test') },
-    });
+    const { authorization: _, ...named } = relayHeaders(ALICE);
+    const response = await server.inject({ method: 'GET', url: '/policies/DEMO-FR/labels/allowed', headers: named });
 
     assert.deepEqual([response.statusCode, response.json()], [401, { error: 'Only the components of the stack may call the policy service' }]);
   });
 
   it('leaves out the labels whose categories the clearance does not hold', async () => {
-    assert.deepEqual(await allowedCodes('bob.walker@dcs.test'), ['DEMO-FR:1', 'DEMO-FR:2', 'DEMO-FR:2/2.1']);
+    assert.deepEqual(await allowedCodes(server, relayHeaders(BOB)), ['DEMO-FR:1', 'DEMO-FR:2', 'DEMO-FR:2/2.1']);
   });
 
   it('leaves out the classifications above the clearance', async () => {
-    assert.deepEqual(await allowedCodes('chloe.bernard@dcs.test'), ['DEMO-FR:1']);
+    assert.deepEqual(await allowedCodes(server, relayHeaders(CHLOE)), ['DEMO-FR:1']);
   });
 
-  it('finds the directory entry whatever the case of the email address', async () => {
-    assert.deepEqual(await allowedCodes('Chloe.Bernard@DCS.test'), ['DEMO-FR:1']);
+  it('offers nothing without a clearance, outside its validity period, or without a person', async () => {
+    assert.deepEqual(await allowedCodes(server, relayHeaders(DAN)), []);
+    assert.deepEqual(await allowedCodes(server, relayHeaders(ERIN)), []);
+    assert.deepEqual(await allowedCodes(server, asClient), []);
+  });
+});
+
+// Two people who give the portal the same e-mail address, each signed in by
+// their own identity issuer, as a portal that federates two providers sees
+// them.
+describe('people of two identity issuers', () => {
+  const NORTH = 'https://idp.north.fictional.test/';
+  const SOUTH = 'https://idp.south.fictional.test/';
+  const SHARED = { email: 'someone@example.org', nationality: 'FRA', policy: 'DEMO-FR', validFrom: '2026-01-01T00:00:00Z', validUntil: '2036-01-01T00:00:00Z' };
+  const NORTHERNER = { id: 'n-1', name: 'Someone of the North', email: SHARED.email };
+  const SOUTHERNER = { id: 's-1', name: 'Someone of the South', email: SHARED.email };
+  let server: FastifyInstance;
+  before(async () => {
+    const folder = await seedFolder([
+      { ...SHARED, name: NORTHERNER.name, issuer: NORTH, subject: NORTHERNER.id, classification: 'DIFFUSION RESTREINTE', categories: ['Special Handling:SPECIAL FRANCE', 'Releasable To:NATO'] },
+      { ...SHARED, name: SOUTHERNER.name, issuer: SOUTH, subject: SOUTHERNER.id, classification: 'NON PROTEGE', categories: [] },
+    ]);
+    server = await policyServer({
+      spifDirectory: DEMO_SPIFS,
+      clearanceDirectory: { store: new MemoryClearanceStore(), seedFolder: folder, issuer: DEMO_ISSUER },
+      now: (): Date => new Date('2026-09-26T12:00:00Z'),
+    });
+  });
+  after(async () => {
+    await server.close();
   });
 
-  it('offers nothing without a clearance, outside its validity period, or without an email address', async () => {
-    assert.deepEqual(await allowedCodes('dan.moreau@dcs.test'), []);
-    assert.deepEqual(await allowedCodes('erin.petit@dcs.test'), []);
-    assert.deepEqual(await allowedCodes(null), []);
+  it('keeps to each person the clearance their own issuer vouches for', async () => {
+    assert.deepEqual(await allowedCodes(server, relayHeaders(NORTHERNER, NORTH)), EVERY_LABEL);
+    assert.deepEqual(await allowedCodes(server, relayHeaders(SOUTHERNER, SOUTH)), ['DEMO-FR:1']);
+  });
+
+  it('grants nothing to the same subject under another issuer, nor by the e-mail address alone', async () => {
+    assert.deepEqual(await allowedCodes(server, relayHeaders(NORTHERNER, SOUTH)), []);
+    assert.deepEqual(await allowedCodes(server, { ...asClient, 'x-user-email': encodeURIComponent(SHARED.email) }), []);
   });
 });
 
@@ -151,7 +244,7 @@ describe('labels a caller may give a document or a portion', () => {
   before(async () => {
     server = await policyServer({
       spifDirectory: DEMO_SPIFS,
-      clearanceDirectory: { store: new MemoryClearanceStore(), seedFolder: DEMO_SEEDS },
+      clearanceDirectory: await demoClearanceDirectory(),
       now: (): Date => new Date('2026-09-26T12:00:00Z'),
     });
   });
@@ -159,25 +252,19 @@ describe('labels a caller may give a document or a portion', () => {
     await server.close();
   });
 
-  const EVERY_LABEL = ['DEMO-FR:1', 'DEMO-FR:2', 'DEMO-FR:2/1.1', 'DEMO-FR:2/2.1'];
-
   // The codes of the labels a route offers the caller instead of `current`.
-  async function choices(route: 'base-choices' | 'portion-choices', current: string | null, email: string, groups: string[]): Promise<string[]> {
-    const headers = { ...asClient, 'x-user-email': encodeURIComponent(email), 'x-user-groups': groups.map(encodeURIComponent).join(',') };
+  async function choices(route: 'base-choices' | 'portion-choices', current: string | null, person: Person, groups: string[]): Promise<string[]> {
+    const headers = { ...relayHeaders(person), 'x-user-groups': groups.map(encodeURIComponent).join(',') };
     const query = current === null ? '' : `?current=${encodeURIComponent(current)}`;
-    const response = await server.inject({ method: 'GET', url: `/policies/DEMO-FR/labels/${route}${query}`, headers });
-    assert.equal(response.statusCode, 200);
-    const labels: unknown = response.json();
-    assert.ok(Array.isArray(labels), 'expected a label list');
-    return labels.map((label: unknown) => (typeof label === 'object' && label !== null && 'code' in label ? String(label.code) : ''));
+    return labelCodes(server, `/policies/DEMO-FR/labels/${route}${query}`, headers);
   }
 
-  async function baseChoices(current: string | null, email: string, groups: string[] = []): Promise<string[]> {
-    return choices('base-choices', current, email, groups);
+  async function baseChoices(current: string | null, person: Person, groups: string[] = []): Promise<string[]> {
+    return choices('base-choices', current, person, groups);
   }
 
-  async function portionChoices(current: string, email: string, groups: string[] = []): Promise<string[]> {
-    return choices('portion-choices', current, email, groups);
+  async function portionChoices(current: string, person: Person, groups: string[] = []): Promise<string[]> {
+    return choices('portion-choices', current, person, groups);
   }
 
   async function lowering(from: string, to: string): Promise<{ statusCode: number; body: unknown }> {
@@ -186,8 +273,8 @@ describe('labels a caller may give a document or a portion', () => {
   }
 
   // The codes of the labels decided, and whether each is granted.
-  async function decisions(codes: (string | null)[], email: string | null): Promise<{ granted: boolean; code: string | null }[]> {
-    const headers = email === null ? asClient : { ...asClient, 'x-user-email': encodeURIComponent(email) };
+  async function decisions(codes: (string | null)[], person: Person | null): Promise<{ granted: boolean; code: string | null }[]> {
+    const headers = person === null ? asClient : relayHeaders(person);
     const response = await server.inject({ method: 'POST', url: '/labels/decisions', headers, payload: { codes } });
     assert.equal(response.statusCode, 200);
     const body: unknown = response.json();
@@ -200,52 +287,52 @@ describe('labels a caller may give a document or a portion', () => {
   }
 
   it('offers anyone the labels that do not lower the current one', async () => {
-    assert.deepEqual(await baseChoices('DEMO-FR:2', 'bob.walker@dcs.test', ['dcs-maquette']), ['DEMO-FR:2', 'DEMO-FR:2/1.1', 'DEMO-FR:2/2.1']);
-    assert.deepEqual(await baseChoices('DEMO-FR:2/1.1', 'bob.walker@dcs.test', ['dcs-maquette']), ['DEMO-FR:2/1.1']);
+    assert.deepEqual(await baseChoices('DEMO-FR:2', BOB, ['dcs-maquette']), ['DEMO-FR:2', 'DEMO-FR:2/1.1', 'DEMO-FR:2/2.1']);
+    assert.deepEqual(await baseChoices('DEMO-FR:2/1.1', BOB, ['dcs-maquette']), ['DEMO-FR:2/1.1']);
   });
 
   it('offers every label to an administrator whose clearance allows the current one', async () => {
-    assert.deepEqual(await baseChoices('DEMO-FR:2/1.1', 'alice.martin@dcs.test', ['dcs-maquette', 'dcs-maquette-admin']), EVERY_LABEL);
-    assert.deepEqual(await baseChoices('DEMO-FR:2/1.1', 'chloe.bernard@dcs.test', ['dcs-maquette-admin']), ['DEMO-FR:2/1.1']);
+    assert.deepEqual(await baseChoices('DEMO-FR:2/1.1', ALICE, ['dcs-maquette', 'dcs-maquette-admin']), EVERY_LABEL);
+    assert.deepEqual(await baseChoices('DEMO-FR:2/1.1', CHLOE, ['dcs-maquette-admin']), ['DEMO-FR:2/1.1']);
   });
 
   it('offers every label to a document without a base label yet', async () => {
-    assert.deepEqual(await baseChoices(null, 'chloe.bernard@dcs.test'), EVERY_LABEL);
+    assert.deepEqual(await baseChoices(null, CHLOE), EVERY_LABEL);
   });
 
   // An author never writes what they could not read, so a portion is only
   // offered the labels the author's clearance allows.
   it('offers an author the labels their clearance allows that do not lower a portion label', async () => {
-    assert.deepEqual(await portionChoices('DEMO-FR:2', 'alice.martin@dcs.test', ['dcs-maquette']), ['DEMO-FR:2', 'DEMO-FR:2/1.1', 'DEMO-FR:2/2.1']);
-    assert.deepEqual(await portionChoices('DEMO-FR:2', 'bob.walker@dcs.test', ['dcs-maquette']), ['DEMO-FR:2', 'DEMO-FR:2/2.1']);
-    assert.deepEqual(await portionChoices('DEMO-FR:1', 'chloe.bernard@dcs.test', ['dcs-maquette']), ['DEMO-FR:1']);
+    assert.deepEqual(await portionChoices('DEMO-FR:2', ALICE, ['dcs-maquette']), ['DEMO-FR:2', 'DEMO-FR:2/1.1', 'DEMO-FR:2/2.1']);
+    assert.deepEqual(await portionChoices('DEMO-FR:2', BOB, ['dcs-maquette']), ['DEMO-FR:2', 'DEMO-FR:2/2.1']);
+    assert.deepEqual(await portionChoices('DEMO-FR:1', CHLOE, ['dcs-maquette']), ['DEMO-FR:1']);
   });
 
   it('offers lower portion labels to an administrator whose clearance allows the current one', async () => {
-    assert.deepEqual(await portionChoices('DEMO-FR:2/1.1', 'alice.martin@dcs.test', ['dcs-maquette', 'dcs-maquette-admin']), EVERY_LABEL);
-    assert.deepEqual(await portionChoices('DEMO-FR:2/1.1', 'bob.walker@dcs.test', ['dcs-maquette', 'dcs-maquette-admin']), []);
+    assert.deepEqual(await portionChoices('DEMO-FR:2/1.1', ALICE, ['dcs-maquette', 'dcs-maquette-admin']), EVERY_LABEL);
+    assert.deepEqual(await portionChoices('DEMO-FR:2/1.1', BOB, ['dcs-maquette', 'dcs-maquette-admin']), []);
   });
 
   it('refuses portion choices without a valid current label', async () => {
-    const headers = { ...asClient, 'x-user-email': encodeURIComponent('alice.martin@dcs.test') };
+    const headers = relayHeaders(ALICE);
     assert.equal((await server.inject({ method: 'GET', url: '/policies/DEMO-FR/labels/portion-choices', headers })).statusCode, 400);
     assert.equal((await server.inject({ method: 'GET', url: '/policies/DEMO-FR/labels/portion-choices?current=DEMO-FR%3A9', headers })).statusCode, 422);
   });
 
   it("decides who opens a document from its base label and the caller's clearance", async () => {
     const codes = ['DEMO-FR:1', 'DEMO-FR:2/1.1', 'demo-fr:2/2.1'];
-    assert.deepEqual(await decisions(codes, 'bob.walker@dcs.test'), [
+    assert.deepEqual(await decisions(codes, BOB), [
       { granted: true, code: 'DEMO-FR:1' },
       { granted: false, code: 'DEMO-FR:2/1.1' },
       { granted: true, code: 'DEMO-FR:2/2.1' },
     ]);
-    assert.deepEqual(await decisions(['DEMO-FR:1'], 'dan.moreau@dcs.test'), [{ granted: false, code: 'DEMO-FR:1' }]);
+    assert.deepEqual(await decisions(['DEMO-FR:1'], DAN), [{ granted: false, code: 'DEMO-FR:1' }]);
   });
 
   it('decides a document without a base label as the least restrictive label, and refuses an unknown one', async () => {
-    assert.deepEqual(await decisions([null], 'chloe.bernard@dcs.test'), [{ granted: true, code: 'DEMO-FR:1' }]);
-    assert.deepEqual(await decisions([null], 'dan.moreau@dcs.test'), [{ granted: false, code: 'DEMO-FR:1' }]);
-    assert.deepEqual(await decisions(['DEMO-FR:9', 'MARS:1'], 'alice.martin@dcs.test'), [
+    assert.deepEqual(await decisions([null], CHLOE), [{ granted: true, code: 'DEMO-FR:1' }]);
+    assert.deepEqual(await decisions([null], DAN), [{ granted: false, code: 'DEMO-FR:1' }]);
+    assert.deepEqual(await decisions(['DEMO-FR:9', 'MARS:1'], ALICE), [
       { granted: false, code: null },
       { granted: false, code: null },
     ]);
@@ -268,7 +355,7 @@ describe('administrators of the group a deployment names', () => {
   before(async () => {
     server = await policyServer({
       spifDirectory: DEMO_SPIFS,
-      clearanceDirectory: { store: new MemoryClearanceStore(), seedFolder: DEMO_SEEDS },
+      clearanceDirectory: await demoClearanceDirectory(),
       administratorsGroup: 'platform-admins',
       now: (): Date => new Date('2026-09-26T12:00:00Z'),
     });
@@ -280,16 +367,12 @@ describe('administrators of the group a deployment names', () => {
   // The codes of the base labels offered to a person whose clearance allows
   // every label, instead of `current`.
   async function baseChoices(current: string, groups: string[]): Promise<string[]> {
-    const headers = { ...asClient, 'x-user-email': encodeURIComponent('alice.martin@dcs.test'), 'x-user-groups': groups.map(encodeURIComponent).join(',') };
-    const response = await server.inject({ method: 'GET', url: `/policies/DEMO-FR/labels/base-choices?current=${encodeURIComponent(current)}`, headers });
-    assert.equal(response.statusCode, 200);
-    const labels: unknown = response.json();
-    assert.ok(Array.isArray(labels), 'expected a label list');
-    return labels.map((label: unknown) => (typeof label === 'object' && label !== null && 'code' in label ? String(label.code) : ''));
+    const headers = { ...relayHeaders(ALICE), 'x-user-groups': groups.map(encodeURIComponent).join(',') };
+    return labelCodes(server, `/policies/DEMO-FR/labels/base-choices?current=${encodeURIComponent(current)}`, headers);
   }
 
   it('offers lower labels to the members of that group', async () => {
-    assert.deepEqual(await baseChoices('DEMO-FR:2/1.1', ['platform-users', 'platform-admins']), ['DEMO-FR:1', 'DEMO-FR:2', 'DEMO-FR:2/1.1', 'DEMO-FR:2/2.1']);
+    assert.deepEqual(await baseChoices('DEMO-FR:2/1.1', ['platform-users', 'platform-admins']), EVERY_LABEL);
   });
 
   it("no longer offers them to the members of the standalone IdP's group", async () => {
@@ -301,31 +384,50 @@ describe('clearance directory administration', () => {
   let server: FastifyInstance;
   const SECRET = 'fictional-administration-secret';
   const admin = { authorization: `Bearer ${SECRET}` };
+  // The address of Bob's entry, by the identifier the directory gives it.
+  let bobUrl = '';
   before(async () => {
     server = await policyServer({
       spifDirectory: DEMO_SPIFS,
-      clearanceDirectory: { store: new MemoryClearanceStore(), seedFolder: DEMO_SEEDS },
+      clearanceDirectory: { store: new MemoryClearanceStore(), seedFolder: DEMO_SEEDS, issuer: DEMO_ISSUER },
       directoryAdministrationSecret: SECRET,
     });
+    const bob = (await listedEntries()).find((entry) => entry.email === BOB.email);
+    bobUrl = `/directory/clearances/${encodeURIComponent(String(bob?.id))}`;
   });
   after(async () => {
     await server.close();
   });
 
-  const bobUrl = `/directory/policies/DEMO-FR/clearances/${encodeURIComponent('bob.walker@dcs.test')}`;
-
-  it('lists every entry, as the directory writes it', async () => {
+  // The entries the directory lists, each as a record.
+  async function listedEntries(): Promise<Record<string, unknown>[]> {
     const response = await server.inject({ method: 'GET', url: '/directory/clearances', headers: admin });
-
     assert.equal(response.statusCode, 200);
     const body: unknown = response.json();
     const clearances: unknown[] = typeof body === 'object' && body !== null && 'clearances' in body && Array.isArray(body.clearances) ? body.clearances : [];
+    return clearances.map((clearance) => {
+      assert.ok(typeof clearance === 'object' && clearance !== null, 'expected an entry');
+      return { ...clearance };
+    });
+  }
+
+  // The demo seed names neither issuer nor subject: its entries belong to the
+  // deployment's issuer, and wait for each person's first sign-in.
+  it('lists every entry, as the directory writes it, with its own identifier and where it came from', async () => {
+    const clearances = await listedEntries();
+
     assert.deepEqual(
-      clearances.map((clearance) => (typeof clearance === 'object' && clearance !== null && 'email' in clearance ? clearance.email : null)),
-      ['alice.martin@dcs.test', 'bob.walker@dcs.test', 'chloe.bernard@dcs.test', 'erin.petit@dcs.test'],
+      clearances.map((clearance) => clearance.email),
+      [ALICE.email, BOB.email, CHLOE.email, ERIN.email],
     );
-    assert.deepEqual(clearances[1], {
-      email: 'bob.walker@dcs.test',
+    const ids = clearances.map((clearance) => clearance.id);
+    assert.ok(ids.every((id) => typeof id === 'string' && id !== ''), 'every entry has an identifier');
+    assert.equal(new Set(ids).size, ids.length, 'each its own');
+    const { id: _, ...bob } = clearances[1] ?? {};
+    assert.deepEqual(bob, {
+      issuer: DEMO_ISSUER,
+      subject: null,
+      email: BOB.email,
       name: 'Bob Walker',
       nationality: 'GBR',
       policy: 'DEMO-FR',
@@ -333,6 +435,7 @@ describe('clearance directory administration', () => {
       categories: ['Releasable To:NATO'],
       validFrom: '2026-01-01T00:00:00.000Z',
       validUntil: '2036-01-01T00:00:00.000Z',
+      source: 'seed',
     });
   });
 
@@ -368,14 +471,15 @@ describe('clearance directory administration', () => {
     });
   });
 
-  it('changes the terms of an entry, keeps who it belongs to, and answers with the entry before and after the change', async () => {
+  it('changes the terms of an entry, keeps who it belongs to, and answers with the entry before and after the change, now entered by an administrator', async () => {
     const terms = {
       classification: 'diffusion restreinte',
       categories: ['Releasable To:NATO', 'Special Handling:SPECIAL FRANCE'],
       validFrom: '2026-01-01T00:00:00Z',
       validUntil: '2030-01-01T00:00:00Z',
     };
-    const bob = { email: 'bob.walker@dcs.test', name: 'Bob Walker', nationality: 'GBR', policy: 'DEMO-FR' };
+    const { id } = (await listedEntries())[1] ?? {};
+    const bob = { id, issuer: DEMO_ISSUER, subject: null, email: BOB.email, name: 'Bob Walker', nationality: 'GBR', policy: 'DEMO-FR' };
 
     const response = await server.inject({ method: 'PUT', url: bobUrl, headers: admin, payload: terms });
 
@@ -387,6 +491,7 @@ describe('clearance directory administration', () => {
         categories: ['Releasable To:NATO'],
         validFrom: '2026-01-01T00:00:00.000Z',
         validUntil: '2036-01-01T00:00:00.000Z',
+        source: 'seed',
       },
       after: {
         ...bob,
@@ -394,8 +499,10 @@ describe('clearance directory administration', () => {
         categories: ['Releasable To:NATO', 'Special Handling:SPECIAL FRANCE'],
         validFrom: '2026-01-01T00:00:00.000Z',
         validUntil: '2030-01-01T00:00:00.000Z',
+        source: 'administrator',
       },
     });
+    assert.deepEqual((await listedEntries())[1], response.json().after);
   });
 
   const period = { validFrom: '2026-01-01T00:00:00Z', validUntil: '2030-01-01T00:00:00Z' };
@@ -421,16 +528,20 @@ describe('clearance directory administration', () => {
 
   it('refuses to change an entry the directory does not hold', async () => {
     const terms = { classification: 'NON PROTEGE', categories: [], validFrom: '2026-01-01T00:00:00Z', validUntil: '2030-01-01T00:00:00Z' };
-    const url = `/directory/policies/DEMO-FR/clearances/${encodeURIComponent('dan.moreau@dcs.test')}`;
 
-    const response = await server.inject({ method: 'PUT', url, headers: admin, payload: terms });
+    const response = await server.inject({ method: 'PUT', url: `/directory/clearances/${randomUUID()}`, headers: admin, payload: terms });
 
     assert.equal(response.statusCode, 404);
   });
 
   it("does not start with a client secret that is the secret of the directory's administration", async () => {
     await assert.rejects(
-      buildPolicyServer({ clientSecret: SECRET, spifDirectory: DEMO_SPIFS, clearanceDirectory: { store: new MemoryClearanceStore(), seedFolder: DEMO_SEEDS }, directoryAdministrationSecret: SECRET }),
+      buildPolicyServer({
+        clientSecret: SECRET,
+        spifDirectory: DEMO_SPIFS,
+        clearanceDirectory: { store: new MemoryClearanceStore(), seedFolder: DEMO_SEEDS, issuer: DEMO_ISSUER },
+        directoryAdministrationSecret: SECRET,
+      }),
       /must differ from the secrets of signing and of the clearance directory's administration/,
     );
   });
@@ -438,7 +549,8 @@ describe('clearance directory administration', () => {
   it('keeps the directory to the portal, which holds the secret', async () => {
     const terms = { classification: 'NON PROTEGE', categories: [], ...period };
     // Identity headers alone, as any container of the stack could send them.
-    const forged = { 'x-user-email': 'alice.martin%40dcs.test', 'x-user-groups': 'dcs-maquette,dcs-maquette-admin' };
+    const { authorization: _, ...named } = relayHeaders(ALICE);
+    const forged = { ...named, 'x-user-groups': 'dcs-maquette,dcs-maquette-admin' };
 
     assert.equal((await server.inject({ method: 'GET', url: '/directory/clearances', headers: forged })).statusCode, 401);
     assert.equal((await server.inject({ method: 'PUT', url: bobUrl, headers: forged, payload: terms })).statusCode, 401);

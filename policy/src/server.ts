@@ -7,7 +7,7 @@ import { DEFAULT_DOCUMENT_PARTS, serializeDocumentBinding } from './adatp4778.ts
 import { registerErrorHandler } from './errors.ts';
 import { algorithmSettingFrom } from './algorithms.ts';
 import { type BindingSigner, type BindingTrust, certificateNameOf } from './binding-signature.ts';
-import { callerEmail, callerIsAdministrator } from './caller.ts';
+import { callerEmail, callerIsAdministrator, callerSubjectIdentifier } from './caller.ts';
 import { HEALTH_ROUTE, registerCallerCheck } from './callers.ts';
 import { registerDirectoryAdministration } from './directory/administration.ts';
 import { type ClearanceTerms, type ClearanceTermsRequest, clearanceChoicesOf, readClearanceTerms } from './directory/clearance.ts';
@@ -252,10 +252,11 @@ export async function buildPolicyServer(options: PolicyServerOptions): Promise<F
 
   app.get(HEALTH_ROUTE, async () => ({ status: 'ok' }));
 
-  // The caller's valid clearance under a policy, null without one.
+  // The caller's valid clearance under a policy, null without one: the
+  // directory knows the caller by the issuer and subject of their identity.
   const callerClearance = async (request: FastifyRequest, policy: SecurityPolicy): Promise<ClearanceTerms | null> => {
-    const email = callerEmail(request);
-    return clearanceDirectory === undefined || email === null ? null : currentClearanceOf(clearanceDirectory.store, email, policy.name, now());
+    const caller = callerSubjectIdentifier(request);
+    return clearanceDirectory === undefined || caller === null ? null : currentClearanceOf(clearanceDirectory.store, caller, policy.name, now());
   };
 
   // The caller's valid clearance under each policy, read from the directory
@@ -315,8 +316,7 @@ export async function buildPolicyServer(options: PolicyServerOptions): Promise<F
     if (clearanceDirectory === undefined) {
       return reply.code(503).send({ error: 'The policy service keeps no clearance directory' });
     }
-    const email = callerEmail(request);
-    const clearance = email === null ? null : await currentClearanceOf(clearanceDirectory.store, email, policy.name, now());
+    const clearance = await callerClearance(request, policy);
     const views = labelViews(policy, request.query.lang ?? defaultLanguage, (label) => accessDecision(policy, clearance, label));
     return views.ok ? views.views : reply.code(422).send({ error: views.error });
   });

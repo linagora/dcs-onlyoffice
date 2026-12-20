@@ -153,6 +153,10 @@ services:
       DIRECTORY_DB_USER: dcs_directory
       DIRECTORY_DB_PASSWORD: ${DIRECTORY_DB_PASSWORD:?set DIRECTORY_DB_PASSWORD in .env}
       DIRECTORY_SEED_DIR: /directory/seeds
+      # The directory knows people by the issuer of their identity, exactly
+      # as the tokens give it, and their subject: the seed's people belong to
+      # the stack's identity provider.
+      DIRECTORY_ISSUER: ${OIDC_ISSUER:?set OIDC_ISSUER in .env}
       # Every container of the stack reaches this service, which answers its
       # clients only, the portal and the provisioning job: only the portal,
       # which holds the other two secrets, may change the clearance directory

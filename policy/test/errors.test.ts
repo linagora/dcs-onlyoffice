@@ -2,10 +2,10 @@ import assert from 'node:assert/strict';
 import path from 'node:path';
 import { after, before, describe, it } from 'node:test';
 import type { FastifyInstance } from 'fastify';
-import type { Clearance } from '../src/directory/clearance.ts';
+import type { DirectoryEntry } from '../src/directory/clearance.ts';
 import { fieldOf } from '../src/directory/record.ts';
 import { MemoryClearanceStore } from './clearance-store.ts';
-import { asClient, policyServer } from './client.ts';
+import { asClient, DEMO_ISSUER, policyServer, relayHeaders } from './client.ts';
 
 const DEMO_SPIFS = path.join(import.meta.dirname, '..', '..', 'deploy', 'spif');
 // What a failing database says, which no caller may read.
@@ -14,7 +14,7 @@ const GENERIC_ANSWER = 'The policy service could not answer';
 
 // A directory whose database fails once the service has started.
 class FailingClearanceStore extends MemoryClearanceStore {
-  override async clearanceOf(): Promise<Clearance | null> {
+  override async clearanceOf(): Promise<DirectoryEntry | null> {
     throw new Error(INTERNAL_DETAIL);
   }
 }
@@ -22,7 +22,7 @@ class FailingClearanceStore extends MemoryClearanceStore {
 // A directory whose database says it is unavailable, as an error that
 // declares its status does.
 class UnavailableClearanceStore extends MemoryClearanceStore {
-  override async clearanceOf(): Promise<Clearance | null> {
+  override async clearanceOf(): Promise<DirectoryEntry | null> {
     throw Object.assign(new Error(INTERNAL_DETAIL), { statusCode: 503 });
   }
 }
@@ -39,8 +39,12 @@ describe('errors that the policy service does not handle', () => {
     },
   };
   before(async () => {
-    failing = await policyServer({ spifDirectory: DEMO_SPIFS, clearanceDirectory: { store: new FailingClearanceStore(), seedFolder: null }, logger });
-    unavailable = await policyServer({ spifDirectory: DEMO_SPIFS, clearanceDirectory: { store: new UnavailableClearanceStore(), seedFolder: null }, logger });
+    failing = await policyServer({ spifDirectory: DEMO_SPIFS, clearanceDirectory: { store: new FailingClearanceStore(), seedFolder: null, issuer: DEMO_ISSUER }, logger });
+    unavailable = await policyServer({
+      spifDirectory: DEMO_SPIFS,
+      clearanceDirectory: { store: new UnavailableClearanceStore(), seedFolder: null, issuer: DEMO_ISSUER },
+      logger,
+    });
   });
   after(async () => {
     await failing.close();
@@ -52,7 +56,7 @@ describe('errors that the policy service does not handle', () => {
     const response = await server.inject({
       method: 'GET',
       url: '/policies/DEMO-FR/labels/allowed',
-      headers: { ...asClient, 'x-user-email': encodeURIComponent('alice.martin@dcs.test') },
+      headers: relayHeaders({ id: 'alice', name: 'Alice Martin', email: 'alice.martin@dcs.test' }),
     });
     return { statusCode: response.statusCode, body: response.body, json: response.json() };
   }

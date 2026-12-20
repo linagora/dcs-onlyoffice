@@ -2,9 +2,8 @@ import type { FastifyInstance } from 'fastify';
 import { holdsSecret } from '../bearer.ts';
 import { callerEmail } from '../caller.ts';
 import { isStringList } from '../guards.ts';
-import { policyNamed } from '../spif/lookup.ts';
 import type { SecurityPolicy } from '../spif/model.ts';
-import { type ClearanceTermsRequest, checkClearance, clearanceView, normalizedEmail } from './clearance.ts';
+import { type ClearanceTermsRequest, checkClearance, clearanceHolder, clearanceView } from './clearance.ts';
 import type { ClearanceStore } from './store.ts';
 
 // The directory's administration, which only the portal may call: every
@@ -16,8 +15,7 @@ export interface DirectoryAdministration {
 }
 
 interface EntryParams {
-  policy: string;
-  email: string;
+  id: string;
 }
 
 interface TermsUpdate extends ClearanceTermsRequest {
@@ -40,37 +38,39 @@ export function registerDirectoryAdministration(app: FastifyInstance, administra
 
       directory.get('/clearances', async () => {
         const views = (await requireAdministration(administration).store.list()).map(clearanceView);
-        return { clearances: views.sort((left, right) => left.email.localeCompare(right.email) || left.policy.localeCompare(right.policy)) };
+        return {
+          clearances: views.sort(
+            (left, right) => left.email.localeCompare(right.email) || left.policy.localeCompare(right.policy) || left.issuer.localeCompare(right.issuer),
+          ),
+        };
       });
 
-      // Changes the terms and the validity period of an entry, which the SPIF
-      // checks as it checks the seed, and answers with the entry before and
-      // after the change, which the portal journals. OpenTDF reads the change
-      // at the next key request.
-      directory.put<{ Params: EntryParams }>('/policies/:policy/clearances/:email', async (request, reply) => {
+      // Changes the terms and the validity period of an entry, by its
+      // identifier, which the SPIF checks as it checks the seed, and answers
+      // with the entry before and after the change, which the portal
+      // journals: the entry is now an administrator's. OpenTDF reads the
+      // change at the next key request.
+      directory.put<{ Params: EntryParams }>('/clearances/:id', async (request, reply) => {
         const { store } = requireAdministration(administration);
-        const policy = policyNamed(policies, request.params.policy);
-        if (policy === null) {
-          return reply.code(404).send({ error: `Unknown policy ${request.params.policy}` });
-        }
         const terms = readTermsUpdate(request.body);
         if (terms === null) {
           return reply.code(400).send({ error: 'Expected { classification, categories: ["<tag set>:<category>"], validFrom, validUntil }' });
         }
-        const noEntry = `The directory holds no clearance of ${request.params.email} under ${policy.name}`;
-        const entry = await store.clearanceOf(normalizedEmail(request.params.email), policy.name);
+        const noEntry = `The directory holds no entry ${request.params.id}`;
+        const entry = await store.entry(request.params.id);
         if (entry === null) {
           return reply.code(404).send({ error: noEntry });
         }
-        const check = checkClearance({ email: entry.email, name: entry.name, nationality: entry.nationality, policy: policy.name, ...terms }, policies);
+        const check = checkClearance({ ...clearanceHolder(entry), policy: entry.policy, ...terms, source: 'administrator' }, policies);
         if (!check.ok) {
           return reply.code(422).send({ error: check.error });
         }
+        const changed = { ...check.clearance, id: entry.id };
         // An entry removed meanwhile is not created again.
-        if (!(await store.update(check.clearance))) {
+        if (!(await store.update(changed))) {
           return reply.code(404).send({ error: noEntry });
         }
-        const change = { before: clearanceView(entry), after: clearanceView(check.clearance) };
+        const change = { before: clearanceView(entry), after: clearanceView(changed) };
         request.log.info({ by: callerEmail(request), ...change }, 'Clearance changed');
         return change;
       });

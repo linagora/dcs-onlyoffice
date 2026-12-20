@@ -132,6 +132,11 @@ spec:
             {{- include "dcs.secretEnv" (dict "root" $root "env" "DIRECTORY_DB_PASSWORD") | nindent 12 }}
             - name: DIRECTORY_SEED_DIR
               value: {{ if .Values.policy.seeds }}/directory/seeds{{ else }}/repo/deploy/directory/seeds{{ end }}
+            # The directory knows people by the issuer of their identity,
+            # exactly as the tokens give it, and their subject: the seed's
+            # people belong to the deployment's identity provider.
+            - name: DIRECTORY_ISSUER
+              value: {{ include "dcs.issuer" . | quote }}
             # The service answers its clients only, the portal and the
             # provisioning job; only the portal, which holds the other two
             # secrets, may change the clearance directory and have bindings

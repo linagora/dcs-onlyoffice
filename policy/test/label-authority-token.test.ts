@@ -15,14 +15,13 @@ import pkcs11js from 'pkcs11js';
 import type { KeyLabels } from '../src/label-authority-token.ts';
 import { type Assertion, LABEL_SCHEMA, signingInputOf } from './assertion-signing-input.ts';
 import { type Authority, authority, freshAround, intermediate, issuedFor, revocationList } from './certificates.ts';
-import { MemoryClearanceStore } from './clearance-store.ts';
 import { asClient, CLIENT_SECRET, policyServer, relayHeaders } from './client.ts';
+import { demoClearanceDirectory } from './demo-directory.ts';
 import { verifyWithXmlsec } from './xmlsec.ts';
 
 const run = promisify(execFile);
 const POLICY = path.join(import.meta.dirname, '..');
 const DEMO_SPIFS = path.join(POLICY, '..', 'deploy', 'spif');
-const DEMO_SEEDS = path.join(POLICY, '..', 'deploy', 'directory', 'seeds');
 const TEMPLATE = path.join(POLICY, '..', 'deploy', 'demo', 'documents', 'exercise-northwind.docx');
 const PROVISIONING_JOB = path.join(POLICY, 'src', 'provision-token.ts');
 const POLICY_SERVICE = path.join(POLICY, 'src', 'main.ts');
@@ -192,7 +191,7 @@ describe('The label authority keys in a PKCS#11 token', () => {
     const token: TokenSettings = { module, tokenLabel, pin: PIN, holder: 'label authority' };
     return policyServer({
       spifDirectory: DEMO_SPIFS,
-      clearanceDirectory: { store: new MemoryClearanceStore(), seedFolder: DEMO_SEEDS },
+      clearanceDirectory: await demoClearanceDirectory(),
       bindingSignature: {
         secret: SECRET,
         signer: tokenSigner(token, keyLabels.binding),
