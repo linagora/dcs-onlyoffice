@@ -280,6 +280,25 @@ describe("The portal's sign-in client", () => {
     });
   });
 
+  it('keeps the session in a cookie that no script reads and no other host sets, which the logout removes', async () => {
+    const provider = await FakeProvider.forClient(CLIENT_ID);
+    provider.claims = STANDARD_CLAIMS;
+
+    await withSignInRoutes(provider, async (app) => {
+      const login = await app.inject({ method: 'GET', url: '/auth/login' });
+      const callback = provider.authorize(new URL(String(login.headers.location)));
+      const answer = await app.inject({ method: 'GET', url: `${callback.pathname}${callback.search}`, cookies: cookiesOf(login) });
+      const logout = await app.inject({ method: 'POST', url: '/auth/logout', cookies: cookiesOf(answer) });
+
+      const [session, removed] = [answer, logout].map(({ cookies }) => cookies.find(({ name }) => name === SESSION_COOKIE));
+      for (const cookie of [session, removed]) {
+        assert.match(cookie?.name ?? '', /^__Host-/);
+        assert.deepEqual([cookie?.path, cookie?.domain, cookie?.httpOnly, cookie?.secure, cookie?.sameSite], ['/', undefined, true, true, 'Lax']);
+      }
+      assert.deepEqual([removed?.value, removed?.expires?.getTime()], ['', 0]);
+    });
+  });
+
   it('finishes sign-ins that the same browser started together, in several tabs', async () => {
     const provider = await FakeProvider.forClient(CLIENT_ID);
     provider.claims = STANDARD_CLAIMS;

@@ -30,7 +30,10 @@ interface CallbackQuery {
   error?: string;
 }
 
-export const SESSION_COOKIE = 'dcs_session';
+// The cookie of a person's session. With the __Host- prefix, no other host of
+// the domain can set it, and put the person in someone else's session.
+export const SESSION_COOKIE = '__Host-dcs_session';
+const COOKIE_OPTIONS = { path: '/', httpOnly: true, secure: true, sameSite: 'lax' } as const;
 
 // The cookie that tells the browser that starts the sign-in of that state from
 // any other, until the person returns from the provider: one for each, so that
@@ -40,7 +43,6 @@ export const SESSION_COOKIE = 'dcs_session';
 function signInCookie(state: string): string {
   return `__Host-dcs_sign_in_${state}`;
 }
-const SIGN_IN_COOKIE_OPTIONS = { path: '/', httpOnly: true, secure: true, sameSite: 'lax' } as const;
 
 // The public keys of the portal's own keys: a provider that registers the
 // portal by its key set reads them there (jwks_uri).
@@ -72,7 +74,7 @@ export function registerAuth(app: FastifyInstance, deps: AuthDependencies): Fast
     const browser = randomBytes(32).toString('base64url');
     deps.sessions.savePendingSignIn({ checks: authorization.checks, browser, returnTo: safeReturnPath(request.query.returnTo) });
     return reply
-      .setCookie(signInCookie(authorization.checks.state), browser, { ...SIGN_IN_COOKIE_OPTIONS, maxAge: PENDING_SIGN_IN_LIFETIME_MS / 1000 })
+      .setCookie(signInCookie(authorization.checks.state), browser, { ...COOKIE_OPTIONS, maxAge: PENDING_SIGN_IN_LIFETIME_MS / 1000 })
       .redirect(authorization.url.href, 303);
   });
 
@@ -80,7 +82,7 @@ export function registerAuth(app: FastifyInstance, deps: AuthDependencies): Fast
     const { state } = request.query;
     const pending = state === undefined ? null : deps.sessions.takePendingSignIn(state, request.cookies[signInCookie(state)]);
     if (pending !== null) {
-      reply.clearCookie(signInCookie(pending.checks.state), SIGN_IN_COOKIE_OPTIONS);
+      reply.clearCookie(signInCookie(pending.checks.state), COOKIE_OPTIONS);
     }
     if (request.query.error !== undefined) {
       return sendMessagePage(reply, 403, 'Sign-in refused', `The identity provider refused the sign-in (${request.query.error}).`);
@@ -103,19 +105,13 @@ export function registerAuth(app: FastifyInstance, deps: AuthDependencies): Fast
     const session = deps.sessions.createSession(result.user, result.tokens);
     request.log.info({ user: session.user.id }, 'Signed in');
     return reply
-      .setCookie(SESSION_COOKIE, session.id, {
-        path: '/',
-        httpOnly: true,
-        secure: true,
-        sameSite: 'lax',
-        expires: new Date(session.expiresAt),
-      })
+      .setCookie(SESSION_COOKIE, session.id, { ...COOKIE_OPTIONS, expires: new Date(session.expiresAt) })
       .redirect(pending.returnTo, 303);
   });
 
   app.post('/auth/logout', async (request, reply) => {
     const session = deps.sessions.findSession(request.cookies[SESSION_COOKIE]);
-    reply.clearCookie(SESSION_COOKIE, { path: '/' });
+    reply.clearCookie(SESSION_COOKIE, COOKIE_OPTIONS);
     if (session === null) {
       return reply.redirect('/', 303);
     }
