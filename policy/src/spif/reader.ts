@@ -2,7 +2,7 @@ import { readdir, readFile } from 'node:fs/promises';
 import path from 'node:path';
 import type { Element } from '@xmldom/xmldom';
 import { childrenNamed, parseXml } from '../xml.ts';
-import { classificationNamed, sameName, tagSetNamed } from './lookup.ts';
+import { categoryNamed, classificationNamed, sameName, tagSetNamed } from './lookup.ts';
 import { readPolicySettings, settingsFileOf } from './policy-settings.ts';
 import type {
   CategoryGroup,
@@ -302,16 +302,19 @@ function projectExtension(root: Element, localName: string): Element | null {
 }
 
 // The rollup indicator, from the SPIF's extensions or the settings beside
-// it, which must name an informative category of the policy.
+// it, which must name an informative category of the policy, as the SPIF
+// spells its tag set and category: the document label is computed from
+// those names.
 function informativeRollupIndicator(policy: SecurityPolicy, indicator: RollupIndicator | null): RollupIndicator | null {
   if (indicator === null) {
     return null;
   }
   const tagSet = tagSetNamed(policy, indicator.tagSet);
-  if (tagSet === null || tagSet.type !== 'INFORMATIVE' || !tagSet.categories.some((category) => sameName(category.name, indicator.category))) {
+  const category = tagSet === null || tagSet.type !== 'INFORMATIVE' ? null : categoryNamed(tagSet, indicator.category);
+  if (tagSet === null || category === null) {
     throw new SpifError(`the rollup indicator must be an informative category (${described(indicator)})`);
   }
-  return indicator;
+  return { tagSet: tagSet.name, category: category.name };
 }
 
 function sameIndicator(one: RollupIndicator, other: RollupIndicator): boolean {

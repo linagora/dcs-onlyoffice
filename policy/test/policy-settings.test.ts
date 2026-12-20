@@ -86,10 +86,12 @@ describe('policy settings beside a SPIF', () => {
     }
   });
 
-  it("adds the rollup indicator that the policy's settings give to a document label under the clear-parts rule", async () => {
-    const rollupIndicator = { tagSet: 'Administrative', category: 'MEDICAL' };
-    assert.equal(await documentLabelCode(await folderWithIssuedSpif({ ...SETTINGS, rollupIndicator })), 'EXAMPLE:1/3.2');
-  });
+  // Names in a security policy ignore case.
+  for (const [tagSet, category] of [['Administrative', 'MEDICAL'], ['administrative', 'medical']]) {
+    it(`adds the rollup indicator that the policy's settings give as ${tagSet} / ${category} to a document label under the clear-parts rule`, async () => {
+      assert.equal(await documentLabelCode(await folderWithIssuedSpif({ ...SETTINGS, rollupIndicator: { tagSet, category } })), 'EXAMPLE:1/3.2');
+    });
+  }
 
   it('starts with settings that name their policy in another case', async () => {
     assert.equal(await namespaceOf(await folderWithIssuedSpif({ ...SETTINGS, policy: { ...EXAMPLE, name: 'example' } })), 'example.fictional.test');
@@ -109,25 +111,33 @@ describe('policy settings beside a SPIF', () => {
   }
 });
 
-// The platform's extensions, which a SPIF it wrote itself may carry.
-const EXTENSIONS = `<spif:extensions xmlns:dcs="urn:linagora:dcs:spif:1">
-    <dcs:rollupIndicator tagSet="Administrative" category="STAFF"/>
+// The platform's extensions, which a SPIF it wrote itself may carry, with
+// the rollup indicator spelt as given.
+function extensions(tagSet: string, category: string): string {
+  return `<spif:extensions xmlns:dcs="urn:linagora:dcs:spif:1">
+    <dcs:rollupIndicator tagSet="${tagSet}" category="${category}"/>
     <dcs:attributeNamespace name="example.fictional.test"/>
   </spif:extensions>`;
+}
 
-// A folder holding the EXAMPLE SPIF with the platform's extensions, and the
-// settings beside it when given.
-async function folderWithExtendedSpif(settings: unknown): Promise<string> {
+// A folder holding the EXAMPLE SPIF with the platform's extensions, whose
+// rollup indicator is Administrative / STAFF unless given, and the settings
+// beside it when given.
+async function folderWithExtendedSpif(settings: unknown, [tagSet, category] = ['Administrative', 'STAFF']): Promise<string> {
   const folder = await folderWithIssuedSpif(settings);
   const spif = await readFile(EXAMPLE_SPIF, 'utf8');
   assert.ok(spif.includes('</spif:SPIF>'));
-  await writeFile(path.join(folder, 'example.spif.xml'), spif.replace('</spif:SPIF>', `${EXTENSIONS}\n</spif:SPIF>`));
+  await writeFile(path.join(folder, 'example.spif.xml'), spif.replace('</spif:SPIF>', `${extensions(tagSet, category)}\n</spif:SPIF>`));
   return folder;
 }
 
 describe('policy settings beside a SPIF that carries the extensions', () => {
   it('reads the extensions of a SPIF without settings, as before', async () => {
     assert.equal(await namespaceOf(await folderWithExtendedSpif(null)), 'example.fictional.test');
+  });
+
+  it("adds the rollup indicator that the SPIF's extensions give in another case to a document label", async () => {
+    assert.equal(await documentLabelCode(await folderWithExtendedSpif(null, ['administrative', 'staff'])), 'EXAMPLE:1/3.1');
   });
 
   it('starts when the settings give what the extensions give, whatever the case of the namespace', async () => {
