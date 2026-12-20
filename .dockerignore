@@ -7,6 +7,7 @@ docs
 **/playwright-report
 **/.env
 # The local files that Git ignores never enter an image, even one built from
-# a working copy: seeds with real addresses, a real tenant's label mapping.
+# a working copy: seeds with real addresses, a real tenant's label mapping, a
+# security policy that must not be published.
 deploy/directory/seeds/local-*.json
-deploy/spif/local-*.json
+deploy/spif/local-*
