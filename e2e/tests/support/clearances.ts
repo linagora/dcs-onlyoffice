@@ -33,8 +33,25 @@ export const BOB_TERMS: Terms = {
 export const CHLOE = `chloe.bernard@${MAIL_DOMAIN}`;
 export const CHLOE_TERMS: Terms = { classification: 'NON PROTEGE', categories: [], validFrom: '2026-01-01', validThrough: '2035-12-31' };
 
+export const ERIN = `erin.petit@${MAIL_DOMAIN}`;
+// Dan holds no clearance in the demo seed.
+export const DAN = `dan.moreau@${MAIL_DOMAIN}`;
+
 export function entryForm(page: Page, email: string): Locator {
   return page.getByRole('form', { name: `Clearance of ${email}` });
+}
+
+// The row of the administration page that holds an entry.
+export function entryRow(page: Page, email: string): Locator {
+  return page.getByRole('row').filter({ has: entryForm(page, email) });
+}
+
+// The columns of the administration page's rows, in their order.
+const ENTRY_COLUMNS = ['person', 'identity', 'nationality', 'policy', 'source', 'clearance'] as const;
+
+// A cell of the row that holds an entry.
+export function entryCell(page: Page, email: string, column: (typeof ENTRY_COLUMNS)[number]): Locator {
+  return entryRow(page, email).getByRole('cell').nth(ENTRY_COLUMNS.indexOf(column));
 }
 
 export async function shownTerms(page: Page, email: string): Promise<Terms> {

@@ -1,7 +1,7 @@
 import type { Browser, Page } from '@playwright/test';
 import { DEMO_ACCOUNTS, signedInPage } from './support/accounts.ts';
-import { ALICE, ALICE_TERMS, CHLOE, CHLOE_TERMS, entryForm, saveTerms, shownTerms, withTerms, yesterday } from './support/clearances.ts';
-import { DOMAIN } from './support/deployment.ts';
+import { ALICE, ALICE_TERMS, BOB, CHLOE, CHLOE_TERMS, ERIN, entryCell, entryForm, entryRow, saveTerms, shownTerms, withTerms, yesterday } from './support/clearances.ts';
+import { DOMAIN, deploymentSetting } from './support/deployment.ts';
 import { openDocument, openNewDocument, waitForEditorReady } from './support/documents.ts';
 import { expect, test } from './support/fixtures.ts';
 import { markedText } from './support/marker.ts';
@@ -24,16 +24,16 @@ const PANEL_REACTION_MS = 10_000;
 // anyway.
 const LOCK_RELEASE_SEEN_MS = 6_000;
 
-// A write of alice's own terms: refused, it would change nothing either.
+// A write that names no entry of the directory: refused, it would change
+// nothing either.
 const HARMLESS_WRITE = {
-  email: ALICE,
-  policy: 'DEMO-FR',
+  entry: '00000000-0000-4000-8000-000000000000',
   classification: ALICE_TERMS.classification,
   validFrom: ALICE_TERMS.validFrom,
   validThrough: ALICE_TERMS.validThrough,
 };
 
-test('the administration page lists every clearance of the directory', async ({ page }) => {
+test('the administration page lists every clearance of the directory, with who it belongs to and where it came from', async ({ page }) => {
   await page.goto('/');
   await page.getByRole('link', { name: 'Clearances' }).click();
 
@@ -42,7 +42,7 @@ test('the administration page lists every clearance of the directory', async ({ 
   for (const email of emails) {
     await expect(entryForm(page, email)).toBeVisible();
   }
-  const bob = page.getByRole('row').filter({ has: entryForm(page, 'bob.walker@dcs.test') });
+  const bob = entryRow(page, 'bob.walker@dcs.test');
   await expect(bob).toContainText('Bob Walker');
   await expect(bob).toContainText('GBR');
   expect(await shownTerms(page, 'bob.walker@dcs.test')).toEqual({
@@ -51,6 +51,31 @@ test('the administration page lists every clearance of the directory', async ({ 
     validFrom: '2026-01-01',
     validThrough: '2035-12-31',
   });
+  // The page's administrator, alice, has signed in: her clearance is attached
+  // to her subject, under the stack's issuer.
+  const aliceIdentity = entryCell(page, ALICE, 'identity');
+  await expect(aliceIdentity).toContainText(deploymentSetting('OIDC_ISSUER'));
+  await expect(aliceIdentity).not.toContainText('Waiting for the first sign-in');
+  // No test changes erin's clearance, which the seed gave.
+  await expect(entryCell(page, ERIN, 'source')).toHaveText('Seed file');
+});
+
+test('the administration page finds people by part of their name or e-mail address, and an entry saved there is an administrator’s', async ({ page }) => {
+  await page.goto('/admin/clearances');
+  const search = page.getByRole('search', { name: 'Search the clearances' });
+  const entries = page.getByRole('form', { name: /^Clearance of / });
+
+  await search.getByLabel('Name or e-mail address').fill('walker');
+  await search.getByRole('button', { name: 'Search' }).click();
+  await expect(entries).toHaveCount(1);
+  await expect(entryForm(page, BOB)).toBeVisible();
+  await search.getByLabel('Name or e-mail address').fill('Chloe Ber');
+  await search.getByRole('button', { name: 'Search' }).click();
+  await expect(entries).toHaveCount(1);
+  await expect(entryForm(page, CHLOE)).toBeVisible();
+
+  await saveTerms(page, CHLOE, CHLOE_TERMS);
+  await expect(entryCell(page, CHLOE, 'source')).toHaveText('Entered by an administrator');
 });
 
 // The demo SPIF names its lowest classification NON PROTEGE, without accents,

@@ -26,7 +26,8 @@ mode: all
 services:
   entityresolution:
     # Each person's clearances come from the clearance directory, looked up by
-    # the email of the access token (ADR 0002). A preview in OpenTDF 0.27.
+    # the issuer and subject of the access token (ADR 0002, ADR 0019). A
+    # preview in OpenTDF 0.27.
     mode: multi-strategy
     failure_strategy: fail-fast
     providers:
@@ -46,25 +47,34 @@ services:
         entity_type: subject
         conditions:
           jwt_claims:
-            - claim: email
+            - claim: iss
               operator: exists
-        # Always one row: a person without a clearance valid now gets empty
-        # lists, hence no access. Lists are joined with commas, since the
-        # driver's array format is not portable: the policy service's
+            - claim: sub
+              operator: exists
+        # Always one row: a person without a clearance valid now, or whose
+        # clearance still waits for their first sign-in at the portal, gets
+        # empty lists, hence no access. Lists are joined with commas, since
+        # the driver's array format is not portable: the policy service's
         # directory module describes the format and refuses names that would
-        # break it.
+        # break it. Issuers and subjects are compared exactly, as OpenID
+        # Connect compares them.
         query: |
           WITH valid AS (
             SELECT policy, classification, categories
             FROM directory.clearances
-            WHERE email = lower($1) AND now() >= valid_from AND now() < valid_until
+            WHERE issuer = $1 AND subject = $2 AND now() >= valid_from AND now() < valid_until
           )
           SELECT
             coalesce((SELECT string_agg(policy || ':' || classification, ',') FROM valid), '') AS classifications,
             coalesce((SELECT string_agg(valid.policy || ':' || category, ',') FROM valid, unnest(valid.categories) AS category), '') AS categories
+        # OpenTDF gives the query its parameters in the order of their names,
+        # not of this list: issuer is $1, subject $2.
         input_mapping:
-          - jwt_claim: email
-            parameter: email
+          - jwt_claim: iss
+            parameter: issuer
+            required: true
+          - jwt_claim: sub
+            parameter: subject
             required: true
         output_mapping:
           - source_column: classifications

@@ -1,5 +1,5 @@
 import type { Page } from '@playwright/test';
-import { DEMO_ACCOUNTS, type DemoAccount } from './support/accounts.ts';
+import { DEMO_ACCOUNTS, type DemoAccount, signInEach } from './support/accounts.ts';
 import { expect, test } from './support/fixtures.ts';
 import { arrayField, field } from './support/json.ts';
 import { callPlatform, requestAccessToken } from './support/opentdf.ts';
@@ -96,7 +96,9 @@ async function readableForPolicy(page: Page, clearance: Clearance | null, codes:
   return readable.sort();
 }
 
-test("OpenTDF's decision is the security policy's access decision for every account and label", async ({ page }) => {
+test("OpenTDF's decision is the security policy's access decision for every account and label", async ({ page, browser }) => {
+  // OpenTDF finds a clearance by the subject that a sign-in attaches it to.
+  await signInEach(browser, CLEARANCES.map(({ account }) => account));
   const codes = await labelCodes(page);
   const attributes = new Map<string, string[]>();
   for (const code of codes) {

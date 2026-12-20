@@ -7,7 +7,8 @@ import { expect, test } from './support/fixtures.ts';
 // that it does not trust with clearances, such as the Document Server, gets
 // nothing from it, even when it names a person.
 test('refuses the Document Server the labels of a person it names, and answers whoever holds the client secret', () => {
-  const named = { 'X-User-Email': encodeURIComponent(ALICE) };
+  // The person as the portal's relay names them.
+  const named = { 'X-User-Issuer': encodeURIComponent(deploymentSetting('OIDC_ISSUER')), 'X-User-Id': 'alice', 'X-User-Email': encodeURIComponent(ALICE) };
   const allowedLabels = '/policies/DEMO-FR/labels/allowed';
 
   expect(policyStatusFromDocumentServer(allowedLabels, named)).toBe(401);

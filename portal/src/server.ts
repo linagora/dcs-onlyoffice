@@ -11,6 +11,7 @@ import { registerAuth, requireSession } from './auth/routes.ts';
 import { SessionStore, type UserIdentity } from './auth/sessions.ts';
 import { BindingSignatures } from './binding-signature.ts';
 import { registerClearanceAdmin } from './clearance-admin.ts';
+import { attachPendingClearances } from './clearance-attachment.ts';
 import type { PortalConfig } from './config.ts';
 import { Journal } from './journal.ts';
 import { registerJournalAdmin } from './journal-admin.ts';
@@ -70,6 +71,9 @@ interface PortionPageRoute {
 }
 
 const SESSION_LIFETIME_MS = 12 * 60 * 60 * 1000;
+// As long as a sign-in waits for the clearances that wait for the person to
+// be attached, as for an access decision.
+const ATTACHMENT_TIMEOUT_MS = 10_000;
 const FORCE_SAVE_ATTEMPTS = 10;
 const FORCE_SAVE_RETRY_MS = 500;
 
@@ -87,7 +91,18 @@ export function buildServer(config: PortalConfig): FastifyInstance {
   app.register(fastifyCookie);
   const oidc = new OidcClient(config.oidc);
   const sessions = new SessionStore(SESSION_LIFETIME_MS);
-  registerAuth(app, { oidc, sessions, portalPublicUrl: config.portalPublicUrl });
+  const policyService = new PolicyService(config.policyInternalUrl, config.policyClientSecret);
+  const journal = new Journal(config.journalDatabase, app.log);
+  app.addHook('onClose', async () => journal.close());
+  // At each sign-in, the clearances granted to the person before their first
+  // one are attached to their subject.
+  const clearanceAttachment = { policyService, administrationSecret: config.directoryAdministrationSecret, journal, timeoutMs: ATTACHMENT_TIMEOUT_MS };
+  registerAuth(app, {
+    oidc,
+    sessions,
+    portalPublicUrl: config.portalPublicUrl,
+    onSignIn: (signIn, log) => attachPendingClearances(clearanceAttachment, signIn, log),
+  });
   // HTML forms: a field sent several times, such as a list of checkboxes,
   // keeps every value.
   app.addContentTypeParser(
@@ -101,10 +116,7 @@ export function buildServer(config: PortalConfig): FastifyInstance {
   app.get('/healthz', async () => ({ status: 'ok' }));
 
   const storedLabels = new StoredLabels();
-  const policyService = new PolicyService(config.policyInternalUrl, config.policyClientSecret);
   const documentAccess = new DocumentAccessCheck(policyService, storedLabels, app.log);
-  const journal = new Journal(config.journalDatabase, app.log);
-  app.addHook('onClose', async () => journal.close());
   const labelJournal = new LabelJournal(policyService, journal, app.log);
   const bindingSignatures = new BindingSignatures(config.policyInternalUrl, config.bindingSignatureSecret, journal, app.log, async (id) =>
     latestSignatureOf(config.documentsDirectory, id),

@@ -16,11 +16,41 @@ export interface ClearanceTermsRequest {
   categories: string[];
 }
 
-// A clearance as a seed file or an administrator gives it.
-export interface ClearanceRequest extends ClearanceTermsRequest {
+// Where an entry of the directory came from: entered by an administrator, or
+// read from the seed files at the service's start; later received from an
+// identity provider, which delivers a clearance in a claim, or from a
+// directory that holds clearances (ADR 0019).
+export const CLEARANCE_SOURCES = ['administrator', 'seed', 'identity-provider', 'directory'] as const;
+export type ClearanceSource = (typeof CLEARANCE_SOURCES)[number];
+
+// A person as the directory knows them: the issuer of their identity, as the
+// tokens the portal receives name it, behind a broker the broker's, and the
+// subject that issuer names them by.
+export interface SubjectIdentifier {
+  issuer: string;
+  subject: string;
+}
+
+// Who a clearance belongs to, and where it came from. The subject is null
+// while the clearance is pending: granted before the person's first sign-in,
+// it waits under their issuer and e-mail address, and is attached to their
+// subject at that sign-in.
+export interface ClearanceHolder {
+  issuer: string;
+  subject: string | null;
   email: string;
   name: string;
   nationality: string | null;
+  source: ClearanceSource;
+}
+
+// Who a clearance or a request belongs to, and where it came from.
+export function clearanceHolder({ issuer, subject, email, name, nationality, source }: ClearanceHolder): ClearanceHolder {
+  return { issuer, subject, email, name, nationality, source };
+}
+
+// A clearance as a seed file or an administrator gives it.
+export interface ClearanceRequest extends ClearanceTermsRequest, ClearanceHolder {
   policy: string;
   validFrom: Date;
   validUntil: Date;
@@ -34,15 +64,17 @@ export interface ClearanceTerms {
   categories: HeldCategory[];
 }
 
-// What one person may read under one security policy.
-export interface Clearance extends ClearanceTerms {
-  email: string;
-  name: string;
-  // Shown to administrators only: no access rule reads it.
-  nationality: string | null;
+// What one person may read under one security policy. The nationality is
+// shown to administrators only: no access rule reads it.
+export interface Clearance extends ClearanceTerms, ClearanceHolder {
   policy: string;
   validFrom: Date;
   validUntil: Date;
+}
+
+// A clearance the directory holds, with the identifier it gives the entry.
+export interface DirectoryEntry extends Clearance {
+  id: string;
 }
 
 export type ClearanceCheck = { ok: true; clearance: Clearance } | { ok: false; error: string };
@@ -72,9 +104,12 @@ export function heldCategoryOf(text: string): HeldCategory | null {
   return separator <= 0 ? null : { tagSet: text.slice(0, separator), name: text.slice(separator + 1) };
 }
 
-// A clearance as the directory's API shows it: categories as the directory
+// An entry as the directory's API shows it: categories as the directory
 // writes them, dates in ISO 8601.
 export interface ClearanceView {
+  id: string;
+  issuer: string;
+  subject: string | null;
   email: string;
   name: string;
   nationality: string | null;
@@ -83,18 +118,18 @@ export interface ClearanceView {
   categories: string[];
   validFrom: string;
   validUntil: string;
+  source: ClearanceSource;
 }
 
-export function clearanceView(clearance: Clearance): ClearanceView {
+export function clearanceView(entry: DirectoryEntry): ClearanceView {
   return {
-    email: clearance.email,
-    name: clearance.name,
-    nationality: clearance.nationality,
-    policy: clearance.policy,
-    classification: clearance.classification,
-    categories: clearance.categories.map(categoryText),
-    validFrom: clearance.validFrom.toISOString(),
-    validUntil: clearance.validUntil.toISOString(),
+    id: entry.id,
+    ...clearanceHolder(entry),
+    policy: entry.policy,
+    classification: entry.classification,
+    categories: entry.categories.map(categoryText),
+    validFrom: entry.validFrom.toISOString(),
+    validUntil: entry.validUntil.toISOString(),
   };
 }
 
@@ -145,6 +180,14 @@ export function checkClearance(request: ClearanceRequest, policies: SecurityPoli
   if (!/^[^\s@]+@[^\s@]+$/.test(email)) {
     return { ok: false, error: `${request.email} is not an email address` };
   }
+  // Issuers and subjects are compared exactly, as OpenID Connect compares
+  // them: the directory keeps them as given.
+  if (request.issuer === '') {
+    return { ok: false, error: `${email}: the clearance names no issuer` };
+  }
+  if (request.subject === '') {
+    return { ok: false, error: `${email}: the clearance names an empty subject` };
+  }
   const policy = policyNamed(policies, request.policy);
   if (policy === null) {
     return { ok: false, error: `${email}: unknown security policy ${request.policy}` };
@@ -164,16 +207,7 @@ export function checkClearance(request: ClearanceRequest, policies: SecurityPoli
   }
   return {
     ok: true,
-    clearance: {
-      email,
-      name: request.name,
-      nationality: request.nationality,
-      policy: policy.name,
-      classification,
-      categories,
-      validFrom: request.validFrom,
-      validUntil: request.validUntil,
-    },
+    clearance: { ...clearanceHolder(request), email, policy: policy.name, classification, categories, validFrom: request.validFrom, validUntil: request.validUntil },
   };
 }
 

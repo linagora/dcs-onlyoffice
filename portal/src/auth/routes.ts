@@ -1,4 +1,4 @@
-import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
+import type { FastifyBaseLogger, FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import { acceptsPage, sendMessagePage } from '../pages.ts';
 import type { OidcClient, SignInResult } from './oidc.ts';
 import type { Session, SessionStore } from './sessions.ts';
@@ -9,10 +9,15 @@ declare module 'fastify' {
   }
 }
 
+// What happens at each sign-in, before the person's session starts, which
+// leaves the sign-in to go on whatever it meets.
+export type SignInHandler = (signIn: SignInResult, log: FastifyBaseLogger) => Promise<void>;
+
 export interface AuthDependencies {
   oidc: OidcClient;
   sessions: SessionStore;
   portalPublicUrl: string;
+  onSignIn: SignInHandler | null;
 }
 
 interface LoginQuery {
@@ -73,6 +78,9 @@ export function registerAuth(app: FastifyInstance, deps: AuthDependencies): Fast
       // the log.
       request.log.warn({ err: error }, 'The sign-in could not be completed');
       return sendMessagePage(reply, 400, 'Sign-in failed', 'The sign-in could not be completed. Please sign in again.');
+    }
+    if (deps.onSignIn !== null) {
+      await deps.onSignIn(result, request.log);
     }
     const session = deps.sessions.createSession(result.user, result.tokens);
     request.log.info({ user: session.user.id }, 'Signed in');

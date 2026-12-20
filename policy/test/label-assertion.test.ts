@@ -8,11 +8,10 @@ import { after, before, describe, it } from 'node:test';
 import type { FastifyInstance } from 'fastify';
 import { type Assertion, LABEL_SCHEMA, signingInputOf } from './assertion-signing-input.ts';
 import { type Authority, authority, bindingSigner, DAY_MS, freshLists, intermediate, issued, NOW, type PemSigner, revocationList, STALE, type Signer, selfSigned } from './certificates.ts';
-import { MemoryClearanceStore } from './clearance-store.ts';
 import { asClient, type Person, policyServer, relayHeaders } from './client.ts';
+import { demoClearanceDirectory } from './demo-directory.ts';
 
 const DEMO_SPIFS = path.join(import.meta.dirname, '..', '..', 'deploy', 'spif');
-const DEMO_SEEDS = path.join(import.meta.dirname, '..', '..', 'deploy', 'directory', 'seeds');
 const SECRET = 'fictional-label-assertion-secret';
 
 // Codes of the demo SPIF's labels.
@@ -82,7 +81,7 @@ describe('the signature of portion label assertions', () => {
     const { bindingKey: binding = bindingKey, tokenCertificates = [], ...others } = settings;
     return policyServer({
       spifDirectory: DEMO_SPIFS,
-      clearanceDirectory: { store: new MemoryClearanceStore(), seedFolder: DEMO_SEEDS },
+      clearanceDirectory: await demoClearanceDirectory(),
       bindingSignature: {
         secret: SECRET,
         signer: bindingSigner(binding),

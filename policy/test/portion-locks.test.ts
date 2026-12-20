@@ -3,10 +3,10 @@ import path from 'node:path';
 import { after, before, beforeEach, describe, it } from 'node:test';
 import type { FastifyInstance } from 'fastify';
 import { MemoryClearanceStore } from './clearance-store.ts';
-import { asClient, type Person, policyServer, relayHeaders } from './client.ts';
+import { asClient, DEMO_ISSUER, type Person, policyServer, relayHeaders } from './client.ts';
+import { demoClearanceDirectory } from './demo-directory.ts';
 
 const DEMO_SPIFS = path.join(import.meta.dirname, '..', '..', 'deploy', 'spif');
-const DEMO_SEEDS = path.join(import.meta.dirname, '..', '..', 'deploy', 'directory', 'seeds');
 const LEASE_MS = 20_000;
 const START = new Date('2026-09-28T10:00:00.000Z');
 
@@ -59,7 +59,7 @@ describe('portion locks', () => {
   before(async () => {
     server = await policyServer({
       spifDirectory: DEMO_SPIFS,
-      clearanceDirectory: { store, seedFolder: DEMO_SEEDS },
+      clearanceDirectory: await demoClearanceDirectory(store),
       portionLockLeaseMs: LEASE_MS,
       now: () => clock,
     });
@@ -160,7 +160,7 @@ describe('portion locks', () => {
     assert.deepEqual(await listedWith(ALICE, asked), { locks, readable: [DIFFUSION_RESTREINTE, SPECIAL_FRANCE] });
     assert.deepEqual(await listedWith(BOB, asked), { locks, readable: [DIFFUSION_RESTREINTE] });
 
-    const alice = await store.clearanceOf(ALICE.email, 'DEMO-FR');
+    const alice = await store.clearanceOf({ issuer: DEMO_ISSUER, subject: ALICE.id }, 'DEMO-FR');
     assert.ok(alice !== null);
     try {
       await store.update({ ...alice, categories: alice.categories.filter((category) => category.name !== 'SPECIAL FRANCE') });

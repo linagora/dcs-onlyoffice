@@ -1,8 +1,22 @@
 import type { FastifyRequest } from 'fastify';
+import type { SubjectIdentifier } from './directory/clearance.ts';
 
 // The portal relay sends the caller's identity URI-encoded.
 export function callerEmail(request: FastifyRequest): string | null {
-  const header = request.headers['x-user-email'];
+  return headerText(request, 'x-user-email');
+}
+
+// The issuer of the caller's identity and the subject it names them by, as
+// the token the portal received gives them, by which the clearance directory
+// knows the caller; null without either.
+export function callerSubjectIdentifier(request: FastifyRequest): SubjectIdentifier | null {
+  const issuer = headerText(request, 'x-user-issuer');
+  const subject = headerText(request, 'x-user-id');
+  return issuer === null || subject === null ? null : { issuer, subject };
+}
+
+function headerText(request: FastifyRequest, name: string): string | null {
+  const header = request.headers[name];
   const value = typeof header === 'string' ? decodeURIComponent(header) : '';
   return value === '' ? null : value;
 }

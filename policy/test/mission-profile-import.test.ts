@@ -11,21 +11,21 @@ import type { PolicyServerOptions } from '../src/server.ts';
 import type { SecurityPolicy } from '../src/spif/model.ts';
 import { parseSpif } from '../src/spif/reader.ts';
 import { type Authority, authority, bindingSigner, freshAround, issued, NOW, revocationList, type Signer } from './certificates.ts';
-import { MemoryClearanceStore } from './clearance-store.ts';
-import { asClient, policyServer } from './client.ts';
+import { type Person, policyServer, relayHeaders } from './client.ts';
+import { demoClearanceDirectory } from './demo-directory.ts';
 import { MemoryMissionProfileStore } from './mission-profile-store.ts';
 
 const DEMO_SPIFS = path.join(import.meta.dirname, '..', '..', 'deploy', 'spif');
-const DEMO_SEEDS = path.join(import.meta.dirname, '..', '..', 'deploy', 'directory', 'seeds');
 const DEMO_FR_SPIF = path.join(DEMO_SPIFS, 'demo-fr.spif.xml');
 const SECRET = 'fictional-administration-secret';
 // The demo seed's people: alice holds DIFFUSION RESTREINTE with SPECIAL
 // FRANCE, which the profiles' label requires; bob holds no SPECIAL FRANCE.
-const ALICE = 'alice.martin@dcs.test';
-const BOB = 'bob.walker@dcs.test';
+const ALICE = { id: 'alice', name: 'Alice Martin', email: 'alice.martin@dcs.test' };
+const BOB = { id: 'bob', name: 'Bob Walker', email: 'bob.walker@dcs.test' };
 
-function asAdministrator(email: string): Record<string, string> {
-  return { authorization: `Bearer ${SECRET}`, 'x-user-email': encodeURIComponent(email) };
+// The portal's call for a person, with the administration secret.
+function asAdministrator(person: Person): Record<string, string> {
+  return { ...relayHeaders(person), authorization: `Bearer ${SECRET}` };
 }
 
 // Waits until the condition holds, or until the time given has passed.
@@ -68,7 +68,7 @@ describe('mission profile import', () => {
   async function service(store: MemoryMissionProfileStore, revocationLists: string = lists, extra: Partial<PolicyServerOptions> = {}): Promise<FastifyInstance> {
     const server = await policyServer({
       spifDirectory: DEMO_SPIFS,
-      clearanceDirectory: { store: new MemoryClearanceStore(), seedFolder: DEMO_SEEDS },
+      clearanceDirectory: await demoClearanceDirectory(),
       directoryAdministrationSecret: SECRET,
       missionProfiles: {
         store,
@@ -137,8 +137,8 @@ describe('mission profile import', () => {
     return { status: response.statusCode, body: response.json() };
   }
 
-  async function inForce(server: FastifyInstance, email: string): Promise<{ profiles: { mission: string; version: number }[]; hidden: number }> {
-    const response = await server.inject({ method: 'GET', url: '/missions/profiles', headers: asAdministrator(email) });
+  async function inForce(server: FastifyInstance, person: Person): Promise<{ profiles: { mission: string; version: number }[]; hidden: number }> {
+    const response = await server.inject({ method: 'GET', url: '/missions/profiles', headers: asAdministrator(person) });
     assert.equal(response.statusCode, 200, response.body);
     return response.json();
   }
@@ -315,7 +315,7 @@ describe('mission profile import', () => {
   it('answers the portal only, with the administration secret', async () => {
     const server = await service(new MemoryMissionProfileStore());
 
-    const response = await server.inject({ method: 'GET', url: '/missions/profiles', headers: { ...asClient, 'x-user-email': encodeURIComponent(ALICE) } });
+    const response = await server.inject({ method: 'GET', url: '/missions/profiles', headers: relayHeaders(ALICE) });
 
     assert.equal(response.statusCode, 403);
   });

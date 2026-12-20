@@ -14,6 +14,9 @@ import { calculateJwkThumbprint, exportJWK, generateKeyPair, type JWK, jwtVerify
 import { type ClaimNames, type ClientCredentials, OidcClient, type OidcSettings, type SignInResult, STANDARD_CLAIM_NAMES } from '../src/auth/oidc.ts';
 import { registerAuth } from '../src/auth/routes.ts';
 import { SessionStore } from '../src/auth/sessions.ts';
+import { attachPendingClearances, type ClearanceAttachment } from '../src/clearance-attachment.ts';
+import type { JournalEntry } from '../src/journal.ts';
+import { PolicyService } from '../src/policy-service.ts';
 import { FakeProvider } from './fake-provider.ts';
 import { fieldOf } from './json.ts';
 
@@ -32,8 +35,17 @@ const NEXT_KEY_LABEL = 'portal-client-next';
 const DECRYPTION_KEY_LABEL = 'portal-decryption';
 const NEXT_DECRYPTION_KEY_LABEL = 'portal-decryption-next';
 const ASSERTION_TYPE = 'urn:ietf:params:oauth:client-assertion-type:jwt-bearer';
-// The person the provider signs in, as the portal should see them.
-const ALICE = { id: 'alice', name: 'Alice Martin', email: 'alice.martin@dcs.test', username: 'alice', groups: ['dcs-maquette-admin'], administrator: true };
+// The person the provider signs in, as the portal should see them: known by
+// the issuer of their identity and the subject it names them by.
+const ALICE = {
+  issuer: 'https://idp.fictional.test',
+  id: 'alice',
+  name: 'Alice Martin',
+  email: 'alice.martin@dcs.test',
+  username: 'alice',
+  groups: ['dcs-maquette-admin'],
+  administrator: true,
+};
 
 function base64(text: string): string {
   return Buffer.from(text, 'utf8').toString('base64');
@@ -192,8 +204,8 @@ describe("The portal's sign-in client", () => {
 
   // What the portal's sign-in routes, before the portal's own handling of
   // errors, answer to the callback of a sign-in at the provider, and the
-  // lines of their log.
-  async function callbackAnswer(provider: FakeProvider): Promise<{ statusCode: number; type: string; body: string; logLines: string[] }> {
+  // lines of their log; at each sign-in, they attach clearances when told how.
+  async function callbackAnswer(provider: FakeProvider, attachment: ClearanceAttachment | null = null): Promise<{ statusCode: number; type: string; body: string; logLines: string[] }> {
     const logLines: string[] = [];
     const app = fastify({
       logger: {
@@ -206,7 +218,12 @@ describe("The portal's sign-in client", () => {
     });
     try {
       await app.register(fastifyCookie);
-      registerAuth(app, { oidc: clientFacing(provider), sessions: new SessionStore(60_000), portalPublicUrl: 'https://portail.fictional.test' });
+      registerAuth(app, {
+        oidc: clientFacing(provider),
+        sessions: new SessionStore(60_000),
+        portalPublicUrl: 'https://portail.fictional.test',
+        onSignIn: attachment === null ? null : (signIn, log) => attachPendingClearances(attachment, signIn, log),
+      });
       const login = await app.inject({ method: 'GET', url: '/auth/login' });
       const callback = provider.authorize(new URL(String(login.headers.location)));
       const answer = await app.inject({ method: 'GET', url: `${callback.pathname}${callback.search}` });
@@ -237,6 +254,178 @@ describe("The portal's sign-in client", () => {
 
     assert.deepEqual(user, ALICE);
     assert.equal(provider.userInfoRequests, 0);
+  });
+
+  // A call the policy service received.
+  interface ReceivedCall {
+    headers: Record<string, unknown>;
+    body: unknown;
+  }
+
+  // A policy service that answers each attachment request with that status
+  // and body, after that delay, and records what it received.
+  async function fakePolicyService(status: number, answer: unknown, delayMs = 0): Promise<{ url: string; received: ReceivedCall[]; close(): Promise<void> }> {
+    const received: ReceivedCall[] = [];
+    const service = fastify();
+    service.post('/directory/attachments', async (request, reply) => {
+      received.push({ headers: { ...request.headers }, body: request.body });
+      await new Promise((resolve) => setTimeout(resolve, delayMs));
+      return reply.code(status).send(answer);
+    });
+    const url = await service.listen({ host: '127.0.0.1', port: 0 });
+    return { url, received, close: () => service.close() };
+  }
+
+  // The attachment of clearances at sign-in, through that policy service, to a
+  // journal that keeps the entries it records.
+  function attachmentThrough(url: string, timeoutMs = 10_000): { attachment: ClearanceAttachment; journaled: JournalEntry[] } {
+    const journaled: JournalEntry[] = [];
+    return {
+      attachment: {
+        policyService: new PolicyService(url, 'fictional-policy-client-secret'),
+        administrationSecret: ADMINISTRATION_SECRET,
+        journal: { record: (entry) => journaled.push(entry) },
+        timeoutMs,
+      },
+      journaled,
+    };
+  }
+
+  const ADMINISTRATION_SECRET = 'fictional-administration-secret';
+  // Entries of the clearance directory, as the policy service answers them.
+  const ATTACHED = {
+    id: '6f9619ff-8b86-4d11-b42d-00c04fc964ff',
+    issuer: ALICE.issuer,
+    subject: 'alice',
+    email: ALICE.email,
+    name: ALICE.name,
+    nationality: 'FRA',
+    policy: 'DEMO-FR',
+    classification: 'DIFFUSION RESTREINTE',
+    categories: ['Releasable To:NATO'],
+    validFrom: '2026-01-01T00:00:00.000Z',
+    validUntil: '2036-01-01T00:00:00.000Z',
+    source: 'seed',
+  };
+  const WAITING = { ...ATTACHED, id: '1c3b8d2e-5a77-4f0e-9a51-7d2c4b6e8f10', subject: null, policy: 'DEMO-UK', source: 'administrator' };
+  const HOLDER = { role: 'holder', id: 'alice', name: ALICE.name, email: ALICE.email };
+
+  it('asks the policy service at each sign-in to attach the clearances that wait for the person, and journals each one it attaches or leaves waiting', async () => {
+    const provider = await FakeProvider.forClient(CLIENT_ID);
+    provider.claims = { ...STANDARD_CLAIMS, email_verified: true };
+    const service = await fakePolicyService(200, { attached: [ATTACHED], refused: [{ clearance: WAITING, reason: 'already-held' }] });
+    const { attachment, journaled } = attachmentThrough(service.url);
+
+    try {
+      const answer = await callbackAnswer(provider, attachment);
+
+      assert.equal(answer.statusCode, 303);
+      const [call, ...others] = service.received;
+      assert.equal(others.length, 0);
+      assert.equal(call?.headers.authorization, `Bearer ${ADMINISTRATION_SECRET}`);
+      assert.deepEqual([call?.headers['x-user-issuer'], call?.headers['x-user-id']], [encodeURIComponent(ALICE.issuer), 'alice']);
+      assert.deepEqual(call?.body, { issuer: ALICE.issuer, subject: 'alice', email: ALICE.email, emailVerified: true });
+      assert.deepEqual(journaled, [
+        {
+          category: 'clearance',
+          level: 'info',
+          message: 'Clearance attached',
+          documentId: null,
+          fields: { entry: ATTACHED.id, policy: 'DEMO-FR', issuer: ALICE.issuer, subject: 'alice', source: 'seed' },
+          people: [HOLDER],
+        },
+        {
+          category: 'clearance',
+          level: 'warn',
+          message: 'Clearance not attached',
+          documentId: null,
+          fields: { entry: WAITING.id, policy: 'DEMO-UK', issuer: ALICE.issuer, subject: 'alice', source: 'administrator', reason: 'already-held' },
+          people: [HOLDER],
+        },
+      ]);
+    } finally {
+      await service.close();
+    }
+  });
+
+  it('signs the person in when the policy service cannot attach, which the log says, and the clearances keep waiting', async () => {
+    const provider = await FakeProvider.forClient(CLIENT_ID);
+    provider.claims = STANDARD_CLAIMS;
+    const service = await fakePolicyService(503, { error: 'The clearance directory is not administered by this service' });
+    const { attachment, journaled } = attachmentThrough(service.url);
+
+    try {
+      const answer = await callbackAnswer(provider, attachment);
+
+      assert.equal(answer.statusCode, 303);
+      // The ID token does not say whether the provider verified the address.
+      assert.deepEqual(service.received.map((call) => call.body), [{ issuer: ALICE.issuer, subject: 'alice', email: ALICE.email, emailVerified: null }]);
+      assert.deepEqual(journaled, []);
+      const logged = answer.logLines.map((line): unknown => JSON.parse(line)).map((entry) => [fieldOf(entry, 'msg'), fieldOf(entry, 'status')]);
+      assert.ok(
+        logged.some(([message, status]) => message === 'The clearances waiting for the person could not be attached' && status === 503),
+        `the log says why: ${JSON.stringify(logged)}`,
+      );
+    } finally {
+      await service.close();
+    }
+  });
+
+  it('signs the person in when the policy service does not answer in time, which the log says', async () => {
+    const provider = await FakeProvider.forClient(CLIENT_ID);
+    provider.claims = STANDARD_CLAIMS;
+    const service = await fakePolicyService(200, { attached: [ATTACHED], refused: [] }, 2_000);
+    const { attachment, journaled } = attachmentThrough(service.url, 200);
+
+    try {
+      const answer = await callbackAnswer(provider, attachment);
+
+      assert.equal(answer.statusCode, 303);
+      assert.deepEqual(journaled, []);
+      const logged = answer.logLines.map((line): unknown => JSON.parse(line)).map((entry) => [fieldOf(entry, 'msg'), fieldOf(fieldOf(entry, 'err'), 'name')]);
+      assert.ok(
+        logged.some(([message, name]) => message === 'The clearances waiting for the person could not be attached' && name === 'TimeoutError'),
+        `the log says why: ${JSON.stringify(logged)}`,
+      );
+    } finally {
+      await service.close();
+    }
+  });
+
+  // Some providers give the claim as text.
+  it('reads whether the provider verified the address from a claim that gives it as text', async () => {
+    const service = await fakePolicyService(200, { attached: [], refused: [] });
+    const { attachment } = attachmentThrough(service.url);
+
+    try {
+      for (const emailVerified of ['false', 'true']) {
+        const provider = await FakeProvider.forClient(CLIENT_ID);
+        provider.claims = { ...STANDARD_CLAIMS, email_verified: emailVerified };
+        assert.equal((await callbackAnswer(provider, attachment)).statusCode, 303);
+      }
+
+      assert.deepEqual(
+        service.received.map((call) => fieldOf(call.body, 'emailVerified')),
+        [false, true],
+      );
+    } finally {
+      await service.close();
+    }
+  });
+
+  it('asks for no attachment when the ID token gives no e-mail address', async () => {
+    const provider = await FakeProvider.forClient(CLIENT_ID);
+    const { email: _, ...withoutEmail } = STANDARD_CLAIMS;
+    provider.claims = withoutEmail;
+    const service = await fakePolicyService(200, { attached: [], refused: [] });
+    const { attachment } = attachmentThrough(service.url);
+
+    try {
+      assert.equal((await callbackAnswer(provider, attachment)).statusCode, 303);
+      assert.deepEqual(service.received, []);
+    } finally {
+      await service.close();
+    }
   });
 
   it('reads the claims under the names its settings give, such as URIs', async () => {

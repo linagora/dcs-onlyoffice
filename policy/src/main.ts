@@ -57,9 +57,17 @@ const directoryDatabase =
         password: process.env.DIRECTORY_DB_PASSWORD ?? '',
       };
 if (directoryDatabase !== null) {
+  // The issuer of the deployment's identity provider, exactly as its tokens
+  // name it, to which belong the people of seed entries that name no issuer,
+  // and those of the entries kept from before issuers were recorded.
+  const issuer = process.env.DIRECTORY_ISSUER ?? '';
+  if (issuer === '') {
+    throw new Error("DIRECTORY_ISSUER must be set: the clearance directory names the issuer of its people's identities");
+  }
   options.clearanceDirectory = {
     store: new PostgresClearanceStore(directoryDatabase),
     seedFolder: process.env.DIRECTORY_SEED_DIR ?? null,
+    issuer,
   };
   // Without the secret it shares with the portal, nobody administers the directory.
   const administrationSecret = process.env.DIRECTORY_ADMINISTRATION_SECRET ?? '';

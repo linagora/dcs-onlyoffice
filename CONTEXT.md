@@ -159,7 +159,7 @@ The marking of a workbook's document label, shown above and below its editor on 
 _Avoid_: banner
 
 **Journal**:
-The record of what changed labels and access, which administrators read: each change of a base label or of a protected portion, each deletion of a protected portion and each protection of existing content, made in the panel, with who made it; each copy in clear a panel finds, with whose panel found it and where, as the editor names a paragraph or as a workbook's sheet position and row number do, never as a sheet's name; each upload, with the label read from the file and the base label it got, and, for a file that came in a sealed copy, the document label bound to the copy; each export of a sealed copy, with who exported it, the document label it carries, the KAS key it is sealed for and those of the portions it holds, and each export refused, with its reason; each save that lowers a label or removes a protected portion, with who took part in the editing session; each change of a clearance, with the administrator who made it; each editing session ended because someone may no longer open the document; and each stored file served that no longer matches its signature, whose signature uses an algorithm the algorithm setting does not accept, whose signing certificate is untrusted or revoked, whose signature could not be verified for lack of certificate status, that another tool signed in a way the platform could not validate, that holds none, or that holds a Sensitivity Label Information part; and each import of a mission profile, with the mission, the version and the signers, and each import refused, with the reason and whom the signatures name. Entries are only ever added, and never hold a portion's text.
+The record of what changed labels and access, which administrators read: each change of a base label or of a protected portion, each deletion of a protected portion and each protection of existing content, made in the panel, with who made it; each copy in clear a panel finds, with whose panel found it and where, as the editor names a paragraph or as a workbook's sheet position and row number do, never as a sheet's name; each upload, with the label read from the file and the base label it got, and, for a file that came in a sealed copy, the document label bound to the copy; each export of a sealed copy, with who exported it, the document label it carries, the KAS key it is sealed for and those of the portions it holds, and each export refused, with its reason; each save that lowers a label or removes a protected portion, with who took part in the editing session; each change of a clearance, with the administrator who made it; each pending clearance attached at a sign-in, and each left waiting, with why; each editing session ended because someone may no longer open the document; and each stored file served that no longer matches its signature, whose signature uses an algorithm the algorithm setting does not accept, whose signing certificate is untrusted or revoked, whose signature could not be verified for lack of certificate status, that another tool signed in a way the platform could not validate, that holds none, or that holds a Sensitivity Label Information part; and each import of a mission profile, with the mission, the version and the signers, and each import refused, with the reason and whom the signatures name. Entries are only ever added, and never hold a portion's text.
 _Avoid_: audit trail, history, log (for the concept)
 
 **Envelope**:
@@ -231,8 +231,20 @@ What one person may read under one security policy: the highest classification, 
 _Avoid_: habilitation (in English text), entitlement, permissions
 
 **Clearance directory**:
-The record of every person's clearances, kept apart from the identity provider.
+The record of every person's clearances, kept apart from the identity provider. The directory knows each person by the issuer of their identity, exactly as the tokens the portal receives name it, and the subject that issuer names them by; their e-mail address is an attribute that administrators see and search.
 _Avoid_: attribute store, référentiel (in English text)
+
+**Identity issuer**:
+Who vouches for a person's identity in the tokens the portal receives, by its issuer identifier: an identity provider, or, behind an identity broker that re-issues the tokens of the providers it federates, the broker.
+_Avoid_: IdP (for a broker), realm
+
+**Pending clearance**:
+A clearance granted before its holder's first sign-in, which waits under their identity issuer and e-mail address until that sign-in attaches it to their subject.
+_Avoid_: unclaimed clearance, invitation
+
+**Clearance source**:
+Where a clearance came from: entered by an administrator, read from the seed files, or received from an identity provider or a directory; under each security policy, one source is authoritative.
+_Avoid_: origin, provenance
 
 **Access decision**:
 Whether a clearance lets its holder read a label, by the rules of the label's security policy.

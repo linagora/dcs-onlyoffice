@@ -395,6 +395,23 @@ export async function withValidUntilInDirectory(email: string, validUntil: strin
   }
 }
 
+// Grants a person a clearance under the demo policy, valid today, in the
+// clearance directory itself, as an administrator's entry that waits for
+// their next sign-in under the stack's issuer and their e-mail address; runs
+// `during`, then removes the entry, whatever happens.
+export async function withPendingClearance(email: string, name: string, classification: string, during: () => Promise<void>): Promise<void> {
+  const issuer = deploymentSetting('OIDC_ISSUER');
+  asDatabaseOwner(
+    'INSERT INTO directory.clearances (issuer, email, policy, name, nationality, classification, categories, valid_from, valid_until, source) ' +
+      `VALUES ('${issuer}', '${email}', 'DEMO-FR', '${name}', 'FRA', '${classification}', '{}', now() - interval '1 day', now() + interval '1 day', 'administrator')`,
+  );
+  try {
+    await during();
+  } finally {
+    asDatabaseOwner(`DELETE FROM directory.clearances WHERE issuer = '${issuer}' AND email = '${email}' AND policy = 'DEMO-FR'`);
+  }
+}
+
 // The status of a call to the policy service at `path` that the Document
 // Server's container makes, with those headers, as a compromised Document
 // Server would; 0 when no answer came.

@@ -8,6 +8,10 @@ export const CLIENT_SECRET = 'fictional-policy-client-secret';
 // The header of a call from one of them.
 export const asClient: Record<string, string> = { authorization: `Bearer ${CLIENT_SECRET}` };
 
+// The issuer of the demo seed's people, which the deployment's setting names:
+// the stack's identity provider.
+export const DEMO_ISSUER = 'https://idp.dcs.test/';
+
 // A person whom the portal relay names to the policy service.
 export interface Person {
   id: string;
@@ -16,10 +20,12 @@ export interface Person {
 }
 
 // The headers of the portal relay, which calls for a person with the client
-// secret, the free text URI-encoded.
-export function relayHeaders(person: Person): Record<string, string> {
+// secret, the free text URI-encoded: the person's subject goes as their id,
+// beside the issuer of their identity.
+export function relayHeaders(person: Person, issuer: string = DEMO_ISSUER): Record<string, string> {
   return {
     ...asClient,
+    'x-user-issuer': encodeURIComponent(issuer),
     'x-user-id': encodeURIComponent(person.id),
     'x-user-name': encodeURIComponent(person.name),
     'x-user-email': encodeURIComponent(person.email),
