@@ -77,8 +77,11 @@ export interface AuthorizationRequest {
   checks: AuthorizationChecks;
 }
 
+// Whether the provider verified the person's e-mail address is null when the
+// ID token does not say.
 export interface SignInResult {
   user: UserIdentity;
+  emailVerified: boolean | null;
   tokens: SessionTokens;
 }
 
@@ -149,6 +152,7 @@ export class OidcClient {
     // openid-client has checked that the token's issuer is the provider's.
     return {
       user: toUserIdentity({ issuer: idClaims.iss, subject: idClaims.sub }, idClaims, this.#settings.claimNames, this.#settings.administratorsGroup),
+      emailVerified: booleanClaim(idClaims.email_verified),
       tokens: {
         accessToken: tokens.access_token,
         refreshToken: tokens.refresh_token ?? null,
@@ -317,6 +321,15 @@ function groupsClaim(value: unknown): string[] {
     }
   }
   return text.split(/[;,]\s*/).filter((group) => group !== '');
+}
+
+// A boolean claim, which some providers give as text; null when the token
+// gives neither.
+function booleanClaim(value: unknown): boolean | null {
+  if (typeof value === 'boolean') {
+    return value;
+  }
+  return value === 'true' ? true : value === 'false' ? false : null;
 }
 
 function stringClaim(claims: Record<string, unknown>, name: string): string | null {
