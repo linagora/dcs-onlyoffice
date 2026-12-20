@@ -410,37 +410,42 @@ export interface MissionProfileView {
   fields: { path: string; value: string }[];
 }
 
+// A mission whose newest profile no longer verifies, or no longer designates
+// the policies as the instance loads them, since the policy service started.
+export interface MissionWithoutProfileView {
+  mission: string;
+  version: number;
+  reason: string;
+}
+
+// What the policy service shows an administrator of the missions: those
+// whose profile's label their clearance allows, and how many others there
+// are.
+export interface MissionsView {
+  profiles: MissionProfileView[];
+  withoutProfile: MissionWithoutProfileView[];
+  hidden: number;
+}
+
 // The form that imports a profile, then the profile in force of each mission
-// the administrator's clearance allows, field by field, and how many others
-// there are.
-export function renderMissionsPage(user: UserIdentity, profiles: MissionProfileView[] | null, hidden: number, notice: PageNotice): string {
+// the administrator's clearance allows, field by field, the missions without
+// one with the reason, and how many others there are; null when the
+// instance imports no profile.
+export function renderMissionsPage(user: UserIdentity, missions: MissionsView | null, notice: PageNotice): string {
   const messages = [
     notice.saved === null ? '' : `<p class="notice" role="status">${escapeHtml(notice.saved)}</p>`,
     notice.error === null ? '' : `<p class="notice error" role="alert">${escapeHtml(notice.error)}</p>`,
   ].join('');
   const sections =
-    profiles === null
+    missions === null
       ? '<p>This instance imports no mission profile: its policy service has no trust anchors for mission authorities and endorsing authorities.</p>'
-      : `${profiles
-          .map(
-            (profile) => `<section class="mission" aria-label="Mission ${escapeHtml(profile.mission)}">
-  <h3>${escapeHtml(profile.name)} (${escapeHtml(profile.mission)}), version ${profile.version}, ${escapeHtml(profile.state)}</h3>
-  <p>Signed by ${escapeHtml(profile.signers['mission authority'])}, endorsed by ${escapeHtml(profile.signers['endorsing authority'])}.</p>
-  <table>
-    <thead><tr><th>Field</th><th>Value</th></tr></thead>
-    <tbody>${profile.fields.map((field) => `<tr><td>${escapeHtml(field.path)}</td><td>${escapeHtml(field.value)}</td></tr>`).join('')}</tbody>
-  </table>
-</section>`,
-          )
-          .join('')}${profiles.length === 0 && hidden === 0 ? '<p>No mission has a profile in force.</p>' : ''}${
-          hidden === 0 ? '' : `<p>${hidden} profile${hidden === 1 ? '' : 's'} in force that your clearance does not allow ${hidden === 1 ? 'is' : 'are'} not shown.</p>`
-        }`;
+      : renderMissions(missions);
   return page(
     'Missions',
     `${renderHeader(user)}
 <main>
   <h2>Missions</h2>
-  <p>A profile is imported once its mission authority's signature and its endorsement verify, and only if its version is newer than the one the instance holds for its mission. Every import and refusal goes into the journal.</p>
+  <p>A profile is imported once its mission authority's signature and its endorsement verify, the policies it designates are those the instance loads, and only if its version is newer than the one the instance holds for its mission. Every import and refusal goes into the journal.</p>
   ${messages}
   <form class="mission-import" method="post" action="/admin/missions" enctype="multipart/form-data" aria-label="Import a mission profile">
     <label>Mission profile <input type="file" name="profile" accept=".xml,application/xml,text/xml" required></label>
@@ -450,6 +455,36 @@ export function renderMissionsPage(user: UserIdentity, profiles: MissionProfileV
   ${sections}
 </main>`,
   );
+}
+
+function renderMissions({ profiles, withoutProfile, hidden }: MissionsView): string {
+  const withoutProfileSection =
+    withoutProfile.length === 0
+      ? ''
+      : `<section class="missions-without-profile" aria-label="Missions without a profile in force">
+  <h3>Missions without a profile in force</h3>
+  <p>The newest profile of each of these missions no longer verifies, or designates a policy the instance no longer loads as it designates it: the mission has no profile in force until its mission authority issues a new version.</p>
+  <table>
+    <thead><tr><th>Mission</th><th>Version</th><th>Reason</th></tr></thead>
+    <tbody>${withoutProfile.map((mission) => `<tr><td>${escapeHtml(mission.mission)}</td><td>${mission.version}</td><td>${escapeHtml(mission.reason)}</td></tr>`).join('')}</tbody>
+  </table>
+</section>`;
+  return `${profiles
+    .map(
+      (profile) => `<section class="mission" aria-label="Mission ${escapeHtml(profile.mission)}">
+  <h3>${escapeHtml(profile.name)} (${escapeHtml(profile.mission)}), version ${profile.version}, ${escapeHtml(profile.state)}</h3>
+  <p>Signed by ${escapeHtml(profile.signers['mission authority'])}, endorsed by ${escapeHtml(profile.signers['endorsing authority'])}.</p>
+  <table>
+    <thead><tr><th>Field</th><th>Value</th></tr></thead>
+    <tbody>${profile.fields.map((field) => `<tr><td>${escapeHtml(field.path)}</td><td>${escapeHtml(field.value)}</td></tr>`).join('')}</tbody>
+  </table>
+</section>`,
+    )
+    .join('')}${profiles.length === 0 && withoutProfile.length === 0 && hidden === 0 ? '<p>No mission has a profile in force.</p>' : ''}${withoutProfileSection}${
+    hidden === 0
+      ? ''
+      : `<p>${hidden} mission${hidden === 1 ? ' is' : 's are'} not shown: your clearance does not allow the label of ${hidden === 1 ? 'its' : 'their'} profile, or the instance no longer loads the policy of that label.</p>`
+  }`;
 }
 
 // The journal, newest first, one page at a time, with the form of its filters.
