@@ -128,7 +128,8 @@ policy:
   markingLanguage: fr
   # The rule for the document label: clear-parts, under which a policy
   # without a rollup indicator stops the policy service at its start, or
-  # high-water-mark, which needs none (docs/hosting.md).
+  # high-water-mark, which needs none, but under which a policy that names
+  # a national context stops it (docs/hosting.md).
   rollupRule: clear-parts
   portionLockLeaseSeconds: 300
   # A label mapping file inside the image, for instance

@@ -106,7 +106,7 @@ describe('policies that a mission profile designates', () => {
         'The policy 2.25.307322410281139245207613916398536426919, version 1, that the profile designates is not loaded',
         'The policy 2.25.307322410281139245207613916398536426919, version 1, that the profile designates is not loaded',
         'The policy DEMO-NATION (2.25.143208112468129358745121396417640823221) is loaded with version 3, where the profile designates version 2',
-        `The policy DEMO-ALLIANCE (2.25.262009453715340211736487108547298361412), version 7, is loaded from a SPIF whose SHA-256 digest is f4430e6f09ab837513e7d78a0d8f8ad72bf915b376e00c53406f930e1c4c83e1, where the profile designates ${'ab'.repeat(32)}`,
+        `The policy DEMO-ALLIANCE (2.25.262009453715340211736487108547298361412), version 7, is loaded from a SPIF whose SHA-256 digest is dd92afdf079a8c24886344d6029cf1424362ad840f2936e601e3abf48a1b4a48, where the profile designates ${'ab'.repeat(32)}`,
       ],
     );
     assert.deepEqual(await missionsOf(server, ALICE), { missions: [] });
@@ -121,7 +121,7 @@ describe('policies that a mission profile designates', () => {
       .replace('<spif:tagCategory name="XES" lacv="4"/>', '<spif:tagCategory name="XES" lacv="4" obsolete="true"/>')
       .replace(
         '</spif:securityCategoryTagSets>',
-        `<spif:securityCategoryTagSet name="Notes" id="2.25.143208112468129358745121396417640823221.3">
+        `<spif:securityCategoryTagSet name="Notes" id="2.25.143208112468129358745121396417640823221.4">
       <spif:securityCategoryTag name="Notes" tagType="tagType7" tag7Encoding="bitSetAttributes">
         <spif:tagCategory name="EXERCISE" lacv="1"/>
       </spif:securityCategoryTag>

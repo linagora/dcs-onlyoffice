@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { mkdtemp, writeFile } from 'node:fs/promises';
+import { copyFile, mkdtemp, readFile, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { after, before, describe, it } from 'node:test';
@@ -515,8 +515,15 @@ describe('document label rollup with the demo SPIF', () => {
   let clearPartsInEnglish: FastifyInstance;
   before(async () => {
     clearParts = await policyServer({ spifDirectory: DEMO_SPIFS, markingLanguage: 'fr', now: FIXED_NOW });
+    // A national context needs the clear-parts rule: the high-water-mark
+    // server loads the demo SPIF with settings that declare none.
+    const withoutNationalContext = await mkdtemp(path.join(tmpdir(), 'dcs-demo-spif-'));
+    await copyFile(path.join(DEMO_SPIFS, 'demo-fr.spif.xml'), path.join(withoutNationalContext, 'demo-fr.spif.xml'));
+    const { nationalContext, ...settings } = JSON.parse(await readFile(path.join(DEMO_SPIFS, 'demo-fr.spif.json'), 'utf8'));
+    assert.notEqual(nationalContext, undefined);
+    await writeFile(path.join(withoutNationalContext, 'demo-fr.spif.json'), JSON.stringify(settings));
     highWaterMark = await policyServer({
-      spifDirectory: DEMO_SPIFS,
+      spifDirectory: withoutNationalContext,
       markingLanguage: 'fr',
       now: FIXED_NOW,
       rollupRule: 'high-water-mark',

@@ -24,9 +24,16 @@ const CLEARANCES = [
   { person: BOB, categories: ['Context:NORTHWIND 26', 'Releasable To:XDE'] },
   { person: CHLOE, categories: [] },
 ];
+// A national context needs the clear-parts rule, and so a rollup indicator
+// for each policy.
 const NATIONAL_SETTINGS = JSON.stringify({
   policy: { name: 'DEMO-NATION', oid: '2.25.143208112468129358745121396417640823221' },
+  rollupIndicator: { tagSet: 'Composition', category: 'MORE RESTRICTIVE PORTIONS' },
   nationalContext: { tagSet: 'Context', category: 'NATIONAL' },
+});
+const ALLIANCE_SETTINGS = JSON.stringify({
+  policy: { name: 'DEMO-ALLIANCE', oid: '2.25.262009453715340211736487108547298361412' },
+  rollupIndicator: { tagSet: 'Composition', category: 'MORE RESTRICTIVE PORTIONS' },
 });
 
 // The secret with which the portal has packages read and signed.
@@ -51,8 +58,9 @@ describe('mission spaces', () => {
     fixtures = await missionFixtures(CLEARANCES);
     const signer = await selfSigned('Fictional binding signer', 'P-384');
     const boundLabelSigner = await selfSigned('Fictional bound label signer', 'P-256');
-    server = await fixtures.service({ ...fixtures.issuedSpifs(), 'national.spif.json': NATIONAL_SETTINGS }, undefined, {}, null, {
+    server = await fixtures.service({ ...fixtures.issuedSpifs(), 'national.spif.json': NATIONAL_SETTINGS, 'alliance.spif.json': ALLIANCE_SETTINGS }, undefined, {}, null, {
       bindingSignature: { secret: SIGNING_SECRET, signer: bindingSigner(signer), boundLabelSigner: bindingSigner(boundLabelSigner) },
+      rollupRule: 'clear-parts',
     });
     assert.equal((await imported(server, fixtures.profile())).status, 201);
   });
