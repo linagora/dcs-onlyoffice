@@ -88,11 +88,16 @@ describe('the document list', () => {
     assert.doesNotMatch(html, /Mission spaces|mission-space|closed-missions|name="mission"/);
   });
 
-  it("says the spaces cannot be shown, and leaves the missions' documents out, when the policy service cannot tell which missions are open", () => {
-    const html = page([listed('briefing-0001', 'northwind'), listed('notes-0002', null)], null);
+  it("says the spaces cannot be shown, and lists the missions' documents as restricted rows outside any mission, when the policy service cannot tell which missions are open", () => {
+    const html = page([listed('briefing-0001', 'northwind'), listed('plan-0004', 'southern-cross', RESTRICTED), listed('notes-0002', null)], null);
 
     assert.match(html, /The mission spaces cannot be shown: the policy service cannot tell which missions are open to you\. Try again later\./);
-    assert.doesNotMatch(html, /briefing-0001/);
-    assert.match(html, /notes-0002\.docx/);
+    const outside = section(html, '<section class="outside-missions"');
+    assert.match(outside, /<a href="\/documents\/notes-0002\/edit">notes-0002\.docx<\/a>/);
+    assert.deepEqual(outside.match(/<tr class="restricted-document">\s*<td colspan="2">Restricted document: .*?<\/td>/g), [
+      '<tr class="restricted-document">\n  <td colspan="2">Restricted document: <span class="marking">RESTRICTED / SOUTHERN CROSS 27</span></td>',
+      '<tr class="restricted-document">\n  <td colspan="2">Restricted document: <span class="marking">access cannot be checked right now</span></td>',
+    ]);
+    assert.doesNotMatch(html, /briefing-0001|plan-0004|closed-missions/);
   });
 });

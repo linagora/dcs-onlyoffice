@@ -200,7 +200,7 @@ export interface ListOptions {
 // and the documents of missions that are no longer open, which open to be
 // read only and take no new document; `spaces` is null when the policy
 // service cannot tell which missions are open to the person, whose
-// documents are then left out. A document the person may not open shows
+// documents are then restricted rows. A document the person may not open shows
 // only its base label's marking: its name and identifier can be sensitive
 // too, and the restricted documents come last, ordered by marking, so that
 // their place reveals nothing either. Those of a mission whose space the
@@ -215,7 +215,15 @@ export function renderDocumentListPage(
   options: ListOptions,
 ): string {
   const inSpace = new Set(spaces?.map((space) => space.id) ?? []);
-  const outside = documents.filter(({ document, decision }) => document.mission === null || (spaces !== null && !inSpace.has(document.mission) && !decision.open));
+  // Without the spaces, the portal cannot tell where a mission's document
+  // opens, or whether it does: it is a restricted row.
+  const outside = documents.flatMap((listed): ListedDocument[] => {
+    const { document, decision } = listed;
+    if (document.mission === null || (spaces !== null && !inSpace.has(document.mission) && !decision.open)) {
+      return [listed];
+    }
+    return spaces === null ? [{ document, decision: decision.open ? { open: false, reason: 'unavailable' } : decision }] : [];
+  });
   const noLongerOpen = spaces === null ? [] : documents.filter(({ document, decision }) => document.mission !== null && !inSpace.has(document.mission) && decision.open);
   const spaceSections = (spaces ?? []).map((space, index) =>
     renderSpace(
