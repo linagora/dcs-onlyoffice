@@ -158,22 +158,35 @@ export async function labelsForUpload(
 ): Promise<UploadLabel[] | null> {
   try {
     const name = mission?.policy ?? (await firstPolicyName(policyService));
+    const policy = `/policies/${encodeURIComponent(name)}`;
+    const place = mission === null ? [] : [`mission=${encodeURIComponent(mission.id)}`];
     const route = carried === null ? 'labels/allowed' : 'labels/portion-choices';
-    const query = [...(carried === null ? [] : [`current=${encodeURIComponent(carried)}`]), ...(mission === null ? [] : [`mission=${encodeURIComponent(mission.id)}`])];
+    const query = [...(carried === null ? [] : [`current=${encodeURIComponent(carried)}`]), ...place];
     const search = query.length === 0 ? '' : `?${query.join('&')}`;
-    const labels = await policyService.json(`/policies/${encodeURIComponent(name)}/${route}${search}`, { user, timeoutMs: POLICY_TIMEOUT_MS });
-    if (!Array.isArray(labels)) {
-      throw new Error('Unexpected label list');
+    const labels = uploadLabelsOf(await policyService.json(`${policy}/${route}${search}`, { user, timeoutMs: POLICY_TIMEOUT_MS }));
+    if (mission === null) {
+      return labels;
     }
-    return labels.flatMap((label: unknown) => {
-      const code: unknown = typeof label === 'object' && label !== null && 'code' in label ? label.code : null;
-      const marking = markingOfLabel(label);
-      return typeof code === 'string' && marking !== null ? [{ code, marking }] : [];
-    });
+    // A portion of a space may take the national context, but a base label
+    // holds the mission's context value (ADR 0022): of those labels, the
+    // space keeps the base labels it offers.
+    const bases = uploadLabelsOf(await policyService.json(`${policy}/labels/base-choices?${place.join('&')}`, { user, timeoutMs: POLICY_TIMEOUT_MS }));
+    return labels.filter((label) => bases.some((base) => base.code === label.code));
   } catch (error: unknown) {
     log.error({ err: error }, 'The labels allowed for an upload could not be read');
     return null;
   }
+}
+
+function uploadLabelsOf(labels: unknown): UploadLabel[] {
+  if (!Array.isArray(labels)) {
+    throw new Error('Unexpected label list');
+  }
+  return labels.flatMap((label: unknown) => {
+    const code: unknown = typeof label === 'object' && label !== null && 'code' in label ? label.code : null;
+    const marking = markingOfLabel(label);
+    return typeof code === 'string' && marking !== null ? [{ code, marking }] : [];
+  });
 }
 
 async function firstPolicyName(policyService: PolicyService): Promise<string> {
