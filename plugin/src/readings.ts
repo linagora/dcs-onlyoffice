@@ -1,7 +1,7 @@
 import type { EnvelopeOpener, OpenedEnvelope } from './envelopes.ts';
 import { logProblem } from './log.ts';
 import { messages } from './messages.ts';
-import type { LabelView, Marking, PolicyService } from './policy.ts';
+import { type LabelView, type Marking, type PolicyService, UNKNOWN_MARKING } from './policy.ts';
 import { givesEnvelopeAttributes, PolicyAnswers } from './policy-answers.ts';
 import { envelopeBytes, type StoredPortion } from './portions.ts';
 
@@ -169,6 +169,10 @@ export class PortionReader {
   }
 }
 
+// The labels that codes designate, as far as the policy service has said:
+// null for a code that designates no label of the policy.
+export type KnownLabels = ReadonlyMap<string, LabelView | null>;
+
 // What a portion shows of its label, next to it in the panel, in the bubble at
 // the cursor and on its own page: the label whose marking it shows, null when
 // the policy does not know it, and the warning that goes with it.
@@ -185,26 +189,24 @@ export interface ShownLabel {
 // file, could have bound another label with the same attribute values. A
 // refused portion shows no label: the one it was refused for gives other
 // access rules than its envelope, and may be a lower one that someone set.
-export function shownLabelOf(portion: StoredPortion, reading: PortionReading | null, labels: LabelView[]): ShownLabel {
+export function shownLabelOf(portion: StoredPortion, reading: PortionReading | null, labels: KnownLabels): ShownLabel {
   if (reading?.status === 'mislabelled') {
     return { label: null, marking: { text: messages.refusedLabel, color: null }, warning: null };
   }
-  const clearLabel = labels.find((candidate) => candidate.code === portion.labelCode) ?? null;
   if (reading?.status !== 'opened') {
-    return { label: clearLabel, marking: markingOf(clearLabel, portion.labelCode), warning: null };
+    return { ...labelOfCode(labels, portion.labelCode), warning: null };
   }
   // Without a readable bound label, the label in clear that the text was
   // checked under: a co-author may have changed it since, and the next
   // reading checks the new one.
   if (reading.boundLabel.status === 'invalid') {
-    const checked = labels.find((candidate) => candidate.code === reading.checkedLabelCode) ?? null;
-    return { label: checked, marking: markingOf(checked, reading.checkedLabelCode), warning: messages.boundLabelUnreadable };
+    return { ...labelOfCode(labels, reading.checkedLabelCode), warning: messages.boundLabelUnreadable };
   }
   const bound = reading.boundLabel.label;
   const matching = labelsAgree(portion, reading);
   const warnings = [matching ? null : messages.labelMismatch, reading.labelSigned ? null : messages.boundLabelUnsigned].filter((warning) => warning !== null);
-  const label = matching ? clearLabel : bound;
-  return { label, marking: markingOf(label, portion.labelCode), warning: warnings.length === 0 ? null : warnings.join(' ') };
+  const shown = matching ? labelOfCode(labels, portion.labelCode) : { label: bound, marking: bound.marking };
+  return { ...shown, warning: warnings.length === 0 ? null : warnings.join(' ') };
 }
 
 // Whether the labels of an opened portion agree: its bound label can be read,
@@ -222,9 +224,11 @@ export function labelsAgree(portion: StoredPortion, reading: PortionReading): bo
   return clearCodes.every((code) => code === bound);
 }
 
-// The marking of a label, or its code alone when the policy has no such label.
-function markingOf(label: LabelView | null, labelCode: string): Marking {
-  return label?.marking ?? { text: labelCode, color: null };
+// The label a code designates and its marking: the code alone when the policy
+// has no such label, and an ellipsis until the policy service has said.
+export function labelOfCode(labels: KnownLabels, code: string): Pick<ShownLabel, 'label' | 'marking'> {
+  const label = labels.get(code) ?? null;
+  return { label, marking: label?.marking ?? (labels.has(code) ? { text: code, color: null } : UNKNOWN_MARKING) };
 }
 
 function keyOf(portionId: string, envelope: string): string {

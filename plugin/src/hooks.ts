@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'preact/hooks';
 import type { BubbleContent } from './bubble-channel.ts';
 import { PortionBubble } from './bubble.ts';
 import { type CopyInClear, CopyReports, findCopiesInClear, sameCells, sameCopies, SHORTEST_COPIED_PORTION_LENGTH, type WatchedText } from './copies.ts';
+import { sameJson } from './json.ts';
 import { describeError, logProblem } from './log.ts';
 import { messages } from './messages.ts';
 import {
@@ -18,8 +19,11 @@ import {
 import type { EnvelopeClient } from './envelopes.ts';
 import {
   type DocumentLabelRequest,
-  fetchPortionLabelChoices,
+  fetchLabelDecisions,
+  fetchLabelStep,
   fetchPortionLocks,
+  type LabelQuestion,
+  type LabelStep,
   type LabelView,
   type LockHolder,
   releasePortionLock,
@@ -44,7 +48,8 @@ import {
   writeDocumentLabel,
   type WriteResult,
 } from './portions.ts';
-import type { PortionReader, PortionReading } from './readings.ts';
+import type { KnownLabels, PortionReader, PortionReading } from './readings.ts';
+import { REFRESH_INTERVAL_MS } from './time.ts';
 
 export type Loadable<T> = { status: 'loading' } | { status: 'failed'; reason: string } | { status: 'loaded'; value: T };
 
@@ -70,8 +75,6 @@ export function useLoadable<T>(load: () => Promise<T>, dependencies: readonly un
   }, dependencies);
   return state;
 }
-
-const REFRESH_INTERVAL_MS = 3_000;
 
 // Shows the panel again whenever it finds itself hidden, until the author
 // first acts in the editor, by releasing the mouse button anywhere in it but
@@ -150,7 +153,7 @@ export function useDocumentState(pluginReady: Promise<PluginInfo>): DocumentStat
   const refresh = useCallback(async (): Promise<DocumentState> => {
     const current = await readDocumentState(editorTypeOf(await pluginReady));
     // Only a real change re-renders, so that polling stays cheap.
-    setState((previous) => (previous !== null && sameState(previous, current) ? previous : current));
+    setState((previous) => (sameJson(previous, current) ? previous : current));
     setRereadProblem(null);
     return current;
   }, [pluginReady]);
@@ -308,6 +311,49 @@ export function useScreenMarking(label: LabelView | null, editor: EditorType | n
 }
 
 const RETRY_INTERVAL_MS = 3_000;
+
+// The labels that the codes designate under the panel's policy, each code
+// asked of the policy service once, and again when it could not answer. Those
+// of the codes given before are kept: a reading shows a portion under the
+// label it was read with.
+export function useKnownLabels(policy: string | null, labelCodes: readonly string[]): KnownLabels {
+  const [labels, setLabels] = useState<KnownLabels>(new Map());
+  const [attempt, setAttempt] = useState(0);
+  const unknown = [...new Set(labelCodes)].filter((code) => !labels.has(code));
+  useEffect(() => {
+    if (policy === null || unknown.length === 0) {
+      return;
+    }
+    let cancelled = false;
+    let retry: ReturnType<typeof setTimeout> | null = null;
+    const read = async (): Promise<void> => {
+      const decisions = await fetchLabelDecisions(unknown);
+      if (!cancelled) {
+        const answered = unknown.map((code, index): [string, LabelView | null] => {
+          const label = decisions[index]?.label ?? null;
+          return [code, label?.policy === policy ? label : null];
+        });
+        setLabels((previous) => new Map([...previous, ...answered]));
+      }
+    };
+    read().catch((error: unknown) => {
+      logProblem('Reading the labels of the document', error);
+      if (!cancelled) {
+        retry = setTimeout(() => {
+          setAttempt((count) => count + 1);
+        }, RETRY_INTERVAL_MS);
+      }
+    });
+    return () => {
+      cancelled = true;
+      if (retry !== null) {
+        clearTimeout(retry);
+      }
+    };
+    // The codes, compared by value.
+  }, [policy, JSON.stringify(unknown), attempt]);
+  return labels;
+}
 
 // What the panel can show of each portion, by portion id, each portion shown
 // as soon as it is read. A document that does not change re-renders nothing,
@@ -575,10 +621,6 @@ function portionIdOf(control: unknown): string | null {
   return parsePortionTag(control.Tag)?.id ?? null;
 }
 
-function sameState(left: DocumentState, right: DocumentState): boolean {
-  return JSON.stringify(left) === JSON.stringify(right);
-}
-
 // A failure worth retrying, among which a label the policy service could not
 // check yet.
 function needsRetry(reading: PortionReading): boolean {
@@ -703,9 +745,11 @@ export interface PortionEditRequest {
   text: string;
 }
 
-// A change under way, with the labels the portion may take, or a deletion
-// awaiting its confirmation.
-export type PortionEdit = (PortionEditRequest & { kind: 'change'; choices: LabelView[] }) | { kind: 'deletion'; portion: StoredPortion; label: LabelView };
+// A change under way, with what the portion's next label is chosen for and
+// the first step of that choice, or a deletion awaiting its confirmation.
+export type PortionEdit =
+  | (PortionEditRequest & { kind: 'change'; question: LabelQuestion; firstStep: LabelStep })
+  | { kind: 'deletion'; portion: StoredPortion; label: LabelView };
 
 export interface PortionEditView {
   // The portion changed or deleted in this panel, under its lock.
@@ -754,13 +798,15 @@ export function usePortionEdit(
         if (documentId === null) {
           return { portionId, message: messages.lockFailed('the document is unknown') };
         }
-        // Only a change offers labels.
-        let choices: LabelView[] = [];
-        try {
-          choices = kind === 'change' ? await fetchPortionLabelChoices(request.label.policy, request.label.code, mission) : [];
-        } catch (error: unknown) {
-          logProblem('Reading the labels a portion may take', error);
-          return { portionId, message: messages.labelChoicesFailed(describeError(error)) };
+        let edit: PortionEdit = { kind: 'deletion', portion: request.portion, label: request.label };
+        if (kind === 'change') {
+          const question: LabelQuestion = { policy: request.label.policy, mission, role: 'portion', current: request.label.code };
+          try {
+            edit = { ...request, kind, question, firstStep: await fetchLabelStep(question, null) };
+          } catch (error: unknown) {
+            logProblem('Reading the labels a portion may take', error);
+            return { portionId, message: messages.labelChoicesFailed(describeError(error)) };
+          }
         }
         const outcome = await takePortionLock(documentId, portionId, request.label.code, false);
         if (outcome.status === 'taken') {
@@ -779,7 +825,6 @@ export function usePortionEdit(
           return { portionId, message: messages.portionChangedMeanwhile };
         }
         holding.current = portionId;
-        const edit: PortionEdit = kind === 'change' ? { ...request, kind, choices } : { kind, portion: request.portion, label: request.label };
         setUnderWay({ ...edit, leaseMs: outcome.leaseMs });
         return null;
       };

@@ -6,10 +6,10 @@ import { EnvelopeClient } from './envelopes.ts';
 import { field } from './json.ts';
 import { describeError } from './log.ts';
 import { messages } from './messages.ts';
-import { fetchPolicyLabels, type LabelView, policyService } from './policy.ts';
+import { fetchLabelDecisions, policyService } from './policy.ts';
 import { Notice, PortionBody, PortionMarking } from './PortionList.tsx';
 import { type StoredPortion, storedPortionOf } from './portions.ts';
-import { type PortionReading, PortionReader, shownLabelOf } from './readings.ts';
+import { type KnownLabels, type PortionReading, PortionReader, shownLabelOf } from './readings.ts';
 
 // One protected portion of a stored document, read outside the editor on its
 // portion page. The portal took the access decision on the document, and
@@ -21,7 +21,7 @@ type PortionView =
   | { status: 'reading' }
   | { status: 'gone' }
   | { status: 'failed'; reason: string }
-  | { status: 'read'; portion: StoredPortion; reading: PortionReading; labels: LabelView[] };
+  | { status: 'read'; portion: StoredPortion; reading: PortionReading; labels: KnownLabels };
 
 // What the portal's page gives the script: the portion, the OpenTDF platform
 // that delivers its key, and whether the page refuses to copy the portion's
@@ -51,8 +51,8 @@ async function readPortion({ documentId, portionId, opentdfUrl }: PortionPageSet
   }
   const portion = storedPortionOf(portionId, placeholderLabelCode, part);
   const reader = new PortionReader(new EnvelopeClient(opentdfUrl), policyService);
-  const [labels, reading] = await Promise.all([fetchPolicyLabels(null), reader.read(portion)]);
-  return { status: 'read', portion, reading, labels };
+  const [[clearLabel], reading] = await Promise.all([fetchLabelDecisions([portion.labelCode]), reader.read(portion)]);
+  return { status: 'read', portion, reading, labels: new Map([[portion.labelCode, clearLabel?.label ?? null]]) };
 }
 
 function PortionPage({ settings }: { settings: PortionPageSettings }): JSX.Element {
