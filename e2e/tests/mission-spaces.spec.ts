@@ -223,8 +223,9 @@ test("a save whose base label leaves the mission's context is refused and journa
   expect((await storedDocx(page, documentId)).baseLabel).toBe(CODES.mission);
 
   // Once the document holds the mission's context again, its saves are
-  // stored.
-  const addition = markedText(' Fictional addition after the refusal.');
+  // stored. The addition is text in clear, which the Document Server reads
+  // by design: it carries no portion marker.
+  const addition = ' Fictional addition after the refusal.';
   await replaceCustomXmlParts(frame, DOCUMENT_NAMESPACE, documentPart(CODES.mission));
   await addToParagraph(frame, 0, addition);
   const stored = await forceSavedDocx(page, documentId, (saved) => saved.bodyText.includes(addition));
