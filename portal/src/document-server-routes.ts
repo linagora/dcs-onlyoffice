@@ -177,13 +177,15 @@ async function storeCallbackFile(
   // who held a configuration for the session may have made the change too.
   const sessionUsers = [...new Set([...callback.users, ...editingSessions.holdersOf(callback.key)])];
   // A save whose labels take the document out of its mission's space, or
-  // into one outside any mission, is not stored (ADR 0022): the Document
-  // Server keeps the change, and the editor says that it was not saved.
-  if ('refused' in signing) {
+  // into one outside any mission, is not stored (ADR 0022), nor one of a
+  // mission's space whose labels the policy service could not check: the
+  // Document Server keeps the change, and the editor says that it was not
+  // saved.
+  if (!signing.ok) {
     services.labelJournal.recordRefusedSave(documentId, document.mission, signing.refused, editingSessions.people('session', sessionUsers));
     return 'failed';
   }
-  const { content, signatureValue } = signing;
+  const { content, signatureValue } = signing.file;
   // Reading the labels must not cost the save: unreadable ones skip the log.
   const [before, after] = await Promise.all([
     readLabels(log, documentId, async () => {

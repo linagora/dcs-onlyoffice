@@ -167,7 +167,8 @@ export class LabelJournal {
 
   // A save that the policy service refused to sign, since its labels take the
   // document out of its mission's space, or into one when it is outside any
-  // mission (ADR 0022): the portal did not store it.
+  // mission, or whose labels it could not check, for a document of a
+  // mission's space (ADR 0022): the portal did not store it.
   recordRefusedSave(documentId: string, mission: string | null, reason: string, session: JournalPerson[]): void {
     const sessionUsers = session.map((person) => person.id);
     this.#journal.record({ category: 'save', level: 'warn', message: 'Save refused for its labels', documentId, fields: { mission, reason, sessionUsers }, people: session });
