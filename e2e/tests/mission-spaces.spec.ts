@@ -61,6 +61,37 @@ function documentLink(documentId: string): string {
   return `a[href="/documents/${documentId}/edit"]`;
 }
 
+// The platform's document part with the base label and the label of the
+// code given, as someone writing in the file past the panel could.
+function documentPart(code: string): string {
+  return `<dcs:document xmlns:dcs="${DOCUMENT_NAMESPACE}" base="${code}" label="${code}"/>`;
+}
+
+// Saves the open document until the portal's log names it with the message
+// given. The Document Server saves a change once it has reached it: the save
+// is asked for again until then.
+async function forceSavedUntilLogged(page: Page, documentId: string, since: Date, message: string): Promise<void> {
+  await expect
+    .poll(
+      async () => {
+        await browserFetch(page, `/documents/${documentId}/forcesave`, 'POST');
+        return documentLogEntries(since, message, documentId).length;
+      },
+      { timeout: 60_000, intervals: [2_000] },
+    )
+    .toBeGreaterThan(0);
+}
+
+// The fields of the journal's refused saves of a document, read in a page of
+// its own, so that the editor stays open.
+async function refusedSaves(page: Page, documentId: string): Promise<Record<string, unknown>[]> {
+  const journal = await page.context().newPage();
+  const refused = await journalRow(journal, { category: 'save', document: documentId }, 'Save refused for its labels');
+  const fields = await Promise.all((await refused.all()).map((row) => journalFields(row)));
+  await journal.close();
+  return fields;
+}
+
 // The template labelled by another tool with a binding of the given label,
 // unsigned, and no base label part of the platform's.
 async function labelledWith(page: Page, code: string): Promise<UploadedFile> {
@@ -175,31 +206,14 @@ test("a save whose base label leaves the mission's context is refused and journa
   await pluginPanel(page).getByLabel('Base label').selectOption({ label: MISSION });
   await forceSavedDocx(page, documentId, (saved) => saved.baseLabel === CODES.mission);
   const frame = await pluginFrame(page);
-  const documentPart = (code: string): string => `<dcs:document xmlns:dcs="${DOCUMENT_NAMESPACE}" base="${code}" label="${code}"/>`;
 
-  // As someone writing in the file past the panel could. The Document Server
-  // saves a change once it has reached it: the save is asked for again until
-  // the policy service refuses it.
   const since = new Date();
   await replaceCustomXmlParts(frame, DOCUMENT_NAMESPACE, documentPart(CODES.national));
-  await expect
-    .poll(
-      async () => {
-        await browserFetch(page, `/documents/${documentId}/forcesave`, 'POST');
-        return documentLogEntries(since, 'The policy service refused labels that leave the place of the document', documentId).length;
-      },
-      { timeout: 60_000, intervals: [2_000] },
-    )
-    .toBeGreaterThan(0);
+  await forceSavedUntilLogged(page, documentId, since, 'The policy service refused labels that leave the place of the document');
 
-  // The journal, in a page of its own, so that the editor stays open.
-  const journal = await page.context().newPage();
-  const refused = await journalRow(journal, { category: 'save', document: documentId }, 'Save refused for its labels');
-  const fields = await Promise.all((await refused.all()).map((row) => journalFields(row)));
-  expect(fields).toContainEqual(
+  expect(await refusedSaves(page, documentId)).toContainEqual(
     expect.objectContaining({ mission: E2E_MISSION, reason: "The base label must hold the mission's context value, NORTHWIND 26, and no other value of Context" }),
   );
-  await journal.close();
   expect((await storedDocx(page, documentId)).baseLabel).toBe(CODES.mission);
 
   // Once the document holds the mission's context again, its saves are
@@ -209,4 +223,23 @@ test("a save whose base label leaves the mission's context is refused and journa
   await addToParagraph(frame, 0, addition);
   const stored = await forceSavedDocx(page, documentId, (saved) => saved.bodyText.includes(addition));
   expect(stored.baseLabel).toBe(CODES.mission);
+});
+
+// Outside any mission, such a save would be stored unsigned: in a space, its
+// labels would then go unchecked.
+test("a save in a mission's space whose labels the policy service cannot check is refused and journaled", async ({ page }) => {
+  const documentId = await openNewDocument(page, 'exercise-northwind.docx', E2E_MISSION);
+  await pluginPanel(page).getByLabel('Base label').selectOption({ label: MISSION });
+  await forceSavedDocx(page, documentId, (saved) => saved.baseLabel === CODES.mission);
+
+  // DEMO-FR has no classification of lacv 9: the policy service cannot
+  // compute the document label of that base label.
+  const since = new Date();
+  await replaceCustomXmlParts(await pluginFrame(page), DOCUMENT_NAMESPACE, documentPart('DEMO-FR:9'));
+  await forceSavedUntilLogged(page, documentId, since, 'A save is not stored: the policy service could not check its labels');
+
+  expect(await refusedSaves(page, documentId)).toContainEqual(
+    expect.objectContaining({ mission: E2E_MISSION, reason: 'The policy service could not check the labels of a document of a mission space' }),
+  );
+  expect((await storedDocx(page, documentId)).baseLabel).toBe(CODES.mission);
 });
