@@ -279,6 +279,19 @@ describe('the default label', () => {
     assert.equal(await codeWithoutLabel(await folderWithIssuedSpif(SETTINGS)), 'EXAMPLE:1');
   });
 
+  it('is the label that the first base label of a document lowers or not', async () => {
+    const server = await policyServer({ spifDirectory: await folderWithIssuedSpif({ ...SETTINGS, defaultLabel: { classification: 'RESTRICTED' } }) });
+    const lowering = async (to: string): Promise<unknown> => {
+      const response = await server.inject({ headers: asClient, method: 'POST', url: '/labels/lowering', payload: { from: null, to } });
+      return response.json();
+    };
+
+    assert.deepEqual(await lowering('EXAMPLE:1'), { lowering: true });
+    assert.deepEqual(await lowering('EXAMPLE:2'), { lowering: false });
+    assert.deepEqual(await lowering('EXAMPLE:2/1.1'), { lowering: false });
+    await server.close();
+  });
+
   for (const [what, settings] of [
     ['gives none', { ...LARGE_SETTINGS, defaultLabel: undefined }],
     ['has no settings', null],

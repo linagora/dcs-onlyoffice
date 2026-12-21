@@ -545,19 +545,24 @@ export async function buildPolicyServer(options: PolicyServerOptions): Promise<F
   );
 
   // Whether a new label, of a document's base label or of a portion, lowers
-  // the previous one: a reader it allows may be refused the previous one.
+  // the previous one: a reader it allows may be refused the previous one. The
+  // previous one is null for a document that had no base label, and counted
+  // as the default label.
   app.post('/labels/lowering', async (request, reply) => {
-    const fromCode = readTextField(request.body, 'from');
     const toCode = readTextField(request.body, 'to');
-    if (fromCode === null || toCode === null) {
-      return reply.code(400).send({ error: 'Expected { from, to }' });
+    const fromCode = readField(request.body, 'from');
+    if (toCode === null || (fromCode !== null && typeof fromCode !== 'string')) {
+      return reply.code(400).send({ error: 'Expected { from: label code or null, to: label code }' });
     }
-    const from = labelOfCode(fromCode);
     const to = labelOfCode(toCode);
-    if (from === null || to === null || from.policy !== to.policy) {
-      return reply.code(422).send({ error: `${fromCode} and ${toCode} are not two valid labels of one policy` });
+    if (to === null) {
+      return reply.code(422).send({ error: `${toCode} is not a valid label` });
     }
-    return { lowering: isMoreRestrictive(from.policy, from.label, to.label) };
+    const from = fromCode === null ? defaultLabelUnder(to.policy) : labelFromCode(to.policy, fromCode);
+    if (from === null) {
+      return reply.code(422).send({ error: `${fromCode ?? 'The default label'} is not a valid label of ${to.policy.name}` });
+    }
+    return { lowering: isMoreRestrictive(to.policy, from, to.label) };
   });
 
   // Whether the caller may open documents with these base labels, which cover
