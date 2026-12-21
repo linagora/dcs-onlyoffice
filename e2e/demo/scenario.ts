@@ -93,8 +93,9 @@ const SECOND_CELLS = 'F7:I8';
 const WITH_MORE_RESTRICTIVE_PORTIONS_CENTRE = `&C&"-,Bold"&KE8590C${WITH_MORE_RESTRICTIVE_PORTIONS}`;
 
 // The two people of the demo: the French officer, an administrator cleared
-// for every label of the demo policy, and the allied officer, cleared for
-// every label but SPECIAL FRANCE; both signed in, in browsers of their own.
+// for every label of the demo policy outside missions that releases to NATO,
+// and the allied officer, cleared for the same but SPECIAL FRANCE; both
+// signed in, in browsers of their own.
 export interface DemoPeople {
   alice: Page;
   bob: Page;
