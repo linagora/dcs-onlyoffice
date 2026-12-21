@@ -180,7 +180,7 @@ The last steps work in a mission. The demo policy's Context tag set holds the na
 
 ![The Missions page, with the profile of Exercise NORTHWIND 26 in force](screenshots/walkthrough/25-mission-profile.png)
 
-The replay signs a profile for the occasion, with the keys of the demo authorities that `deploy/scripts/init-env.sh` generated. The stack keeps every version of a mission's profile, and only imports one newer than those it holds: the replay numbers its own by the time, so that each run brings a newer one. It keeps the mission from one demo to the next, as it keeps the documents, until it is reset.
+The replay signs a profile for the occasion, with the keys of the demo authorities that `deploy/scripts/init-env.sh` generated. By hand, `pnpm --filter @dcs/e2e mission-profile` writes one and prints where it is: choose it under **Mission profile**, and press **Import**. The stack keeps every version of a mission's profile, and only imports one newer than those it holds: the replay and the command number theirs by the time, so that each run brings a newer one. It keeps the mission from one demo to the next, as it keeps the documents, until it is reset.
 
 ## 26. A mission's space
 
