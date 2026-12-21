@@ -11,7 +11,7 @@ The machine-readable rules of one organisation: classifications, categories, mar
 _Avoid_: SPIF (for the concept), policy file
 
 **Policy settings**:
-What the deployment gives beside a security policy that it loads as issued: the policy's name and OID, its attribute namespace and its rollup indicator.
+What the deployment gives beside a security policy that it loads as issued: the policy's name and OID, its attribute namespace, its rollup indicator and its national context.
 _Avoid_: SPIF settings, policy configuration
 
 **Attribute namespace**:
@@ -21,6 +21,10 @@ _Avoid_: attribute domain, OpenTDF namespace (for the concept)
 **Rollup indicator**:
 The informative category of a security policy that the clear-parts rule adds to a document label when a portion is more restrictive than the base label.
 _Avoid_: rollup marker, more-restrictive flag
+
+**National context**:
+The category of the tag set of the missions' context values, named in the policy settings, that a portion of a mission space may hold in place of the mission's context value, so that only nationals read it; outside any mission space, no label holds another value of that tag set.
+_Avoid_: national mission, national caveat (for the category)
 
 **Label**:
 An ADatP-4774 confidentiality label: one security policy, one classification and a set of categories.
@@ -75,6 +79,10 @@ _Avoid_: secret paragraph, encrypted block, protected cell
 **Protection of existing content**:
 Making a protected portion of content already in the document, paragraphs or cells, which its author selected, or which the panel selected from its warning of a copy in clear, and which the author saw and confirmed, warned that it went through the Document Server in clear: the content is protected from then on only, and copies made before keep it.
 _Avoid_: retroactive protection, encryption in place
+
+**Place**:
+Where a document lies: in the mission space of the mission its metadata names, or outside any mission. Its place decides which labels it may hold, which the panel offers and the policy service checks at each upload and save.
+_Avoid_: location, folder (for the concept)
 
 **Placeholder**:
 What the document shows of a protected portion: its marking, where the portion sits, which authors cannot edit but through the labelling panel. In a text document it is a locked block; in a workbook, a merged range of locked cells.
@@ -171,7 +179,7 @@ The marking of a workbook's document label, shown above and below its editor on 
 _Avoid_: banner
 
 **Journal**:
-The record of what changed labels and access, which administrators read: each change of a base label or of a protected portion, each deletion of a protected portion and each protection of existing content, made in the panel, with who made it; each copy in clear a panel finds, with whose panel found it and where, as the editor names a paragraph or as a workbook's sheet position and row number do, never as a sheet's name; each upload, with the label read from the file and the base label it got, and, for a file that came in a sealed copy, the document label bound to the copy; each export of a sealed copy, with who exported it, the document label it carries, the KAS key it is sealed for and those of the portions it holds, and each export refused, with its reason; each save that lowers a label or removes a protected portion, with who took part in the editing session; each change of a clearance, with the administrator who made it; each pending clearance attached at a sign-in, and each left waiting, with why; each editing session ended because someone may no longer open the document; and each stored file served that no longer matches its signature, whose signature uses an algorithm the algorithm setting does not accept, whose signing certificate is untrusted or revoked, whose signature could not be verified for lack of certificate status, that another tool signed in a way the platform could not validate, that holds none, or that holds a Sensitivity Label Information part; and each import of a mission profile, with the mission, the version and the signers, and each import refused, with the reason and whom the signatures name. Entries are only ever added, and never hold a portion's text.
+The record of what changed labels and access, which administrators read: each change of a base label or of a protected portion, each deletion of a protected portion and each protection of existing content, made in the panel, with who made it; each copy in clear a panel finds, with whose panel found it and where, as the editor names a paragraph or as a workbook's sheet position and row number do, never as a sheet's name; each document created in a mission space, with its author, its template, its base label and the mission; each upload, with the label read from the file, the base label it got and the mission whose space it went into, and, for a file that came in a sealed copy, the document label bound to the copy; each export of a sealed copy, with who exported it, the document label it carries, the KAS key it is sealed for and those of the portions it holds, and each export refused, with its reason; each save that lowers a label or removes a protected portion, with who took part in the editing session; each save refused because its labels take the document out of its mission space or into one, or because the policy service could not check those of a document of a mission space, with the mission and the reason; each change of a clearance, with the administrator who made it; each pending clearance attached at a sign-in, and each left waiting, with why; each editing session ended because someone may no longer open the document; and each stored file served that no longer matches its signature, whose signature uses an algorithm the algorithm setting does not accept, whose signing certificate is untrusted or revoked, whose signature could not be verified for lack of certificate status, that another tool signed in a way the platform could not validate, that holds none, or that holds a Sensitivity Label Information part; and each import of a mission profile, with the mission, the version and the signers, and each import refused, with the reason and whom the signatures name. Entries are only ever added, and never hold a portion's text.
 _Avoid_: audit trail, history, log (for the concept)
 
 **Envelope**:
@@ -227,6 +235,10 @@ _Avoid_: upload (for a profile), profile deployment
 **Open mission**:
 A mission whose profile in force says it is open, at a time within its validity; the policy service gives each person those whose context value their clearance holds.
 _Avoid_: active mission, current mission
+
+**Mission space**:
+The part of the portal where the documents of an open mission lie, for each person whose clearance holds its context value: a document created or uploaded there belongs to the mission, its base label holds the mission's context value, its portions that value or the national context, and none of its labels releases to a nation the profile does not list. Once the mission is no longer open, its documents are listed apart and open to be read only.
+_Avoid_: mission folder, mission workspace
 
 **Policy authority**:
 The organisation that issues a security policy's SPIF, and may sign it over its whole; an instance trusts its signature from the anchors of the policy authorities, which its settings give.

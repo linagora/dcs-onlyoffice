@@ -25,6 +25,23 @@ export function requireRollupIndicators(policies: readonly SecurityPolicy[], rul
   }
 }
 
+// The high-water-mark rule intersects permissive categories: the document
+// label of a mission space's document with a portion in the national context
+// would hold no context value, and its sealed copies would open to readers
+// outside the mission (ADR 0022). Under that rule, a policy that declares a
+// national context stops the service at its start.
+export function requireClearPartsForNationalContexts(policies: readonly SecurityPolicy[], rule: RollupRule): void {
+  if (rule !== 'high-water-mark') {
+    return;
+  }
+  const declaring = policies.find((policy) => policy.nationalContext !== null);
+  if (declaring !== undefined) {
+    throw new Error(
+      `${declaring.name} declares a national context in ${settingsFileOf(declaring.sourceFile)}, which needs the clear-parts rule: under high-water-mark, the document label of a mission space's document with a portion in the national context would hold no context value`,
+    );
+  }
+}
+
 // Why the clear-parts rule cannot label a document of a policy that names no
 // rollup indicator, and what the deployment can do.
 function noRollupIndicator(policy: SecurityPolicy): string {

@@ -6,6 +6,7 @@ import type { BindingSignatures } from './binding-signature.ts';
 import { markingOfLabel } from './document-access.ts';
 import { FORMAT_NAMES, nameInFormat, newDocumentId, splitFileName, storeNewDocument } from './documents.ts';
 import { isLowering, type LabelJournal } from './label-journal.ts';
+import { missionOpenTo, type OpenMission, spaceBaseCodesOf } from './mission-spaces.ts';
 import { renderMessagePage, type UploadLabel } from './pages.ts';
 import type { PolicyService } from './policy-service.ts';
 
@@ -46,6 +47,7 @@ export function registerUploads(app: FastifyInstance, options: UploadOptions): v
       const { user } = requireSession(request);
       let base = '';
       let sealedCopyLabel: string | null = null;
+      let missionId: string | null = null;
       let upload: { fileName: string; content: Buffer } | null = null;
       try {
         for await (const part of request.parts()) {
@@ -53,6 +55,8 @@ export function registerUploads(app: FastifyInstance, options: UploadOptions): v
             base = part.value;
           } else if (part.type === 'field' && part.fieldname === 'sealedCopyLabel' && typeof part.value === 'string') {
             sealedCopyLabel = part.value;
+          } else if (part.type === 'field' && part.fieldname === 'mission' && typeof part.value === 'string') {
+            missionId = part.value;
           } else if (part.type === 'file' && part.fieldname === 'file') {
             upload = { fileName: part.filename, content: await part.toBuffer() };
           } else if (part.type === 'file') {
@@ -68,9 +72,21 @@ export function registerUploads(app: FastifyInstance, options: UploadOptions): v
       if (upload === null || upload.content.length === 0) {
         return refuse(reply, 400, `Choose a ${FORMAT_NAMES} file.`);
       }
+      // Into a mission's space, which must be open to the person.
+      let mission: OpenMission | null = null;
+      if (missionId !== null) {
+        const open = await missionOpenTo(options.policyService, user, request.log, missionId);
+        if (!open.ok) {
+          return refuse(reply, 503, 'The policy service cannot tell which missions are open to you. Try again later.');
+        }
+        if (open.mission === null) {
+          return refuse(reply, 403, `The mission ${missionId} is not open to you.`);
+        }
+        mission = open.mission;
+      }
       // The name only says how to send the file: its main part decides.
       const namedFormat = splitFileName(upload.fileName).format ?? 'docx';
-      const reading = await options.signatures.readUpload(upload.content, namedFormat);
+      const reading = await options.signatures.readUpload(upload.content, namedFormat, missionId);
       if (!reading.ok) {
         return refuse(reply, reading.status, reading.message);
       }
@@ -86,7 +102,7 @@ export function registerUploads(app: FastifyInstance, options: UploadOptions): v
       if (kept === null) {
         return refuse(reply, 400, 'The file carries no label: choose its base label.');
       }
-      const offered = await labelsForUpload(options.policyService, user, request.log, carried?.code ?? null);
+      const offered = await labelsForUpload(options.policyService, user, request.log, carried?.code ?? null, mission);
       if (offered === null) {
         return refuse(reply, 503, 'The policy service cannot tell which labels your clearance allows. Try again later.');
       }
@@ -108,12 +124,20 @@ export function registerUploads(app: FastifyInstance, options: UploadOptions): v
       // The document is named after the file, with its format's extension.
       const name = nameInFormat(upload.fileName, prepared.value.format);
       const documentId = newDocumentId(name);
-      const signed = await options.signatures.signedUpload(prepared.value, documentId);
+      const signed = await options.signatures.signedUpload(prepared.value, documentId, missionId);
       if (signed === null) {
         return refuse(reply, 503, 'The policy service could not sign the document. Try again later.');
       }
-      await storeNewDocument(options.documentsDirectory, documentId, signed.content, prepared.value.format, name, signed.signatureValue);
-      options.labelJournal.recordUpload({ documentId, base: kept, read: carried, signature: reading.value.signature }, lowering, user, sealedCopyLabel);
+      if ('refused' in signed) {
+        return refuse(reply, 422, `${signed.refused}.`);
+      }
+      await storeNewDocument(options.documentsDirectory, documentId, signed.content, prepared.value.format, name, signed.signatureValue, missionId);
+      options.labelJournal.recordUpload(
+        { documentId, base: kept, read: carried, signature: reading.value.signature, mission: missionId },
+        lowering,
+        user,
+        sealedCopyLabel,
+      );
       // The editor's page tells the uploader that another tool's signature
       // could not be validated, rather than nothing, as for one that does not
       // match.
@@ -123,33 +147,60 @@ export function registerUploads(app: FastifyInstance, options: UploadOptions): v
   });
 }
 
-// The labels a person may give an uploaded file under the first policy, as
-// the panel offers them for a portion: those their clearance allows, and,
-// instead of a label the file carries, none lower unless they are an
-// administrator whose clearance allows it. Null when the policy service
-// cannot tell.
-export async function labelsForUpload(policyService: PolicyService, user: UserIdentity, log: FastifyBaseLogger, carried: string | null = null): Promise<UploadLabel[] | null> {
+// The labels a person may give an uploaded file, as the panel offers them for
+// a portion: those their clearance allows, and, instead of a label the file
+// carries, none lower unless they are an administrator whose clearance
+// allows it; under the first policy outside any mission, and those of the
+// space under the policy that governs its mission. Null when the policy
+// service cannot tell.
+export async function labelsForUpload(
+  policyService: PolicyService,
+  user: UserIdentity,
+  log: FastifyBaseLogger,
+  carried: string | null = null,
+  mission: OpenMission | null = null,
+): Promise<UploadLabel[] | null> {
   try {
-    const policies = await policyService.json('/policies', { timeoutMs: POLICY_TIMEOUT_MS });
-    const first: unknown = Array.isArray(policies) ? policies[0] : null;
-    const name: unknown = typeof first === 'object' && first !== null && 'name' in first ? first.name : null;
-    if (typeof name !== 'string') {
-      throw new Error('The policy service declares no policy');
+    const name = mission?.policy ?? (await firstPolicyName(policyService));
+    const policyPath = `/policies/${encodeURIComponent(name)}`;
+    const missionQuery = mission === null ? [] : [`mission=${encodeURIComponent(mission.id)}`];
+    const route = carried === null ? 'labels/allowed' : 'labels/portion-choices';
+    const query = [...(carried === null ? [] : [`current=${encodeURIComponent(carried)}`]), ...missionQuery];
+    const search = query.length === 0 ? '' : `?${query.join('&')}`;
+    const labels = uploadLabelsOf(await policyService.json(`${policyPath}/${route}${search}`, { user, timeoutMs: POLICY_TIMEOUT_MS }));
+    if (mission === null) {
+      return labels;
     }
-    const choices = carried === null ? 'labels/allowed' : `labels/portion-choices?current=${encodeURIComponent(carried)}`;
-    const labels = await policyService.json(`/policies/${encodeURIComponent(name)}/${choices}`, { user, timeoutMs: POLICY_TIMEOUT_MS });
-    if (!Array.isArray(labels)) {
-      throw new Error('Unexpected label list');
-    }
-    return labels.flatMap((label: unknown) => {
-      const code: unknown = typeof label === 'object' && label !== null && 'code' in label ? label.code : null;
-      const marking = markingOfLabel(label);
-      return typeof code === 'string' && marking !== null ? [{ code, marking }] : [];
-    });
+    // A portion of a space may take the national context, but a base label
+    // holds the mission's context value (ADR 0022): of those labels, the
+    // space keeps the base labels it offers.
+    const bases = await spaceBaseCodesOf(policyService, mission, user);
+    return labels.filter((label) => bases.includes(label.code));
   } catch (error: unknown) {
     log.error({ err: error }, 'The labels allowed for an upload could not be read');
     return null;
   }
+}
+
+function uploadLabelsOf(labels: unknown): UploadLabel[] {
+  if (!Array.isArray(labels)) {
+    throw new Error('Unexpected label list');
+  }
+  return labels.flatMap((label: unknown) => {
+    const code: unknown = typeof label === 'object' && label !== null && 'code' in label ? label.code : null;
+    const marking = markingOfLabel(label);
+    return typeof code === 'string' && marking !== null ? [{ code, marking }] : [];
+  });
+}
+
+async function firstPolicyName(policyService: PolicyService): Promise<string> {
+  const policies = await policyService.json('/policies', { timeoutMs: POLICY_TIMEOUT_MS });
+  const first: unknown = Array.isArray(policies) ? policies[0] : null;
+  const name: unknown = typeof first === 'object' && first !== null && 'name' in first ? first.name : null;
+  if (typeof name !== 'string') {
+    throw new Error('The policy service declares no policy');
+  }
+  return name;
 }
 
 function refuse(reply: FastifyReply, status: number, message: string): FastifyReply {

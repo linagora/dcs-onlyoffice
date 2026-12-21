@@ -27,12 +27,22 @@ import { loadLabelMapping, mappedSensitivityLabel } from './label-mapping.ts';
 import { type Marking, renderMarking } from './marking.ts';
 import { isStringList, readTextField, unknownArray } from './guards.ts';
 import { registerLabelAssertions } from './label-assertion.ts';
-import { type MissionProfileOptions, MissionProfiles } from './mission-profile/registry.ts';
+import { type MissionProfileOptions, MissionProfiles, type OpenMission } from './mission-profile/registry.ts';
 import { registerMissionProfiles } from './mission-profile/routes.ts';
+import {
+  holdsContextValue,
+  type LabelRole,
+  offeredFor,
+  openMissionOf,
+  type PlaceRefusal,
+  type PolicyLabel,
+  placeRefusal,
+  requestedMission,
+} from './mission-profile/spaces.ts';
 import type { PackageKind } from './opc.ts';
 import { deriveOpentdfState, labelAttributes } from './opentdf.ts';
 import { acceptPackages, type DocumentLabelOf, registerPackageSignatures } from './package-signing.ts';
-import { computeDocumentLabel, type DocumentLabelResult, isMoreRestrictive, requireRollupIndicators, type RollupRule } from './rollup.ts';
+import { computeDocumentLabel, type DocumentLabelResult, isMoreRestrictive, requireClearPartsForNationalContexts, requireRollupIndicators, type RollupRule } from './rollup.ts';
 import type { SecurityPolicy } from './spif/model.ts';
 import { policyNamed } from './spif/lookup.ts';
 import { PortionLocks, registerPortionLocks } from './portion-locks.ts';
@@ -117,7 +127,7 @@ export interface LabelView {
 
 type LabelViews = { ok: true; views: LabelView[] } | { ok: false; error: string };
 
-type PolicyLabel = { ok: true; policy: SecurityPolicy; label: Label } | { ok: false; error: string };
+type PolicyLabelLookup = ({ ok: true } & PolicyLabel) | { ok: false; error: string };
 
 interface PolicyParams {
   policy: string;
@@ -125,6 +135,11 @@ interface PolicyParams {
 
 interface LanguageQuery {
   lang?: string;
+}
+
+// Unchecked input: a repeated parameter arrives as an array.
+interface MissionQuery {
+  mission?: unknown;
 }
 
 export async function buildPolicyServer(options: PolicyServerOptions): Promise<FastifyInstance> {
@@ -135,6 +150,7 @@ export async function buildPolicyServer(options: PolicyServerOptions): Promise<F
   const now = options.now ?? ((): Date => new Date());
   const rollupRule = options.rollupRule ?? 'clear-parts';
   requireRollupIndicators(policies, rollupRule);
+  requireClearPartsForNationalContexts(policies, rollupRule);
   const administratorsGroup = options.administratorsGroup ?? 'dcs-maquette-admin';
   // Each request is known by a random identifier, which an error's answer
   // gives and the log holds.
@@ -150,6 +166,15 @@ export async function buildPolicyServer(options: PolicyServerOptions): Promise<F
     app.log.info(await prepareClearanceDirectory(clearanceDirectory, policies), 'Clearance directory ready');
     app.addHook('onClose', async () => {
       await clearanceDirectory.store.close();
+    });
+  }
+  // Profiles are kept beside the clearance directory, which decides who may
+  // read the profile in force.
+  const missionProfiles = options.missionProfiles === undefined || clearanceDirectory === undefined ? null : new MissionProfiles(options.missionProfiles, policies, now, app.log);
+  if (missionProfiles !== null) {
+    await missionProfiles.prepare();
+    app.addHook('onClose', async () => {
+      await missionProfiles.close();
     });
   }
 
@@ -231,7 +256,7 @@ export async function buildPolicyServer(options: PolicyServerOptions): Promise<F
 
   // The valid label an originator label designates, under the policy it names
   // with that identifier.
-  const designatedLabel = (designated: DesignatedLabel): PolicyLabel => {
+  const designatedLabel = (designated: DesignatedLabel): PolicyLabelLookup => {
     const policy = namedPolicy(designated.policy, designated.policyUri);
     if (policy === null) {
       return { ok: false, error: `No policy ${designated.policy} with that identifier` };
@@ -307,9 +332,42 @@ export async function buildPolicyServer(options: PolicyServerOptions): Promise<F
     return views.ok ? views.views : reply.code(422).send({ error: views.error });
   });
 
+  // The open mission whose space the caller asks the choices of a policy's
+  // labels for, with `?mission=`; null outside any mission. The mission must
+  // be open to the caller, whose clearance holds its context value, and the
+  // policy must govern it.
+  const missionOfChoices = async (
+    request: FastifyRequest<{ Querystring: MissionQuery }>,
+    policy: SecurityPolicy,
+  ): Promise<{ ok: true; mission: OpenMission | null } | { ok: false; status: 400 | 403 | 422; error: string }> => {
+    const requested = requestedMission(request.query.mission);
+    if (!requested.ok) {
+      return { ok: false, status: 400, error: requested.error };
+    }
+    const { id } = requested;
+    if (id === null) {
+      return { ok: true, mission: null };
+    }
+    const mission = openMissionOf(missionProfiles?.openMissions() ?? [], id);
+    if (mission === null || !holdsContextValue(await callerClearance(request, mission.governing.policy), mission)) {
+      return { ok: false, status: 403, error: `The mission ${id} is not open to you` };
+    }
+    if (mission.governing.policy !== policy) {
+      return { ok: false, status: 422, error: `The mission ${id} is governed by ${mission.governing.policy.name}, not ${policy.name}` };
+    }
+    return { ok: true, mission };
+  };
+
+  // Why a document's labels cannot be those of a document of that mission's
+  // space, or outside any mission when it is null (ADR 0022): its base label
+  // when given, and its portion labels, by their codes. A code that
+  // designates no valid label is left to the checks that refuse it.
+  const placeRefusalOf = (mission: string | null, base: PolicyLabel | null, portionCodes: readonly string[]): PlaceRefusal | null =>
+    placeRefusal(missionProfiles?.openMissions() ?? [], mission, base, portionCodes.flatMap((code) => labelOfCode(code) ?? []));
+
   // The labels the caller's clearance allows, for new portions: an author
   // never writes what they could not read.
-  app.get<{ Params: PolicyParams; Querystring: LanguageQuery }>('/policies/:policy/labels/allowed', async (request, reply) => {
+  app.get<{ Params: PolicyParams; Querystring: LanguageQuery & MissionQuery }>('/policies/:policy/labels/allowed', async (request, reply) => {
     const policy = findPolicy(request.params.policy);
     if (policy === null) {
       return reply.code(404).send({ error: `Unknown policy ${request.params.policy}` });
@@ -317,12 +375,21 @@ export async function buildPolicyServer(options: PolicyServerOptions): Promise<F
     if (clearanceDirectory === undefined) {
       return reply.code(503).send({ error: 'The policy service keeps no clearance directory' });
     }
+    const place = await missionOfChoices(request, policy);
+    if (!place.ok) {
+      return reply.code(place.status).send({ error: place.error });
+    }
     const clearance = await callerClearance(request, policy);
-    const views = labelViews(policy, request.query.lang ?? defaultLanguage, (label) => accessDecision(policy, clearance, label));
+    const views = labelViews(
+      policy,
+      request.query.lang ?? defaultLanguage,
+      (label) => accessDecision(policy, clearance, label) && offeredFor(policy, place.mission, 'portion', label, null),
+    );
     return views.ok ? views.views : reply.code(422).send({ error: views.error });
   });
 
-  // The labels the caller may put instead of `current`: raising it only,
+  // The labels the caller may put instead of `current`, for that role in a
+  // document of the mission's space, or outside any mission: raising it only,
   // since lowering it shows what it covers to more readers, unless the caller
   // is an administrator whose clearance allows it.
   // With `readableOnly`, only the labels the caller's clearance allows.
@@ -331,16 +398,20 @@ export async function buildPolicyServer(options: PolicyServerOptions): Promise<F
     policy: SecurityPolicy,
     language: string,
     current: Label | null,
-    readableOnly: boolean,
+    { role, mission, readableOnly }: { role: LabelRole; mission: OpenMission | null; readableOnly: boolean },
   ): Promise<LabelViews> => {
     const clearance = await callerClearance(request, policy);
     const mayLower = current === null || (callerIsAdministrator(request, administratorsGroup) && accessDecision(policy, clearance, current));
     const lowers = (label: Label): boolean => current !== null && isMoreRestrictive(policy, current, label);
-    return labelViews(policy, language, (label) => (mayLower || !lowers(label)) && (!readableOnly || accessDecision(policy, clearance, label)));
+    return labelViews(
+      policy,
+      language,
+      (label) => (mayLower || !lowers(label)) && (!readableOnly || accessDecision(policy, clearance, label)) && offeredFor(policy, mission, role, label, current),
+    );
   };
 
   // The base labels the caller may give a document: any label.
-  app.get<{ Params: PolicyParams; Querystring: LanguageQuery & { current?: unknown } }>(
+  app.get<{ Params: PolicyParams; Querystring: LanguageQuery & MissionQuery & { current?: unknown } }>(
     '/policies/:policy/labels/base-choices',
     async (request, reply) => {
       const policy = findPolicy(request.params.policy);
@@ -355,7 +426,11 @@ export async function buildPolicyServer(options: PolicyServerOptions): Promise<F
       if (currentCode !== null && current === null) {
         return reply.code(422).send({ error: `${currentCode} is not a valid label of ${policy.name}` });
       }
-      const views = await replacingLabels(request, policy, request.query.lang ?? defaultLanguage, current, false);
+      const place = await missionOfChoices(request, policy);
+      if (!place.ok) {
+        return reply.code(place.status).send({ error: place.error });
+      }
+      const views = await replacingLabels(request, policy, request.query.lang ?? defaultLanguage, current, { role: 'base', mission: place.mission, readableOnly: false });
       return views.ok ? views.views : reply.code(422).send({ error: views.error });
     },
   );
@@ -363,7 +438,7 @@ export async function buildPolicyServer(options: PolicyServerOptions): Promise<F
   // The labels the caller may give a portion instead of its current one:
   // those their clearance allows, as for a new portion, since an author never
   // writes what they could not read.
-  app.get<{ Params: PolicyParams; Querystring: LanguageQuery & { current?: unknown } }>(
+  app.get<{ Params: PolicyParams; Querystring: LanguageQuery & MissionQuery & { current?: unknown } }>(
     '/policies/:policy/labels/portion-choices',
     async (request, reply) => {
       const policy = findPolicy(request.params.policy);
@@ -378,7 +453,11 @@ export async function buildPolicyServer(options: PolicyServerOptions): Promise<F
       if (current === null) {
         return reply.code(422).send({ error: `${currentCode} is not a valid label of ${policy.name}` });
       }
-      const views = await replacingLabels(request, policy, request.query.lang ?? defaultLanguage, current, true);
+      const place = await missionOfChoices(request, policy);
+      if (!place.ok) {
+        return reply.code(place.status).send({ error: place.error });
+      }
+      const views = await replacingLabels(request, policy, request.query.lang ?? defaultLanguage, current, { role: 'portion', mission: place.mission, readableOnly: true });
       return views.ok ? views.views : reply.code(422).send({ error: views.error });
     },
   );
@@ -627,6 +706,7 @@ export async function buildPolicyServer(options: PolicyServerOptions): Promise<F
         return read.ok ? read.code : null;
       },
       documentLabelOf,
+      placeRefusalOf: (mission, baseCode, portionCodes) => placeRefusalOf(mission, baseCode === null ? leastRestrictiveLabel() : labelOfCode(baseCode), portionCodes),
     });
     // Uploads share the portal's secret, and end signed as a save.
     registerUploads(app, {
@@ -646,6 +726,7 @@ export async function buildPolicyServer(options: PolicyServerOptions): Promise<F
         return found === null ? code : labelCode(found.policy, withoutInformativeCategories(found.label));
       },
       labelMapping,
+      placeRefusalOf: (mission, baseCode, portionCodes) => placeRefusalOf(mission, baseCode === null ? null : labelOfCode(baseCode), portionCodes),
       now,
     });
     // The previous signing certificates the trust keeps still check the
@@ -706,15 +787,6 @@ export async function buildPolicyServer(options: PolicyServerOptions): Promise<F
     policies,
   );
 
-  // Profiles are kept beside the clearance directory, which decides who may
-  // read the profile in force.
-  const missionProfiles = options.missionProfiles === undefined || clearanceDirectory === undefined ? null : new MissionProfiles(options.missionProfiles, policies, now, app.log);
-  if (missionProfiles !== null) {
-    await missionProfiles.prepare();
-    app.addHook('onClose', async () => {
-      await missionProfiles.close();
-    });
-  }
   registerMissionProfiles(app, missionProfiles, { administrationSecret: directoryAdministrationSecret ?? null, designatedLabel, callerClearances });
 
   app.post<{ Params: PolicyParams; Querystring: LanguageQuery }>(

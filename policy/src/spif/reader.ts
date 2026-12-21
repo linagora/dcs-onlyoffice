@@ -13,6 +13,7 @@ import type {
   IssuedSpif,
   MarkingPhrase,
   MarkingQualifier,
+  NationalContext,
   QualifierCode,
   RequiredCategoryRule,
   RollupIndicator,
@@ -100,8 +101,26 @@ function withSettings(policy: SecurityPolicy, text: string, settingsFile: string
       ...policy,
       attributeNamespace: namespace ?? policy.attributeNamespace,
       rollupIndicator: informativeRollupIndicator(policy, indicator ?? policy.rollupIndicator),
+      nationalContext: settings.nationalContext === null ? null : grantingNationalContext(policy, settings.nationalContext),
     };
   });
+}
+
+// The national context the settings give, spelt as the SPIF spells it: a
+// category that grants access, as a mission's context value must be.
+function grantingNationalContext(policy: SecurityPolicy, given: NationalContext): NationalContext {
+  const tagSet = tagSetNamed(policy, given.tagSet);
+  const category = tagSet === null ? null : categoryNamed(tagSet, given.category);
+  if (tagSet === null || category === null) {
+    throw new SpifError(`the national context ${described(given)} is not a category of ${policy.name}`);
+  }
+  if (tagSet.type === 'INFORMATIVE') {
+    throw new SpifError(`the national context ${described(given)} is a category of an informative tag set of ${policy.name}`);
+  }
+  if (category.obsolete) {
+    throw new SpifError(`the national context ${described(given)} is an obsolete category of ${policy.name}`);
+  }
+  return { tagSet: tagSet.name, category: category.name };
 }
 
 // The policy of a SPIF, as its authority issued it, byte for byte.
@@ -151,6 +170,7 @@ function readPolicy(root: Element, sourceFile: string, issued: IssuedSpif): Secu
     version: root.getAttribute('version') || '1',
     issued,
     rollupIndicator: readRollupIndicator(root),
+    nationalContext: null,
     attributeNamespace: readAttributeNamespace(root),
     classifications,
     tagSets,

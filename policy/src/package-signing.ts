@@ -17,6 +17,7 @@ import {
   signedDocumentBinding,
   verifyDocumentBinding,
 } from './binding-signature.ts';
+import type { PlaceRefusal } from './mission-profile/spaces.ts';
 import { customXmlParts, declaredContentTypes, loadPackage, mainPartOf, partNamesOf } from './opc.ts';
 import { labelInformationPartOf, type MappedSensitivityLabel, writeSensitivityLabel } from './sensitivity-label.ts';
 import { parseXml } from './xml.ts';
@@ -40,6 +41,9 @@ const STORED_DOCUMENT_LABEL_HEADER = 'x-stored-document-label';
 // signature it stored for that document.
 const DOCUMENT_ID_HEADER = 'x-document-id';
 const LATEST_SIGNATURE_HEADER = 'x-latest-signature';
+// The mission whose space a saved document belongs to, URI-encoded; none
+// for a document outside any mission.
+const DOCUMENT_MISSION_HEADER = 'x-document-mission';
 
 // The document label that a base label and portion labels give, as the panel
 // computes it: its code and its ADatP-4774 label element, which keeps the
@@ -64,6 +68,11 @@ export interface PackageSignatureOptions {
   // What the label mapping gives a document label, or a document without
   // one; null without a mapping.
   sensitivityLabelOf: (documentLabelCode: string | null) => MappedSensitivityLabel | null;
+  // Why the labels of a save, by their codes, cannot be those of a document
+  // of that mission's space, or outside any mission when it is null
+  // (ADR 0022); a document without a base label counts as one with the
+  // least restrictive label of the first policy.
+  placeRefusalOf: (mission: string | null, baseCode: string | null, portionCodes: readonly string[]) => PlaceRefusal | null;
   now: () => Date;
 }
 
@@ -91,7 +100,9 @@ export interface PackageLabels {
 // stored file holds instead, while it stays the same. It reports a label that
 // differed, then signs. When its token cannot sign, it answers so, with the
 // binding written again all the same, unsigned, which the portal stores the
-// save with.
+// save with. It refuses to sign the save of a document whose labels take it
+// out of its mission's space, or into one outside any mission (409), which
+// the portal does not store.
 export function registerPackageSignatures(app: FastifyInstance, options: PackageSignatureOptions): void {
   const { signer, signWith } = options;
   ensureSignsWith(signer, signWith.signature);
@@ -100,8 +111,16 @@ export function registerPackageSignatures(app: FastifyInstance, options: Package
     if (!received.ok) {
       return reply.code(received.status).send({ error: received.error });
     }
+    const place = missionOf(request);
+    if (!place.ok) {
+      return reply.code(400).send({ error: `The ${DOCUMENT_MISSION_HEADER} header must be a URI-encoded mission identifier` });
+    }
     const { zip } = received;
     const labels = await readPackageLabels(zip);
+    const misplaced = options.placeRefusalOf(place.mission, labels.baseCode, labels.portionCodes);
+    if (misplaced !== null) {
+      return reply.code(409).send({ error: misplaced.error, reason: misplaced.reason });
+    }
     const sole = soleBinding(labels);
     if (!sole.ok) {
       return reply.code(422).send({ error: sole.reason });
@@ -177,6 +196,23 @@ async function partsWritten(zip: JSZip, names: string[]): Promise<{ part: string
 function headerOf(request: FastifyRequest, name: string): string | null {
   const header = request.headers[name];
   return typeof header === 'string' && header !== '' ? header : null;
+}
+
+// The mission whose space the portal saves a document of, null for one
+// outside any mission; not ok for a header that does not decode.
+function missionOf(request: FastifyRequest): { ok: true; mission: string | null } | { ok: false } {
+  const header = headerOf(request, DOCUMENT_MISSION_HEADER);
+  if (header === null) {
+    return { ok: true, mission: null };
+  }
+  try {
+    return { ok: true, mission: decodeURIComponent(header) };
+  } catch (error: unknown) {
+    if (error instanceof URIError) {
+      return { ok: false };
+    }
+    throw error;
+  }
 }
 
 // The custom properties part of the file as stored before this save, which the

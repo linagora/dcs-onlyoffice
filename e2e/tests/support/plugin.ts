@@ -127,6 +127,15 @@ export async function clickPluginToolbarButton(page: Page): Promise<void> {
   await inTab.or(inFoldedGroup).click();
 }
 
+// Opens the editor's context menu at a point of the document, once the panel
+// offers new portions: the panel adds its entries to the editor's menus only
+// when it knows the labels it may offer, and the editor asks it for them as
+// the menu opens, not afterwards.
+export async function openContextMenu(page: Page): Promise<void> {
+  await expect(pluginPanel(page).getByRole('button', { name: 'Insert protected portion' })).toBeVisible();
+  await page.frameLocator('iframe[name="frameEditor"]').locator('#editor_sdk').click({ position: { x: 400, y: 300 }, button: 'right' });
+}
+
 // The portion the panel highlights, whose placeholder holds the cursor or
 // the selection.
 export function highlightedPortion(page: Page): Locator {

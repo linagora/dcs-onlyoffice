@@ -5,7 +5,7 @@
   arc so that it cannot collide with a real policy.
 -->
 <spif:SPIF xmlns:spif="http://www.xmlspif.org/spif"
-    schemaVersion="2.1" version="1" creationDate="20260926000000Z"
+    schemaVersion="2.1" version="2" creationDate="20261221000000Z"
     originatorDN="CN=DCS ONLYOFFICE demo policy authority,O=DCS ONLYOFFICE demo,C=FR"
     keyIdentifier="00"
     privilegeId="1.3.26.0.4774.5.24.1" rbacId="1.3.26.0.4774.5.24.1">
@@ -46,6 +46,41 @@
         </spif:tagCategory>
       </spif:securityCategoryTag>
     </spif:securityCategoryTagSet>
+    <!-- The context of a document: the national context, or a fictional
+         mission, whose space holds its documents (ADR 0022). A label holds
+         one value of it at most, and none outside a mission's space. -->
+    <spif:securityCategoryTagSet name="Context"
+        id="2.25.166231019600111174217682845337071458325.4">
+      <spif:securityCategoryTag name="Context" tagType="enumerated" enumType="permissive">
+        <spif:tagCategory name="NATIONAL" lacv="1">
+          <spif:markingData xml:lang="fr" phrase="NATIONAL">
+            <spif:code>pageTopBottom</spif:code>
+          </spif:markingData>
+          <spif:markingData xml:lang="en" phrase="NATIONAL">
+            <spif:code>pageTopBottom</spif:code>
+          </spif:markingData>
+        </spif:tagCategory>
+        <spif:tagCategory name="NORTHWIND 26" lacv="2">
+          <spif:markingData xml:lang="fr" phrase="NORTHWIND 26">
+            <spif:code>pageTopBottom</spif:code>
+          </spif:markingData>
+          <spif:markingData xml:lang="en" phrase="NORTHWIND 26">
+            <spif:code>pageTopBottom</spif:code>
+          </spif:markingData>
+        </spif:tagCategory>
+        <spif:tagCategory name="SOUTHERN CROSS 27" lacv="3">
+          <spif:markingData xml:lang="fr" phrase="SOUTHERN CROSS 27">
+            <spif:code>pageTopBottom</spif:code>
+          </spif:markingData>
+          <spif:markingData xml:lang="en" phrase="SOUTHERN CROSS 27">
+            <spif:code>pageTopBottom</spif:code>
+          </spif:markingData>
+        </spif:tagCategory>
+        <spif:markingQualifier markingCode="pageTopBottom">
+          <spif:qualifier markingQualifier=", " qualifierCode="separator"/>
+        </spif:markingQualifier>
+      </spif:securityCategoryTag>
+    </spif:securityCategoryTagSet>
     <spif:securityCategoryTagSet name="Releasable To"
         id="2.25.166231019600111174217682845337071458325.2">
       <spif:securityCategoryTag name="Releasable To" tagType="enumerated" enumType="permissive">
@@ -55,6 +90,44 @@
             <spif:code>pageTopBottom</spif:code>
           </spif:markingData>
           <spif:markingData xml:lang="en" phrase="NATO">
+            <spif:code>pageTopBottom</spif:code>
+          </spif:markingData>
+          <spif:excludedClass>NON PROTEGE</spif:excludedClass>
+        </spif:tagCategory>
+        <!-- The nations, by their ISO 3166 trigram, to which a mission's
+             profile may release its documents. -->
+        <spif:tagCategory name="FRA" lacv="2">
+          <spif:markingData xml:lang="fr" phrase="FRA">
+            <spif:code>pageTopBottom</spif:code>
+          </spif:markingData>
+          <spif:markingData xml:lang="en" phrase="FRA">
+            <spif:code>pageTopBottom</spif:code>
+          </spif:markingData>
+          <spif:excludedClass>NON PROTEGE</spif:excludedClass>
+        </spif:tagCategory>
+        <spif:tagCategory name="GBR" lacv="3">
+          <spif:markingData xml:lang="fr" phrase="GBR">
+            <spif:code>pageTopBottom</spif:code>
+          </spif:markingData>
+          <spif:markingData xml:lang="en" phrase="GBR">
+            <spif:code>pageTopBottom</spif:code>
+          </spif:markingData>
+          <spif:excludedClass>NON PROTEGE</spif:excludedClass>
+        </spif:tagCategory>
+        <spif:tagCategory name="DEU" lacv="4">
+          <spif:markingData xml:lang="fr" phrase="DEU">
+            <spif:code>pageTopBottom</spif:code>
+          </spif:markingData>
+          <spif:markingData xml:lang="en" phrase="DEU">
+            <spif:code>pageTopBottom</spif:code>
+          </spif:markingData>
+          <spif:excludedClass>NON PROTEGE</spif:excludedClass>
+        </spif:tagCategory>
+        <spif:tagCategory name="ITA" lacv="5">
+          <spif:markingData xml:lang="fr" phrase="ITA">
+            <spif:code>pageTopBottom</spif:code>
+          </spif:markingData>
+          <spif:markingData xml:lang="en" phrase="ITA">
             <spif:code>pageTopBottom</spif:code>
           </spif:markingData>
           <spif:excludedClass>NON PROTEGE</spif:excludedClass>

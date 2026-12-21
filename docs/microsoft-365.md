@@ -64,7 +64,7 @@ The standalone stack's label mapping names a fictional tenant, which Office does
 
 ## What was checked
 
-A Microsoft 365 Business Premium tenant held four sensitivity labels without encryption or content marking, one per label of the demo policy, with co-authoring of labelled files off. The research notes on [labels](research/microsoft-purview-labels.md), sections 8.1 and 8.2, and on [protection](research/microsoft-purview-protection.md#11-tenant-trials), section 11, give the details.
+A Microsoft 365 Business Premium tenant held four sensitivity labels without encryption or content marking, one per label of the first version of the demo policy, with co-authoring of labelled files off. The research notes on [labels](research/microsoft-purview-labels.md), sections 8.1 and 8.2, and on [protection](research/microsoft-purview-protection.md#11-tenant-trials), section 11, give the details.
 
 | | Word for the web | Excel for the web | Word for Mac |
 | --- | --- | --- | --- |

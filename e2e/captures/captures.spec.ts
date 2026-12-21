@@ -30,7 +30,7 @@ const DOCUMENT_MARKING = `${RELEASABLE_TO_NATO} – CONTIENT DES PORTIONS PLUS R
 const SCREENSHOTS = new URL('../../docs/screenshots/', import.meta.url);
 
 // alice, whom the fixture signs in, is cleared for every label of the demo
-// policy and administers the clearance directory.
+// policy that the screenshots show, and administers the clearance directory.
 test('screenshots of the README', async ({ page, browser }) => {
   // A document for French eyes only, which bob's list shows without its name.
   const frenchOnly = await openNewDocument(page, TEMPLATE);

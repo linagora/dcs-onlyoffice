@@ -1,22 +1,27 @@
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
-import { createHash } from 'node:crypto';
 import { once } from 'node:events';
-import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
+import { writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { createInterface } from 'node:readline';
 import { after, before, describe, it } from 'node:test';
 import type { FastifyInstance } from 'fastify';
-import { assembleProfile } from '../src/mission-profile/assemble.ts';
-import { type MissionState, readProfileSettings } from '../src/mission-profile/settings.ts';
-import { signedProfile } from '../src/mission-profile/signatures.ts';
 import type { MissionProfileOptions } from '../src/mission-profile/registry.ts';
-import { parseSpif } from '../src/spif/reader.ts';
-import { type Authority, authority, bindingSigner, freshAround, issued, NOW, revocationList, type Signer } from './certificates.ts';
-import { CLIENT_SECRET, DEMO_ISSUER, type Person, policyServer, relayHeaders } from './client.ts';
-import { MemoryClearanceStore } from './clearance-store.ts';
+import { type Authority, authority, freshAround, issued, NOW, revocationList, type Signer } from './certificates.ts';
+import { CLIENT_SECRET, DEMO_ISSUER, type Person, relayHeaders } from './client.ts';
 import { MemoryMissionProfileStore } from './mission-profile-store.ts';
+import {
+  ADMINISTRATION_SECRET,
+  ALICE,
+  asAdministrator,
+  BOB,
+  designationOf,
+  imported,
+  missionFixtures,
+  type MissionFixtures,
+  missionsOf,
+  type ProfileTerms,
+} from './missions.ts';
 import { throwawayDatabase } from './postgres.ts';
 import { signedSpifWithXmlsec } from './xmlsec.ts';
 
@@ -24,196 +29,35 @@ import { signedSpifWithXmlsec } from './xmlsec.ts';
 // against those it loads, at each import and when it starts (ADR 0021), and
 // the open missions it gives each person.
 
-const FIXTURES = path.join(import.meta.dirname, 'fixtures', 'missions');
 const POLICY_SERVICE = path.join(import.meta.dirname, '..', 'src', 'main.ts');
-const NATIONAL_SPIF = path.join(FIXTURES, 'national.spif.xml');
-const ALLIANCE_SPIF = path.join(FIXTURES, 'alliance.spif.xml');
-const SECRET = 'fictional-administration-secret';
 // Under DEMO-NATION, alice holds RESTRICTED with the context value of the
 // mission, NORTHWIND 26; bob holds the national context only.
-const ALICE = { id: 'alice', name: 'Alice Martin', email: 'alice.martin@dcs.test' };
-const BOB = { id: 'bob', name: 'Bob Walker', email: 'bob.walker@dcs.test' };
 const CLEARANCES = [
   { person: ALICE, categories: ['Context:NORTHWIND 26', 'Releasable To:XFR'] },
   { person: BOB, categories: ['Context:NATIONAL'] },
 ];
 
-// The portal's call for a person, with the administration secret.
-function asAdministrator(person: Person): Record<string, string> {
-  return { ...relayHeaders(person), authorization: `Bearer ${SECRET}` };
-}
-
-// A policy the profile designates, by the OID and version its SPIF gives and
-// the SHA-256 digest of its bytes.
-interface Designation {
-  oid: string;
-  version: string;
-  sha256: string;
-  governing: boolean;
-}
-
-function designationOf(bytes: Uint8Array, governing: boolean): Designation {
-  const policy = parseSpif(bytes, 'designated.spif.xml');
-  return { oid: policy.oid, version: policy.version, sha256: createHash('sha256').update(bytes).digest('hex'), governing };
-}
-
-// What a profile of the tests says of its mission, when not the defaults:
-// the Northwind exercise, open from September 2026 to March 2027, whose
-// context value is NORTHWIND 26 and whose documents may be released to XFR
-// and XDE, under DEMO-NATION, its label RESTRICTED with that context value.
-interface ProfileTerms {
-  mission?: string;
-  version?: number;
-  state?: MissionState;
-  validity?: { notBefore: string; notAfter: string };
-  context?: { tagSet: string; value: string };
-  release?: { tagSet: string; nations: string[] };
-  label?: { classification: string; categories: { tagSet: string; values: string[] }[] };
-}
-
 describe('policies that a mission profile designates', () => {
-  let missionAuthority: Signer;
-  let endorsingAuthority: Signer;
+  let fixtures: MissionFixtures;
   let missionRoot: Authority;
   let endorsingRoot: Authority;
-  let participantRoot: Authority;
   let lists: string;
   let nationalBytes: Uint8Array;
   let allianceBytes: Uint8Array;
-  let seeds: string;
-  const servers: FastifyInstance[] = [];
-  const folders: string[] = [];
-
-  async function temporaryFolder(prefix: string): Promise<string> {
-    const folder = await mkdtemp(path.join(tmpdir(), prefix));
-    folders.push(folder);
-    return folder;
-  }
 
   before(async () => {
-    missionRoot = await authority('Fictional Mission Authorities Root');
-    endorsingRoot = await authority('Fictional Accreditation Root');
-    missionAuthority = await issued(missionRoot, '0101', { namedCurve: 'P-384' });
-    endorsingAuthority = await issued(endorsingRoot, '0201', { namedCurve: 'P-384' });
-    participantRoot = await authority('Fictional Participant Root', 'P-384');
-    lists = (await Promise.all([missionRoot, endorsingRoot].map((root) => revocationList(root, [], freshAround(NOW))))).join('');
-    nationalBytes = await readFile(NATIONAL_SPIF);
-    allianceBytes = await readFile(ALLIANCE_SPIF);
-    seeds = await temporaryFolder('dcs-mission-seeds-');
-    const clearances = CLEARANCES.map(({ person, categories }) => ({
-      email: person.email,
-      name: person.name,
-      subject: person.id,
-      policy: 'DEMO-NATION',
-      classification: 'RESTRICTED',
-      categories,
-      validFrom: '2026-01-01T00:00:00Z',
-      validUntil: '2036-01-01T00:00:00Z',
-    }));
-    await writeFile(path.join(seeds, 'missions.json'), JSON.stringify({ clearances }));
+    fixtures = await missionFixtures(CLEARANCES);
+    ({ missionRoot, endorsingRoot, lists, nationalBytes, allianceBytes } = fixtures);
   });
 
   after(async () => {
-    await Promise.all(servers.map((server) => server.close()));
-    await Promise.all(folders.map((folder) => rm(folder, { recursive: true, force: true })));
+    await fixtures.close();
   });
 
-  // The service, loading the SPIFs given, by file name, and importing
-  // profiles into `store`; its log lines go to `logLines` when given.
-  async function service(
-    spifs: Record<string, Uint8Array | string>,
-    store = new MemoryMissionProfileStore(),
-    missionProfiles: Partial<MissionProfileOptions> = {},
-    logLines: string[] | null = null,
-  ): Promise<FastifyInstance> {
-    const folder = await temporaryFolder('dcs-designated-spifs-');
-    for (const [file, content] of Object.entries(spifs)) {
-      await writeFile(path.join(folder, file), content);
-    }
-    const server = await policyServer({
-      logger: logLines === null ? false : { stream: { write: (line: string) => logLines.push(line) } },
-      spifDirectory: folder,
-      rollupRule: 'high-water-mark',
-      clearanceDirectory: { store: new MemoryClearanceStore(), seedFolder: seeds, issuer: DEMO_ISSUER },
-      directoryAdministrationSecret: SECRET,
-      missionProfiles: {
-        store,
-        missionAuthorityAnchors: missionRoot.pem,
-        endorsingAuthorityAnchors: endorsingRoot.pem,
-        revocationLists: lists,
-        statusMaxAgeMs: null,
-        fetchStatuses: false,
-        ...missionProfiles,
-      },
-      now: (): Date => NOW,
-    });
-    servers.push(server);
-    return server;
-  }
-
-  // The SPIFs of the tests, as their authorities issued them.
-  function issuedSpifs(): Record<string, Uint8Array> {
-    return { 'national.spif.xml': nationalBytes, 'alliance.spif.xml': allianceBytes };
-  }
-
-  // A profile signed and endorsed, which designates DEMO-NATION, governing,
-  // and DEMO-ALLIANCE, unless told otherwise, and whose label is one of
-  // DEMO-NATION, or of the policy of the SPIF given; `altered` changes what
-  // the tool assembled before it is signed, as another tool might make it.
-  function profile(
-    terms: ProfileTerms = {},
-    designations: Designation[] = [designationOf(nationalBytes, true), designationOf(allianceBytes, false)],
-    labelSpif: Uint8Array = nationalBytes,
-    altered: (assembled: string) => string = (assembled) => assembled,
-  ): string {
-    const settings = readProfileSettings({
-      mission: {
-        id: terms.mission ?? 'northwind',
-        name: 'Fictional Northwind exercise',
-        version: terms.version ?? 1,
-        state: terms.state ?? 'open',
-        validity: terms.validity ?? { notBefore: '2026-09-01T00:00:00Z', notAfter: '2027-03-31T23:59:59Z' },
-        context: terms.context ?? { tagSet: 'Context', value: 'NORTHWIND 26' },
-        release: terms.release ?? { tagSet: 'Releasable To', nations: ['XFR', 'XDE'] },
-      },
-      policies: designations,
-      issuers: [{ issuer: 'https://idp.fictional.test', claims: { name: 'name', email: 'email', username: 'preferred_username', groups: 'groups' } }],
-      securityOfficers: [{ issuer: 'https://idp.fictional.test', subject: 'officer-0001' }],
-      participants: [
-        {
-          id: 'xfr',
-          name: 'Fictional France',
-          entry: '2026-09-01T00:00:00Z',
-          exit: null,
-          trustAnchors: ['participant-root.pem'],
-          certificateStatus: { sources: ['http://pki.fictional.test/root.crl'], maxAgeHours: 24 },
-          identity: { issuer: 'https://idp.fictional.test', subjectDomain: null },
-          keyAccessGroups: [{ id: 'xfr-national', authority: 'Fictional France', kas: [{ url: 'https://kas.fictional.test/kas', keyFingerprints: ['a1'.repeat(32)] }] }],
-        },
-      ],
-      labelSyntax: 'xml',
-      algorithms: {},
-      keyAccessMode: 'any-of',
-      journal: { required: true },
-      authenticationLevels: ['urn:fictional:acr:password'],
-      label: terms.label ?? { classification: 'RESTRICTED', categories: [{ tagSet: 'Context', values: ['NORTHWIND 26'] }] },
-    });
-    const labelPolicy = parseSpif(labelSpif, 'label.spif.xml');
-    const unsigned = altered(assembleProfile(settings, new Map([['participant-root.pem', [participantRoot.certificate.toString('base64')]]]), labelPolicy, NOW));
-    const signed = signedProfile(unsigned, 'mission authority', bindingSigner(missionAuthority), []);
-    return signedProfile(signed, 'endorsing authority', bindingSigner(endorsingAuthority), []);
-  }
-
-  async function imported(server: FastifyInstance, xml: string): Promise<{ status: number; body: Record<string, unknown> }> {
-    const response = await server.inject({ method: 'POST', url: '/missions/profiles', headers: asAdministrator(ALICE), payload: { profile: xml } });
-    return { status: response.statusCode, body: response.json() };
-  }
-
-  async function missionsOf(server: FastifyInstance, person: Person): Promise<unknown> {
-    const response = await server.inject({ method: 'GET', url: '/missions', headers: relayHeaders(person) });
-    assert.equal(response.statusCode, 200, response.body);
-    return response.json();
-  }
+  const temporaryFolder: MissionFixtures['temporaryFolder'] = async (prefix) => fixtures.temporaryFolder(prefix);
+  const service: MissionFixtures['service'] = async (...args) => fixtures.service(...args);
+  const issuedSpifs: MissionFixtures['issuedSpifs'] = () => fixtures.issuedSpifs();
+  const profile: MissionFixtures['profile'] = (...args) => fixtures.profile(...args);
 
   const NORTHWIND = {
     id: 'northwind',
@@ -262,7 +106,7 @@ describe('policies that a mission profile designates', () => {
         'The policy 2.25.307322410281139245207613916398536426919, version 1, that the profile designates is not loaded',
         'The policy 2.25.307322410281139245207613916398536426919, version 1, that the profile designates is not loaded',
         'The policy DEMO-NATION (2.25.143208112468129358745121396417640823221) is loaded with version 3, where the profile designates version 2',
-        `The policy DEMO-ALLIANCE (2.25.262009453715340211736487108547298361412), version 7, is loaded from a SPIF whose SHA-256 digest is f4430e6f09ab837513e7d78a0d8f8ad72bf915b376e00c53406f930e1c4c83e1, where the profile designates ${'ab'.repeat(32)}`,
+        `The policy DEMO-ALLIANCE (2.25.262009453715340211736487108547298361412), version 7, is loaded from a SPIF whose SHA-256 digest is dd92afdf079a8c24886344d6029cf1424362ad840f2936e601e3abf48a1b4a48, where the profile designates ${'ab'.repeat(32)}`,
       ],
     );
     assert.deepEqual(await missionsOf(server, ALICE), { missions: [] });
@@ -277,7 +121,7 @@ describe('policies that a mission profile designates', () => {
       .replace('<spif:tagCategory name="XES" lacv="4"/>', '<spif:tagCategory name="XES" lacv="4" obsolete="true"/>')
       .replace(
         '</spif:securityCategoryTagSets>',
-        `<spif:securityCategoryTagSet name="Notes" id="2.25.143208112468129358745121396417640823221.3">
+        `<spif:securityCategoryTagSet name="Notes" id="2.25.143208112468129358745121396417640823221.4">
       <spif:securityCategoryTag name="Notes" tagType="tagType7" tag7Encoding="bitSetAttributes">
         <spif:tagCategory name="EXERCISE" lacv="1"/>
       </spif:securityCategoryTag>
@@ -654,7 +498,7 @@ describe('policies that a mission profile designates', () => {
         DIRECTORY_DB_USER: database.directory.user,
         DIRECTORY_DB_PASSWORD: database.directory.password,
         DIRECTORY_ISSUER: DEMO_ISSUER,
-        DIRECTORY_ADMINISTRATION_SECRET: SECRET,
+        DIRECTORY_ADMINISTRATION_SECRET: ADMINISTRATION_SECRET,
         MISSION_AUTHORITY_TRUST_ANCHORS: base64(missionRoot.pem),
         ENDORSING_AUTHORITY_TRUST_ANCHORS: base64(endorsingRoot.pem),
         POLICY_AUTHORITY_TRUST_ANCHORS: base64(policyRoot.pem),

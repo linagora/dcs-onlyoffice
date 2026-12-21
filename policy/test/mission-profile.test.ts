@@ -24,8 +24,8 @@ const ADATP_4774_NAMESPACE = 'urn:nato:stanag:4774:confidentialitymetadatalabel:
 
 // The fictional policies, as their authorities publish them: OID, version,
 // and the SHA-256 digest of the file, which `shasum -a 256` gives.
-const NATIONAL = { oid: '2.25.143208112468129358745121396417640823221', version: '3', sha256: 'ac0adc75b4d191326d40c414850df060fe887807bd469d1b9bd32e93464444e8' };
-const ALLIANCE = { oid: '2.25.262009453715340211736487108547298361412', version: '7', sha256: 'f4430e6f09ab837513e7d78a0d8f8ad72bf915b376e00c53406f930e1c4c83e1' };
+const NATIONAL = { oid: '2.25.143208112468129358745121396417640823221', version: '3', sha256: 'cfa213e1a02206c0a00c2975ef235d0d740814351fa56d9f6f4b6a98a9df6afe' };
+const ALLIANCE = { oid: '2.25.262009453715340211736487108547298361412', version: '7', sha256: 'dd92afdf079a8c24886344d6029cf1424362ad840f2936e601e3abf48a1b4a48' };
 
 // Fingerprints of fictional KAS keys, as their operators give them.
 const XFR_KAS_KEY = 'a1'.repeat(32);

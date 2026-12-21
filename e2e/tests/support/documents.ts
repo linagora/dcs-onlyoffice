@@ -7,11 +7,30 @@ import { bubble } from './plugin.ts';
 // stored DOCX to the test's results as evidence.
 export const CREATED_DOCUMENT = 'created document';
 
+// The part of the portal's home page that lists the documents outside any
+// mission, with their templates and upload form.
+export function outsideMissions(page: Page): Locator {
+  return page.locator('section.outside-missions');
+}
+
+// The space of a mission open to the person, on the portal's home page, with
+// its documents, templates and upload form (ADR 0022).
+export function missionSpace(page: Page, mission: string): Locator {
+  return page.locator(`section.mission-space[data-mission="${mission}"]`);
+}
+
+// The part of the portal's home page of a place: the space of the mission
+// given, or the documents outside any mission when it is null.
+export function placeSection(page: Page, mission: string | null): Locator {
+  return mission === null ? outsideMissions(page) : missionSpace(page, mission);
+}
+
 // Creates a fresh document from a portal template so that each test works on
-// its own copy, then waits until the editor is ready.
-export async function openNewDocument(page: Page, templateFileName: string): Promise<string> {
+// its own copy, then waits until the editor is ready: outside any mission, or
+// in the space of the mission given.
+export async function openNewDocument(page: Page, templateFileName: string, mission: string | null = null): Promise<string> {
   await page.goto('/');
-  await page.getByRole('button', { name: `New document from ${templateFileName}` }).click();
+  await placeSection(page, mission).getByRole('button', { name: `New document from ${templateFileName}` }).click();
   return openedDocumentId(page);
 }
 

@@ -1,0 +1,273 @@
+import { readFile } from 'node:fs/promises';
+import type { Page } from '@playwright/test';
+import { DEMO_ACCOUNTS, signedInPage } from './support/accounts.ts';
+import { documentLogEntries } from './support/deployment.ts';
+import { browserFetch, missionSpace, openDocument, openedDocumentId, openNewDocument, outsideMissions } from './support/documents.ts';
+import { BINDING_NAMESPACE, DOCX_TYPE } from './support/docx.ts';
+import { expect, test } from './support/fixtures.ts';
+import { journalFields, journalRow } from './support/journal.ts';
+import { stringField } from './support/json.ts';
+import { markedText } from './support/marker.ts';
+import { E2E_MISSION, E2E_MISSION_NAME, ENDED_VALIDITY, importE2eMission } from './support/mission-profiles.ts';
+import { addToParagraph, pluginFrame, pluginPanel, replaceCustomXmlParts } from './support/plugin.ts';
+import { forceSavedDocx, insertPortion, portionPagePath, shownPortions, storedDocx } from './support/portions.ts';
+import { upload, type UploadedFile, uploadForm, withCustomXmlPart } from './support/uploads.ts';
+
+// The space of the mission of the tests (ADR 0022), whose profile takes
+// NORTHWIND 26, of the Context tag set of DEMO-FR, as its context value,
+// and FRA and GBR as its release. Alice's clearance holds the national
+// context, NORTHWIND 26 and FRA; bob's NORTHWIND 26 and GBR; chloe's none.
+const TEMPLATE = new URL('../../deploy/demo/documents/exercise-northwind.docx', import.meta.url);
+const LABELLED_IN_MICROSOFT_365 = new URL('../../deploy/demo/uploads/fictional-report-labelled-in-microsoft-365.docx', import.meta.url);
+const DOCUMENT_NAMESPACE = 'urn:linagora:dcs:document:1';
+const MISSION = 'DIFFUSION RESTREINTE – NORTHWIND 26';
+const MISSION_RELEASED = 'DIFFUSION RESTREINTE – NORTHWIND 26 – DIFFUSION FRA, GBR';
+const NATIONAL = 'DIFFUSION RESTREINTE – NATIONAL';
+// The demo SPIF's codes of the labels the tests read back from files.
+const CODES = {
+  unprotectedMission: 'DEMO-FR:1/4.2',
+  mission: 'DEMO-FR:2/4.2',
+  missionReleased: 'DEMO-FR:2/4.2/2.2+3',
+  national: 'DEMO-FR:2/4.1',
+  southernCross: 'DEMO-FR:2/4.3',
+} as const;
+// The base labels of the space, each in the mission's context and released
+// to the nations of its profile at most, least restrictive first.
+const SPACE_BASE_LABELS = [
+  'NON PROTÉGÉ – NORTHWIND 26',
+  MISSION,
+  'DIFFUSION RESTREINTE – SPÉCIAL FRANCE – NORTHWIND 26',
+  'DIFFUSION RESTREINTE – NORTHWIND 26 – DIFFUSION FRA',
+  'DIFFUSION RESTREINTE – NORTHWIND 26 – DIFFUSION GBR',
+  MISSION_RELEASED,
+];
+// The labels of the space that alice may give a new portion: in the mission's
+// context or the national one, released to nothing or to FRA.
+const ALICE_PORTION_LABELS = [
+  'NON PROTÉGÉ – NATIONAL',
+  'NON PROTÉGÉ – NORTHWIND 26',
+  NATIONAL,
+  MISSION,
+  'DIFFUSION RESTREINTE – SPÉCIAL FRANCE – NATIONAL',
+  'DIFFUSION RESTREINTE – SPÉCIAL FRANCE – NORTHWIND 26',
+  'DIFFUSION RESTREINTE – NATIONAL – DIFFUSION FRA',
+  'DIFFUSION RESTREINTE – NORTHWIND 26 – DIFFUSION FRA',
+  'DIFFUSION RESTREINTE – NATIONAL – DIFFUSION FRA, GBR',
+  MISSION_RELEASED,
+];
+
+// A link to a stored document's editor, on the home page.
+function documentLink(documentId: string): string {
+  return `a[href="/documents/${documentId}/edit"]`;
+}
+
+// The platform's document part with the base label and the label of the
+// code given, as someone writing in the file past the panel could.
+function documentPart(code: string): string {
+  return `<dcs:document xmlns:dcs="${DOCUMENT_NAMESPACE}" base="${code}" label="${code}"/>`;
+}
+
+// Saves the open document until the portal's log names it with the message
+// given. The Document Server saves a change once it has reached it: the save
+// is asked for again until then.
+async function forceSavedUntilLogged(page: Page, documentId: string, since: Date, message: string): Promise<void> {
+  await expect
+    .poll(
+      async () => {
+        await browserFetch(page, `/documents/${documentId}/forcesave`, 'POST');
+        return documentLogEntries(since, message, documentId).length;
+      },
+      { timeout: 60_000, intervals: [2_000] },
+    )
+    .toBeGreaterThan(0);
+}
+
+// The fields of the journal's refused saves of a document, read in a page of
+// its own, so that the editor stays open.
+async function refusedSaves(page: Page, documentId: string): Promise<Record<string, unknown>[]> {
+  const journal = await page.context().newPage();
+  const refused = await journalRow(journal, { category: 'save', document: documentId }, 'Save refused for its labels');
+  const fields = await Promise.all((await refused.all()).map((row) => journalFields(row)));
+  await journal.close();
+  return fields;
+}
+
+// The template labelled by another tool with a binding of the given label,
+// unsigned, and no base label part of the platform's.
+async function labelledWith(page: Page, code: string): Promise<UploadedFile> {
+  const answer = await browserFetch(page, '/api/policy/policies/DEMO-FR/labels/adatp4774', 'POST', { code });
+  const label = stringField(JSON.parse(answer.body.toString('utf8')), 'xml');
+  if (label === null) {
+    throw new Error(`The policy service gave no XML for label ${code}`);
+  }
+  const binding =
+    `<mb:BindingInformation xmlns:mb="${BINDING_NAMESPACE}"><mb:MetadataBindingContainer><mb:MetadataBinding Id="mb-document">` +
+    `<mb:Metadata>${label}</mb:Metadata><mb:DataReference URI="pack:///word/document.xml"/>` +
+    '</mb:MetadataBinding></mb:MetadataBindingContainer></mb:BindingInformation>';
+  return { name: 'Fictional labelled report.docx', mimeType: DOCX_TYPE, buffer: await withCustomXmlPart(await readFile(TEMPLATE), binding, BINDING_NAMESPACE) };
+}
+
+test.beforeEach(async ({ page }) => {
+  await importE2eMission(page);
+});
+
+test("a document created in a mission's space holds the mission's context, and each portion opens only to whom its label allows", async ({ page, browser }) => {
+  await page.goto('/');
+  await expect(missionSpace(page, E2E_MISSION).getByRole('heading', { level: 3 })).toHaveText(E2E_MISSION_NAME);
+  await expect(outsideMissions(page).getByRole('heading', { level: 2 })).toHaveText([
+    'Documents outside any mission',
+    'Templates',
+    'Upload',
+  ]);
+
+  const documentId = await openNewDocument(page, 'exercise-northwind.docx', E2E_MISSION);
+
+  // The panel offers the base labels of the space only, from the least
+  // restrictive, which the document got.
+  const panel = pluginPanel(page);
+  await expect(panel.getByLabel('Base label')).toHaveValue(CODES.unprotectedMission);
+  await expect(panel.getByLabel('Base label').locator('option')).toHaveText(SPACE_BASE_LABELS);
+  await expect(panel.getByTestId('label-marking')).toHaveText(ALICE_PORTION_LABELS);
+  await panel.getByLabel('Base label').selectOption({ label: MISSION });
+  const missionText = markedText('Fictional paragraph of the mission');
+  const nationalText = markedText('Fictional national paragraph');
+  await insertPortion(page, { marking: MISSION_RELEASED, text: missionText });
+  await insertPortion(page, { marking: NATIONAL, text: nationalText });
+  const docx = await forceSavedDocx(page, documentId, (saved) => saved.baseLabel === CODES.mission && saved.portionParts.length === 2);
+  const portionOf = (code: string): string => {
+    const id = docx.portionParts.find((part) => part.label === code)?.id;
+    if (id === null || id === undefined) {
+      throw new Error(`The saved document holds no portion labelled ${code}`);
+    }
+    return id;
+  };
+  // The national portion is more restrictive than the base label.
+  await expect(panel.getByTestId('document-label-marking')).toHaveText(`${MISSION} – CONTIENT DES PORTIONS PLUS RESTRICTIVES`);
+  await expect.poll(() => shownPortions(page)).toEqual([
+    { marking: NATIONAL, text: nationalText, notice: null },
+    { marking: MISSION_RELEASED, text: missionText, notice: null },
+  ]);
+
+  // Bob holds the mission's context value and GBR, not the national context.
+  const bob = await signedInPage(browser, DEMO_ACCOUNTS.bob);
+  await bob.goto('/');
+  await expect(missionSpace(bob, E2E_MISSION).locator(documentLink(documentId))).toHaveCount(1);
+  await expect(outsideMissions(bob).locator(documentLink(documentId))).toHaveCount(0);
+  await openDocument(bob, documentId);
+  await expect.poll(() => shownPortions(bob)).toEqual([
+    { marking: NATIONAL, text: null, notice: 'Access denied' },
+    { marking: MISSION_RELEASED, text: missionText, notice: null },
+  ]);
+  // He may open the document, so its portion page opens, but OpenTDF refuses
+  // him the key to the national portion.
+  await bob.goto(portionPagePath({ documentId, portionId: portionOf(CODES.national) }));
+  await expect(bob.getByTestId('portion-notice')).toHaveText('Access denied');
+  await expect(bob.getByTestId('portion-text')).toHaveCount(0);
+  await bob.context().close();
+
+  // Chloe holds neither: the document is a restricted row outside any space.
+  const chloe = await signedInPage(browser, DEMO_ACCOUNTS.chloe);
+  await chloe.goto('/');
+  await expect(missionSpace(chloe, E2E_MISSION)).toHaveCount(0);
+  await expect(outsideMissions(chloe).locator('tr.restricted-document', { hasText: 'NORTHWIND 26' }).first()).toBeVisible();
+  expect((await chloe.goto(portionPagePath({ documentId, portionId: portionOf(CODES.missionReleased) })))?.status()).toBe(403);
+  await chloe.context().close();
+});
+
+test("an upload into a mission's space keeps to the mission's context, and one outside any mission holds none", async ({ page }) => {
+  await page.goto('/');
+  await expect(uploadForm(page, E2E_MISSION).getByLabel('Base label').locator('option')).toHaveText([
+    'The label the file carries',
+    ...SPACE_BASE_LABELS.filter((marking) => marking !== 'DIFFUSION RESTREINTE – NORTHWIND 26 – DIFFUSION GBR'),
+  ]);
+
+  expect(await upload(page, await labelledWith(page, CODES.southernCross), 'carried', E2E_MISSION)).toBe(422);
+  await expect(page.getByRole('main')).toContainText("The base label must hold the mission's context value, NORTHWIND 26, and no other value of Context.");
+
+  expect(await upload(page, await labelledWith(page, CODES.mission), 'carried')).toBe(422);
+  await expect(page.getByRole('main')).toContainText("The base label holds NORTHWIND 26 of Context, which only a document of a mission's space holds.");
+
+  // A file that Microsoft 365 labelled carries a label outside any mission.
+  const labelledInMicrosoft365 = { name: 'Fictional report labelled in Microsoft 365.docx', mimeType: DOCX_TYPE, buffer: await readFile(LABELLED_IN_MICROSOFT_365) };
+  expect(await upload(page, labelledInMicrosoft365, 'carried', E2E_MISSION)).toBe(422);
+  await expect(page.getByRole('main')).toContainText("The base label must hold the mission's context value, NORTHWIND 26, and no other value of Context.");
+
+  // Outside any mission, a label in the national context is no mission's.
+  expect(await upload(page, await labelledWith(page, CODES.national), 'carried')).toBe(303);
+  await expect(pluginPanel(page).getByLabel('Base label')).toHaveValue(CODES.national);
+
+  const unlabelled = { name: 'Fictional unlabelled report.docx', mimeType: DOCX_TYPE, buffer: await readFile(TEMPLATE) };
+  const since = new Date();
+  expect(await upload(page, unlabelled, { marking: MISSION }, E2E_MISSION)).toBe(303);
+  const documentId = await openedDocumentId(page);
+  await expect(pluginPanel(page).getByLabel('Base label')).toHaveValue(CODES.mission);
+  // The journal names the mission whose space the file went into.
+  await expect
+    .poll(() => documentLogEntries(since, 'Document uploaded', documentId))
+    .toEqual([expect.objectContaining({ base: CODES.mission, mission: E2E_MISSION, user: 'alice' })]);
+});
+
+test("a save whose base label leaves the mission's context is refused and journaled, and the stored file keeps its label", async ({ page }) => {
+  const documentId = await openNewDocument(page, 'exercise-northwind.docx', E2E_MISSION);
+  await pluginPanel(page).getByLabel('Base label').selectOption({ label: MISSION });
+  await forceSavedDocx(page, documentId, (saved) => saved.baseLabel === CODES.mission);
+  const frame = await pluginFrame(page);
+
+  const since = new Date();
+  await replaceCustomXmlParts(frame, DOCUMENT_NAMESPACE, documentPart(CODES.national));
+  await forceSavedUntilLogged(page, documentId, since, 'The policy service refused labels that leave the place of the document');
+
+  expect(await refusedSaves(page, documentId)).toContainEqual(
+    expect.objectContaining({ mission: E2E_MISSION, reason: "The base label must hold the mission's context value, NORTHWIND 26, and no other value of Context" }),
+  );
+  expect((await storedDocx(page, documentId)).baseLabel).toBe(CODES.mission);
+
+  // Once the document holds the mission's context again, its saves are
+  // stored. The addition is text in clear, which the Document Server reads
+  // by design: it carries no portion marker.
+  const addition = ' Fictional addition after the refusal.';
+  await replaceCustomXmlParts(frame, DOCUMENT_NAMESPACE, documentPart(CODES.mission));
+  await addToParagraph(frame, 0, addition);
+  const stored = await forceSavedDocx(page, documentId, (saved) => saved.bodyText.includes(addition));
+  expect(stored.baseLabel).toBe(CODES.mission);
+});
+
+// Outside any mission, such a save would be stored unsigned: in a space, its
+// labels would then go unchecked.
+test("a save in a mission's space whose labels the policy service cannot check is refused and journaled", async ({ page }) => {
+  const documentId = await openNewDocument(page, 'exercise-northwind.docx', E2E_MISSION);
+  await pluginPanel(page).getByLabel('Base label').selectOption({ label: MISSION });
+  await forceSavedDocx(page, documentId, (saved) => saved.baseLabel === CODES.mission);
+
+  // DEMO-FR has no classification of lacv 9: the policy service cannot
+  // compute the document label of that base label.
+  const since = new Date();
+  await replaceCustomXmlParts(await pluginFrame(page), DOCUMENT_NAMESPACE, documentPart('DEMO-FR:9'));
+  await forceSavedUntilLogged(page, documentId, since, 'A save is not stored: the policy service could not check its labels');
+
+  expect(await refusedSaves(page, documentId)).toContainEqual(
+    expect.objectContaining({ mission: E2E_MISSION, reason: 'The policy service could not check the labels of a document of a mission space' }),
+  );
+  expect((await storedDocx(page, documentId)).baseLabel).toBe(CODES.mission);
+});
+
+test('the documents of a mission that is no longer open are listed apart, and open to be read only', async ({ page }) => {
+  const documentId = await openNewDocument(page, 'exercise-northwind.docx', E2E_MISSION);
+
+  // A newer version of the profile, whose validity has ended.
+  await importE2eMission(page, ENDED_VALIDITY);
+  try {
+    await page.goto('/');
+    await expect(missionSpace(page, E2E_MISSION)).toHaveCount(0);
+    const closed = page.locator('section.closed-missions');
+    await expect(closed.getByRole('heading')).toHaveText(['Missions that are no longer open', E2E_MISSION]);
+    await expect(closed.locator(`a[href="/documents/${documentId}/view"]`).first()).toBeVisible();
+    await expect(closed.locator(`${documentLink(documentId)}, form`)).toHaveCount(0);
+    await expect(outsideMissions(page).locator(documentLink(documentId))).toHaveCount(0);
+
+    await page.goto(`/documents/${documentId}/edit`);
+    await expect(page).toHaveURL(new RegExp(`/documents/${documentId}/view$`));
+  } finally {
+    await importE2eMission(page);
+  }
+});

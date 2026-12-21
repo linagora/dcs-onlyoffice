@@ -105,12 +105,25 @@ describe('policy settings beside a SPIF', () => {
     ['settings that are not JSON', '{ "policy": ', /example\.spif\.json: the settings are not JSON/],
     ['settings that name no policy', { attributeNamespace: 'example.fictional.test' }, /example\.spif\.json: the settings must name their policy/],
     ['a rollup indicator that is not an informative category', { ...SETTINGS, rollupIndicator: { tagSet: 'Special Handling', category: 'ALPHA' } }, /example\.spif\.json: the rollup indicator must be an informative category \(Special Handling \/ ALPHA\)/],
+    ['a national context that does not name its tag set and its category', { ...SETTINGS, nationalContext: 'XAA' }, /example\.spif\.json: the national context must name its tag set and its category/],
+    ['a national context that is not a category of the policy', { ...SETTINGS, nationalContext: { tagSet: 'Releasable To', category: 'XZZ' } }, /example\.spif\.json: the national context Releasable To \/ XZZ is not a category of EXAMPLE/],
+    ['a national context of an informative tag set', { ...SETTINGS, nationalContext: { tagSet: 'Administrative', category: 'STAFF' } }, /example\.spif\.json: the national context Administrative \/ STAFF is a category of an informative tag set of EXAMPLE/],
   ];
   for (const [what, settings, error] of refusals) {
     it(`does not start with ${what}`, async () => {
       await assert.rejects(policyServer({ spifDirectory: await folderWithIssuedSpif(settings) }), error);
     });
   }
+
+  it('does not start with a national context that is an obsolete category', async () => {
+    const folder = await folderWithIssuedSpif({ ...SETTINGS, nationalContext: { tagSet: 'Releasable To', category: 'XAA' } });
+    const spif = await readFile(EXAMPLE_SPIF, 'utf8');
+    const obsolete = spif.replace('<spif:tagCategory name="XAA" lacv="1"/>', '<spif:tagCategory name="XAA" lacv="1" obsolete="true"/>');
+    assert.notEqual(obsolete, spif);
+    await writeFile(path.join(folder, 'example.spif.xml'), obsolete);
+
+    await assert.rejects(policyServer({ spifDirectory: folder }), /example\.spif\.json: the national context Releasable To \/ XAA is an obsolete category of EXAMPLE/);
+  });
 });
 
 // The platform's extensions, which a SPIF it wrote itself may carry, with
@@ -204,13 +217,34 @@ describe('the rollup indicator that the clear-parts rule needs', () => {
 
   it('stops the service at its start when a policy has no informative category to name', async () => {
     const folder = await mkdtemp(path.join(tmpdir(), 'dcs-spif-'));
-    await copyFile(NATIONAL_SPIF, path.join(folder, 'national.spif.xml'));
+    const spif = await readFile(NATIONAL_SPIF, 'utf8');
+    const uninformative = spif.replace(/ *<spif:securityCategoryTagSet name="Composition"[\s\S]*?<\/spif:securityCategoryTagSet>\n/, '');
+    assert.notEqual(uninformative, spif);
+    await writeFile(path.join(folder, 'national.spif.xml'), uninformative);
 
     await assert.rejects(policyServer({ spifDirectory: folder, rollupRule: 'clear-parts' }), /has no informative category to name as its rollup indicator, which the clear-parts rule needs/);
   });
 
   it('starts without one under the high-water-mark rule', async () => {
     const server = await policyServer({ spifDirectory: await folderWithIssuedSpif({ ...SETTINGS, rollupIndicator: null }), rollupRule: 'high-water-mark' });
+    await server.close();
+  });
+});
+
+// The high-water-mark rule intersects permissive categories: the document
+// label of a mission space's document with a portion in the national context
+// would hold no context value, and its sealed copies would open to readers
+// outside the mission (ADR 0022).
+describe('the national context under the high-water-mark rule', () => {
+  it('stops the service at its start', async () => {
+    await assert.rejects(
+      policyServer({ spifDirectory: await folderWithIssuedSpif({ ...SETTINGS, nationalContext: { tagSet: 'Releasable To', category: 'XAA' } }), rollupRule: 'high-water-mark' }),
+      /EXAMPLE declares a national context in example\.spif\.json, which needs the clear-parts rule: under high-water-mark, the document label of a mission space's document with a portion in the national context would hold no context value/,
+    );
+  });
+
+  it('starts under the clear-parts rule', async () => {
+    const server = await policyServer({ spifDirectory: await folderWithIssuedSpif({ ...SETTINGS, nationalContext: { tagSet: 'Releasable To', category: 'XAA' } }), rollupRule: 'clear-parts' });
     await server.close();
   });
 });

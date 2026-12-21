@@ -12,7 +12,7 @@ import { markedText } from './support/marker.ts';
 import { pluginPanel } from './support/plugin.ts';
 import { forceSavedDocx, insertPortion, shownPortions, storedDocx, storedFile } from './support/portions.ts';
 import { demoAuthorityCertificate, verifyBindingSignature } from './support/signature.ts';
-import { sealedCopyFile, submitSealedCopy, uploadedDocumentId } from './support/uploads.ts';
+import { sealedCopyFile, submitSealedCopy, uploadedDocumentId, uploadForm } from './support/uploads.ts';
 
 const RELEASABLE_TO_NATO = 'DIFFUSION RESTREINTE – DIFFUSION OTAN';
 const SPECIAL_FRANCE = 'DIFFUSION RESTREINTE – SPÉCIAL FRANCE';
@@ -158,7 +158,7 @@ test('a person whose clearance does not allow the label of a sealed copy is refu
 
   await submitSealedCopy(chloe, sealedCopyFile(copy, REPORT_NAME));
 
-  await expect(chloe.getByTestId('upload-status')).toHaveText('Access refused: your clearance does not allow the label of this sealed copy. Nothing was uploaded.');
+  await expect(uploadForm(chloe).getByTestId('upload-status')).toHaveText('Access refused: your clearance does not allow the label of this sealed copy. Nothing was uploaded.');
   // The KAS decided, on the copy's attribute values, and the file never left
   // the browser.
   expect(keyRequests.length).toBeGreaterThan(0);
@@ -177,7 +177,7 @@ test('a copy whose bound label gives other attribute values than the copy carrie
 
   await submitSealedCopy(page, sealedCopyFile(mislabelled, REPORT_NAME));
 
-  await expect(page.getByTestId('upload-status')).toHaveText("Not uploaded: the label bound to this sealed copy does not match the copy's access rules.");
+  await expect(uploadForm(page).getByTestId('upload-status')).toHaveText("Not uploaded: the label bound to this sealed copy does not match the copy's access rules.");
   expect(uploads).toEqual([]);
   expect(uploadEntries(since)).toEqual([]);
 });
@@ -192,7 +192,7 @@ test('a copy whose label the label authority did not sign uploads, once the pers
 
   await submitSealedCopy(page, sealedCopyFile(unsigned, REPORT_NAME));
 
-  const status = page.getByTestId('upload-status');
+  const status = uploadForm(page).getByTestId('upload-status');
   await expect(status).toContainText('The label authority did not sign the label bound to this sealed copy');
   await expect(status).toContainText(SPECIAL_FRANCE);
   expect(uploads).toEqual([]);
@@ -216,7 +216,7 @@ test("a copy whose file carries another document label than the copy's is refuse
   const since = new Date();
 
   await submitSealedCopy(page, sealedCopyFile(another, REPORT_NAME));
-  await expect(page.getByTestId('upload-status')).toContainText('The label authority did not sign the label bound to this sealed copy');
+  await expect(uploadForm(page).getByTestId('upload-status')).toContainText('The label authority did not sign the label bound to this sealed copy');
   const answer = page.waitForResponse((candidate) => new URL(candidate.url()).pathname === UPLOAD_PATH);
   await page.getByRole('button', { name: 'Upload anyway' }).click();
 
@@ -234,7 +234,7 @@ test('a copy that names another KAS than the platform is refused before any key 
 
   await submitSealedCopy(page, sealedCopyFile(elsewhere, REPORT_NAME));
 
-  await expect(page.getByTestId('upload-status')).toHaveText("The sealed copy was not uploaded (the sealed copy names a key service other than the platform's).");
+  await expect(uploadForm(page).getByTestId('upload-status')).toHaveText("The sealed copy was not uploaded (the sealed copy names a key service other than the platform's).");
   expect(keyRequests).toEqual([]);
   expect(uploads).toEqual([]);
 });
@@ -249,7 +249,7 @@ test('a copy whose label is bound with a key that the binding names is refused a
 
   await submitSealedCopy(page, sealedCopyFile(damaged, REPORT_NAME));
 
-  await expect(page.getByTestId('upload-status')).toHaveText('The sealed copy was not uploaded (the sealed copy is damaged).');
+  await expect(uploadForm(page).getByTestId('upload-status')).toHaveText('The sealed copy was not uploaded (the sealed copy is damaged).');
   expect(keyRequests).toEqual([]);
   expect(uploads).toEqual([]);
 });
@@ -259,7 +259,7 @@ test('a file with the extension of a sealed copy that is no sealed copy is not u
 
   await submitSealedCopy(page, sealedCopyFile(Buffer.from('Fictional notes, not a sealed copy'), 'Fictional notes.docx'));
 
-  await expect(page.getByTestId('upload-status')).toContainText('The sealed copy was not uploaded (');
+  await expect(uploadForm(page).getByTestId('upload-status')).toContainText('The sealed copy was not uploaded (');
   expect(uploads).toEqual([]);
 });
 
@@ -269,7 +269,7 @@ test('a sealed copy larger than an upload may be is not opened', async ({ page }
 
   await submitSealedCopy(page, sealedCopyFile(Buffer.alloc(22 * 1024 * 1024), REPORT_NAME));
 
-  await expect(page.getByTestId('upload-status')).toHaveText('The sealed copy is larger than 20 MB, so nothing was uploaded.');
+  await expect(uploadForm(page).getByTestId('upload-status')).toHaveText('The sealed copy is larger than 20 MB, so nothing was uploaded.');
   expect(keyRequests).toEqual([]);
   expect(uploads).toEqual([]);
 });

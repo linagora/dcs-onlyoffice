@@ -2,7 +2,7 @@ import type { Page } from '@playwright/test';
 import { DEMO_ACCOUNTS, signedInPage } from './support/accounts.ts';
 import { expect, test } from './support/fixtures.ts';
 import { journalFields, journalRow } from './support/journal.ts';
-import { E2E_MISSION, signedMissionProfile } from './support/mission-profiles.ts';
+import { E2E_MISSION, E2E_MISSION_NAME, MISSION_CONTEXT, MISSION_RELEASE, signedMissionProfile } from './support/mission-profiles.ts';
 
 // The open missions that the policy service gives a person, through the
 // policy relay, as the panel and the portal read them.
@@ -17,7 +17,7 @@ async function openMissions(page: Page): Promise<unknown[]> {
 }
 
 // Alice is an administrator, whose clearance allows the profile's label and
-// holds the mission's context value; bob's holds neither.
+// holds the mission's context value; chloe's holds neither.
 test('an administrator imports a mission profile, sees it in force, an import of the same version is refused, and the mission is open to whom its context value is granted', async ({ page, browser }) => {
   // The stack keeps every profile from one run to the next, and a mission
   // keeps its context value until it is closed: each run imports a newer
@@ -33,7 +33,7 @@ test('an administrator imports a mission profile, sees it in force, an import of
 
   await expect(page.getByRole('status')).toHaveText(`Version ${version} of the profile of mission ${mission} imported.`);
   const inForce = page.getByRole('region', { name: `Mission ${mission}` });
-  await expect(inForce.getByRole('heading')).toHaveText(`Fictional e2e exercise (${mission}), version ${version}, open`);
+  await expect(inForce.getByRole('heading')).toHaveText(`${E2E_MISSION_NAME} (${mission}), version ${version}, open`);
   await expect(inForce).toContainText('Signed by CN=Fictional e2e mission authority, endorsed by CN=Fictional e2e endorsing authority.');
   await expect(inForce.getByRole('row', { name: 'LabelSyntax xml' })).toBeVisible();
 
@@ -55,16 +55,10 @@ test('an administrator imports a mission profile, sees it in force, an import of
     ]),
   );
 
-  expect(await openMissions(page)).toContainEqual({
-    id: mission,
-    name: 'Fictional e2e exercise',
-    policy: 'DEMO-FR',
-    context: { tagSet: 'Special Handling', value: 'SPECIAL FRANCE' },
-    release: { tagSet: 'Releasable To', nations: ['NATO'] },
-  });
-  const bob = await signedInPage(browser, DEMO_ACCOUNTS.bob);
-  expect(await openMissions(bob)).not.toContainEqual(expect.objectContaining({ id: mission }));
-  await bob.context().close();
+  expect(await openMissions(page)).toContainEqual({ id: mission, name: E2E_MISSION_NAME, policy: 'DEMO-FR', context: MISSION_CONTEXT, release: MISSION_RELEASE });
+  const chloe = await signedInPage(browser, DEMO_ACCOUNTS.chloe);
+  expect(await openMissions(chloe)).not.toContainEqual(expect.objectContaining({ id: mission }));
+  await chloe.context().close();
 });
 
 test.describe('signed in as bob', () => {

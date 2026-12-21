@@ -24,7 +24,7 @@ const SPECIAL_FRANCE = 'DIFFUSION RESTREINTE – SPÉCIAL FRANCE';
 // The demo SPIF's code of DIFFUSION RESTREINTE.
 const DIFFUSION_RESTREINTE_CODE = 'DEMO-FR:2';
 // Alice's clearance without SPÉCIAL FRANCE.
-const ALICE_WITHOUT_SPECIAL_FRANCE = { ...ALICE_TERMS, categories: ['Releasable To:NATO'] };
+const ALICE_WITHOUT_SPECIAL_FRANCE = { ...ALICE_TERMS, categories: ['Context:NATIONAL', 'Context:NORTHWIND 26', 'Releasable To:NATO', 'Releasable To:FRA'] };
 // Empty cells of the workbook template.
 const EMPTY_CELLS = 'F4:G4';
 
