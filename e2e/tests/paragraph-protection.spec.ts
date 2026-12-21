@@ -3,6 +3,7 @@ import { documentLogEntries, portalLog } from './support/deployment.ts';
 import { openDocument, openNewDocument } from './support/documents.ts';
 import { pageMarkingTexts } from './support/docx.ts';
 import { expect, test } from './support/fixtures.ts';
+import { chooseLabel, newPortionForm, setBaseLabel } from './support/labels.ts';
 import { markedText } from './support/marker.ts';
 import {
   addFootnote,
@@ -49,11 +50,11 @@ test('the French officer protects a paragraph already written, which becomes a S
   const since = new Date();
   const documentId = await openNewDocument(page, 'exercise-northwind.docx');
   const panel = pluginPanel(page);
-  await panel.getByLabel('Base label').selectOption({ label: DIFFUSION_RESTREINTE });
+  await setBaseLabel(page, DIFFUSION_RESTREINTE);
   await expect(panel.getByTestId('document-label-marking')).toHaveText(DIFFUSION_RESTREINTE);
 
   await selectParagraphs(await pluginFrame(page), LOGISTICS.position, LOGISTICS.position);
-  await panel.getByRole('radio', { name: SPECIAL_FRANCE, exact: true }).check();
+  await chooseLabel(newPortionForm(page), SPECIAL_FRANCE);
   await panel.getByRole('button', { name: 'Protect the selection' }).click();
   const confirmation = panel.getByTestId('protection-confirmation');
   await expect(confirmation.getByTestId('protection-warning')).toHaveText(WARNING);
@@ -116,7 +117,7 @@ test('paragraphs that hold a table, part of a portion, a comment or a note, or t
   await confirmation.getByRole('button', { name: 'Cancel' }).click();
 
   await selectParagraphs(frame, SCHEDULE.position, SCHEDULE.position);
-  await panel.getByRole('radio', { name: SPECIAL_FRANCE, exact: true }).check();
+  await chooseLabel(newPortionForm(page), SPECIAL_FRANCE);
   await protect.click();
   await addToParagraph(frame, SCHEDULE.position, ' Fictional addition by a co-author.');
   await confirmation.getByRole('button', { name: 'Protect the selection' }).click();
@@ -142,7 +143,7 @@ test('paragraphs that hold a table, part of a portion, a comment or a note, or t
 
   // The portion's block goes after the paragraph that holds the selection.
   await selectParagraphs(frame, PURPOSE.position, PURPOSE.position);
-  await panel.getByRole('radio', { name: SPECIAL_FRANCE, exact: true }).check();
+  await chooseLabel(newPortionForm(page), SPECIAL_FRANCE);
   await panel.getByRole('textbox', { name: 'Portion text' }).fill(markedText('Fictional portion that no protection covers'));
   await panel.getByRole('button', { name: 'Insert protected portion' }).click();
   await expect(panel.getByTestId('portion-item')).toHaveCount(1);
@@ -159,7 +160,7 @@ test('a paragraph protected while changes are tracked leaves the document, with 
   await trackChanges(frame, true);
 
   await selectParagraphs(frame, SCHEDULE.position, SCHEDULE.position);
-  await panel.getByRole('radio', { name: SPECIAL_FRANCE, exact: true }).check();
+  await chooseLabel(newPortionForm(page), SPECIAL_FRANCE);
   await panel.getByRole('button', { name: 'Protect the selection' }).click();
   await panel.getByTestId('protection-confirmation').getByRole('button', { name: 'Protect the selection' }).click();
 

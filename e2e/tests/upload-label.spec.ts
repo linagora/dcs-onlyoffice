@@ -6,6 +6,7 @@ import { documentLogEntries, portalLog } from './support/deployment.ts';
 import { editorPageConfig, openDocument, openedDocumentId, openEditorsIn, openNewDocument } from './support/documents.ts';
 import { BINDING_NAMESPACE, DOCX_TYPE, LABEL_NAMESPACE, sensitivityLabelProperties } from './support/docx.ts';
 import { expect, test } from './support/fixtures.ts';
+import { setBaseLabel } from './support/labels.ts';
 import { markedText } from './support/marker.ts';
 import { pluginPanel } from './support/plugin.ts';
 import { forceSavedDocx, forceSavedXlsx, insertPortion, shownPortions, storedDocx, storedFile } from './support/portions.ts';
@@ -56,7 +57,7 @@ function uploadEntry(fields: Record<string, unknown>): unknown {
 test('a document downloaded from the portal and uploaded again keeps its base label and its portions', async ({ page, browser }) => {
   const since = new Date();
   const documentId = await openNewDocument(page, 'exercise-northwind.docx');
-  await pluginPanel(page).getByLabel('Base label').selectOption({ label: RELEASABLE_TO_NATO });
+  await setBaseLabel(page, RELEASABLE_TO_NATO);
   const frenchOnly = markedText('Fictional French-only paragraph uploaded again');
   const releasable = markedText('Fictional releasable paragraph uploaded again');
   await insertPortion(page, { marking: SPECIAL_FRANCE, text: frenchOnly });
@@ -67,7 +68,7 @@ test('a document downloaded from the portal and uploaded again keeps its base la
   expect(await upload(page, { name: 'Fictional exercise report.docx', mimeType: DOCX_TYPE, buffer: downloaded }, 'carried')).toBe(303);
 
   const uploadedId = await openedDocumentId(page);
-  await expect(pluginPanel(page).getByLabel('Base label')).toHaveValue(CODES.nato);
+  await expect(pluginPanel(page).getByTestId('base-label-marking')).toHaveText(RELEASABLE_TO_NATO);
   await expect
     .poll(() => shownPortions(page))
     .toEqual([
@@ -90,7 +91,7 @@ test('a document downloaded from the portal and uploaded again keeps its base la
 test('a workbook downloaded from the portal and uploaded again keeps its base label and its portions', async ({ page, browser }) => {
   const since = new Date();
   const documentId = await openNewDocument(page, 'exercise-northwind-logistics.xlsx');
-  await pluginPanel(page).getByLabel('Base label').selectOption({ label: RELEASABLE_TO_NATO });
+  await setBaseLabel(page, RELEASABLE_TO_NATO);
   await expect(pluginPanel(page).getByTestId('document-label-marking')).toHaveText(RELEASABLE_TO_NATO);
   const frenchOnly = markedText('Fictional French-only count uploaded again');
   const releasable = markedText('Fictional releasable count uploaded again');
@@ -104,7 +105,7 @@ test('a workbook downloaded from the portal and uploaded again keeps its base la
   const uploadedId = await openedDocumentId(page);
   await expect(page).toHaveTitle('Fictional exercise logistics.xlsx');
   expect((await editorPageConfig(page)).documentType).toBe('cell');
-  await expect(pluginPanel(page).getByLabel('Base label')).toHaveValue(CODES.nato);
+  await expect(pluginPanel(page).getByTestId('base-label-marking')).toHaveText(RELEASABLE_TO_NATO);
   await expect
     .poll(() => shownPortions(page))
     .toEqual([
@@ -147,7 +148,7 @@ test('a workbook that a Microsoft 365 tenant labelled gets the label the mapping
 
   const documentId = await openedDocumentId(page);
   expect((await editorPageConfig(page)).documentType).toBe('cell');
-  await expect(pluginPanel(page).getByLabel('Base label')).toHaveValue(CODES.nato);
+  await expect(pluginPanel(page).getByTestId('base-label-marking')).toHaveText(RELEASABLE_TO_NATO);
   const stored = await storedFile(page, documentId);
   expect((await JSZip.loadAsync(stored)).file('docMetadata/LabelInfo.xml')).toBeNull();
   expect(sensitivityLabelProperties(await inspectXlsx(stored), NATO_SENSITIVITY_LABEL)).toMatchObject({
@@ -168,7 +169,7 @@ test('a file that another tool labelled gets its label', async ({ page }) => {
   expect(await upload(page, await labelledByAnotherTool(), 'carried')).toBe(303);
 
   const documentId = await openedDocumentId(page);
-  await expect(pluginPanel(page).getByLabel('Base label')).toHaveValue(CODES.diffusionRestreinte);
+  await expect(pluginPanel(page).getByTestId('base-label-marking')).toHaveText(DIFFUSION_RESTREINTE);
   await expect
     .poll(() => documentLogEntries(since, 'Document uploaded', documentId))
     .toEqual([uploadEntry({ base: CODES.diffusionRestreinte, read: { code: CODES.diffusionRestreinte, source: 'binding' }, signature: 'absent', lowering: false })]);
@@ -187,7 +188,7 @@ test('a file whose label another tool signed in a way the platform cannot valida
   await expect(page.getByTestId('editor-notice')).toHaveText(
     'The file you uploaded carries a signature of its label made by another tool, which the platform could not validate: it signed the file again.',
   );
-  await expect(pluginPanel(page).getByLabel('Base label')).toHaveValue(CODES.diffusionRestreinte);
+  await expect(pluginPanel(page).getByTestId('base-label-marking')).toHaveText(DIFFUSION_RESTREINTE);
   await expect
     .poll(() => documentLogEntries(since, 'Document uploaded', documentId))
     .toEqual([
@@ -213,7 +214,7 @@ test('a base label part of any name decides who opens the uploaded document', as
   expect(await upload(page, { name: 'Fictional report with a renamed part.docx', mimeType: DOCX_TYPE, buffer }, 'carried')).toBe(303);
 
   const documentId = await openedDocumentId(page);
-  await expect(pluginPanel(page).getByLabel('Base label')).toHaveValue(CODES.diffusionRestreinte);
+  await expect(pluginPanel(page).getByTestId('base-label-marking')).toHaveText(DIFFUSION_RESTREINTE);
   const chloe = await signedInPage(browser, DEMO_ACCOUNTS.chloe);
   const answer = await chloe.goto(`/documents/${documentId}/edit`);
   expect(answer?.status()).toBe(403);
@@ -236,7 +237,7 @@ test('a Word file whose XML parts start with a byte order mark gets the label it
   expect(await upload(page, { name: 'Fictional report with byte order marks.docx', mimeType: DOCX_TYPE, buffer }, 'carried')).toBe(303);
 
   const documentId = await openedDocumentId(page);
-  await expect(pluginPanel(page).getByLabel('Base label')).toHaveValue(CODES.nato);
+  await expect(pluginPanel(page).getByTestId('base-label-marking')).toHaveText(RELEASABLE_TO_NATO);
   expect((await storedDocx(page, documentId)).baseLabel).toBe(CODES.nato);
 });
 
@@ -251,7 +252,7 @@ test('a Word file with a sensitivity label of the mapped tenant gets the label t
   expect(await upload(page, { name: 'Fictional Word report.docx', mimeType: DOCX_TYPE, buffer }, 'carried')).toBe(303);
 
   const documentId = await openedDocumentId(page);
-  await expect(pluginPanel(page).getByLabel('Base label')).toHaveValue(CODES.nato);
+  await expect(pluginPanel(page).getByTestId('base-label-marking')).toHaveText(RELEASABLE_TO_NATO);
   // The stored file holds no Sensitivity Label Information part, keeps the
   // other tenant's label, and carries the mapped tenant's as the platform
   // writes it.
@@ -304,7 +305,7 @@ test('a label of another security policy is refused', async ({ page }) => {
 test('a file changed after its binding was signed is accepted, and signed afresh', async ({ page }) => {
   const since = new Date();
   const documentId = await openNewDocument(page, 'exercise-northwind.docx');
-  await pluginPanel(page).getByLabel('Base label').selectOption({ label: DIFFUSION_RESTREINTE });
+  await setBaseLabel(page, DIFFUSION_RESTREINTE);
   await forceSavedDocx(page, documentId, (docx) => docx.bindings.length === 1);
   // Someone changes the downloaded file's text outside the platform.
   const zip = await JSZip.loadAsync(await storedFile(page, documentId));

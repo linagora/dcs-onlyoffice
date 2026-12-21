@@ -2,6 +2,7 @@ import { DEMO_ACCOUNTS, signedInPage } from '../tests/support/accounts.ts';
 import { dismissEditorTip, moveCursorToStart, openDocument, openNewDocument } from '../tests/support/documents.ts';
 import { pageMarkingTexts } from '../tests/support/docx.ts';
 import { expect, test } from '../tests/support/fixtures.ts';
+import { setBaseLabel } from '../tests/support/labels.ts';
 import { bubble, pluginPanel } from '../tests/support/plugin.ts';
 import { unmarkedText } from '../tests/support/marker.ts';
 import { forceSavedDocx, insertPortion, scrollToPortions } from '../tests/support/portions.ts';
@@ -35,14 +36,14 @@ test('screenshots of the README', async ({ page, browser }) => {
   // A document for French eyes only, which bob's list shows without its name.
   const frenchOnly = await openNewDocument(page, TEMPLATE);
   await dismissEditorTip(page, 15_000);
-  await pluginPanel(page).getByLabel('Base label').selectOption({ label: SPECIAL_FRANCE });
+  await setBaseLabel(page, SPECIAL_FRANCE);
   await forceSavedDocx(page, frenchOnly, (saved) => pageMarkingTexts(saved).every((text) => text === SPECIAL_FRANCE));
 
   // The demo document: releasable to NATO, with a portion released to NATO
   // and a portion for French eyes only.
   const documentId = await openNewDocument(page, TEMPLATE);
   const panel = pluginPanel(page);
-  await panel.getByLabel('Base label').selectOption({ label: RELEASABLE_TO_NATO });
+  await setBaseLabel(page, RELEASABLE_TO_NATO);
   await expect(panel.getByTestId('document-label-marking')).toHaveText(RELEASABLE_TO_NATO);
   const allied = unmarkedText('Fictional allied paragraph: liaison officers join the control cell on day 1.');
   const frenchEyesOnly = unmarkedText('Fictional French-eyes-only paragraph: the national reserve stays at the rear base.');

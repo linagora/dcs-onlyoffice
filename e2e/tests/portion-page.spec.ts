@@ -5,6 +5,7 @@ import { ALICE, ALICE_TERMS, withTerms } from './support/clearances.ts';
 import { PORTAL, withUnreadableDirectory } from './support/deployment.ts';
 import { browserFetch, openDocument, openNewDocument } from './support/documents.ts';
 import { expect, test } from './support/fixtures.ts';
+import { setBaseLabel } from './support/labels.ts';
 import { markedText } from './support/marker.ts';
 import { addCustomXmlParts, labelXmlOf, pluginFrame, pluginPanel, portionPartXml, removeUserProtectedRange } from './support/plugin.ts';
 import {
@@ -85,7 +86,7 @@ test('a reader who may open the document but not read the portion gets "Access d
 }) => {
   const portion = await documentWithPortion(page, { marking: SPECIAL_FRANCE, text: markedText('Fictional paragraph for French eyes only') });
   await openDocument(page, portion.documentId);
-  await pluginPanel(page).getByLabel('Base label').selectOption({ label: DIFFUSION_RESTREINTE });
+  await setBaseLabel(page, DIFFUSION_RESTREINTE);
   await forceSavedDocx(page, portion.documentId, (saved) => saved.baseLabel === DIFFUSION_RESTREINTE_CODE);
   const bob = await signedInPage(browser, DEMO_ACCOUNTS.bob);
   const chloe = await signedInPage(browser, DEMO_ACCOUNTS.chloe);
@@ -111,7 +112,7 @@ test('a portion page speaks the language its address asks for, in the portal\'s 
   const text = markedText('Fictional paragraph read on a French portion page');
   const portion = await documentWithPortion(page, { marking: SPECIAL_FRANCE, text });
   await openDocument(page, portion.documentId);
-  await pluginPanel(page).getByLabel('Base label').selectOption({ label: DIFFUSION_RESTREINTE });
+  await setBaseLabel(page, DIFFUSION_RESTREINTE);
   await forceSavedDocx(page, portion.documentId, (saved) => saved.baseLabel === DIFFUSION_RESTREINTE_CODE);
   const bob = await signedInPage(browser, DEMO_ACCOUNTS.bob);
 

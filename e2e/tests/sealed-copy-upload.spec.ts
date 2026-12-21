@@ -8,8 +8,8 @@ import { boundLabelXml, DOCUMENT_LABEL_ASSERTION_ID, envelopeNamingKas, envelope
 import { expect, test } from './support/fixtures.ts';
 import { journalRow } from './support/journal.ts';
 import { field, stringField } from './support/json.ts';
+import { setBaseLabel } from './support/labels.ts';
 import { markedText } from './support/marker.ts';
-import { pluginPanel } from './support/plugin.ts';
 import { forceSavedDocx, insertPortion, shownPortions, storedDocx, storedFile } from './support/portions.ts';
 import { demoAuthorityCertificate, verifyBindingSignature } from './support/signature.ts';
 import { sealedCopyFile, submitSealedCopy, uploadedDocumentId, uploadForm } from './support/uploads.ts';
@@ -99,7 +99,7 @@ test(
     // and one for the allies: its sealed copy carries DIFFUSION RESTREINTE and
     // NATO, which the second reader's clearance allows.
     const documentId = await openNewDocument(page, 'exercise-northwind.docx');
-    await pluginPanel(page).getByLabel('Base label').selectOption({ label: RELEASABLE_TO_NATO });
+    await setBaseLabel(page, RELEASABLE_TO_NATO);
     const frenchOnly = markedText('Fictional French-only paragraph in a sealed copy');
     const releasable = markedText('Fictional releasable paragraph in a sealed copy');
     await insertPortion(page, { marking: SPECIAL_FRANCE, text: frenchOnly });

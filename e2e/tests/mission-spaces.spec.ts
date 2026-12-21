@@ -7,6 +7,7 @@ import { BINDING_NAMESPACE, DOCX_TYPE } from './support/docx.ts';
 import { expect, test } from './support/fixtures.ts';
 import { journalFields, journalRow } from './support/journal.ts';
 import { stringField } from './support/json.ts';
+import { baseLabelButton, baseLabelForm, categoryChoice, newPortionForm, offeredCategories, setBaseLabel } from './support/labels.ts';
 import { markedText } from './support/marker.ts';
 import { ENDED_VALIDITY, importNorthwindMission, NORTHWIND_MISSION, NORTHWIND_MISSION_NAME } from './support/mission-profiles.ts';
 import { addToParagraph, pluginFrame, pluginPanel, replaceCustomXmlParts } from './support/plugin.ts';
@@ -21,12 +22,12 @@ import { upload, type UploadedFile, uploadForm, withCustomXmlPart } from './supp
 const TEMPLATE = new URL('../../deploy/demo/documents/exercise-northwind.docx', import.meta.url);
 const LABELLED_IN_MICROSOFT_365 = new URL('../../deploy/demo/uploads/fictional-report-labelled-in-microsoft-365.docx', import.meta.url);
 const DOCUMENT_NAMESPACE = 'urn:linagora:dcs:document:1';
+const DIFFUSION_RESTREINTE = 'DIFFUSION RESTREINTE';
 const MISSION = 'DIFFUSION RESTREINTE – NORTHWIND 26';
 const MISSION_RELEASED = 'DIFFUSION RESTREINTE – NORTHWIND 26 – DIFFUSION FRA, GBR';
 const NATIONAL = 'DIFFUSION RESTREINTE – NATIONAL';
 // The demo SPIF's codes of the labels the tests read back from files.
 const CODES = {
-  unprotectedMission: 'DEMO-FR:1/4.2',
   mission: 'DEMO-FR:2/4.2',
   missionReleased: 'DEMO-FR:2/4.2/2.2+3',
   national: 'DEMO-FR:2/4.1',
@@ -40,20 +41,6 @@ const SPACE_BASE_LABELS = [
   'DIFFUSION RESTREINTE – SPÉCIAL FRANCE – NORTHWIND 26',
   'DIFFUSION RESTREINTE – NORTHWIND 26 – DIFFUSION FRA',
   'DIFFUSION RESTREINTE – NORTHWIND 26 – DIFFUSION GBR',
-  MISSION_RELEASED,
-];
-// The labels of the space that alice may give a new portion: in the mission's
-// context or the national one, released to nothing or to FRA.
-const ALICE_PORTION_LABELS = [
-  'NON PROTÉGÉ – NATIONAL',
-  'NON PROTÉGÉ – NORTHWIND 26',
-  NATIONAL,
-  MISSION,
-  'DIFFUSION RESTREINTE – SPÉCIAL FRANCE – NATIONAL',
-  'DIFFUSION RESTREINTE – SPÉCIAL FRANCE – NORTHWIND 26',
-  'DIFFUSION RESTREINTE – NATIONAL – DIFFUSION FRA',
-  'DIFFUSION RESTREINTE – NORTHWIND 26 – DIFFUSION FRA',
-  'DIFFUSION RESTREINTE – NATIONAL – DIFFUSION FRA, GBR',
   MISSION_RELEASED,
 ];
 
@@ -118,13 +105,30 @@ test("a document created in a mission's space holds the mission's context, and e
 
   const documentId = await openNewDocument(page, 'exercise-northwind.docx', NORTHWIND_MISSION);
 
-  // The panel offers the base labels of the space only, from the least
-  // restrictive, which the document got.
+  // The document got the least restrictive label of the space, whose base
+  // labels all hold the mission's context value, and are released to the
+  // nations of its profile at most.
   const panel = pluginPanel(page);
-  await expect(panel.getByLabel('Base label')).toHaveValue(CODES.unprotectedMission);
-  await expect(panel.getByLabel('Base label').locator('option')).toHaveText(SPACE_BASE_LABELS);
-  await expect(panel.getByTestId('label-marking')).toHaveText(ALICE_PORTION_LABELS);
-  await panel.getByLabel('Base label').selectOption({ label: MISSION });
+  await expect(panel.getByTestId('base-label-marking')).toHaveText('NON PROTÉGÉ – NORTHWIND 26');
+  await baseLabelButton(page).click();
+  const baseForm = baseLabelForm(page);
+  await baseForm.getByLabel('Classification').selectOption({ label: DIFFUSION_RESTREINTE });
+  await expect(baseForm.getByTestId('resulting-label')).toHaveText(MISSION);
+  expect(await offeredCategories(baseForm)).toEqual(['SPÉCIAL FRANCE', 'NORTHWIND 26', 'FRA', 'GBR']);
+  await expect(categoryChoice(baseForm, 'NORTHWIND 26')).toBeChecked();
+  await expect(categoryChoice(baseForm, 'NORTHWIND 26')).toBeDisabled();
+  await expect(baseForm.getByTestId('label-rule')).toHaveText("This mission's space requires: NORTHWIND 26.");
+  await baseForm.getByRole('button', { name: 'Save the base label' }).click();
+  await expect(panel.getByTestId('base-label-marking')).toHaveText(MISSION);
+
+  // A portion holds the mission's context value or the national one, and the
+  // panel chooses neither for alice, whose clearance holds both.
+  const portionForm = newPortionForm(page);
+  await portionForm.getByLabel('Classification').selectOption({ label: DIFFUSION_RESTREINTE });
+  await expect(portionForm.getByTestId('label-missing')).toHaveText("This mission's space requires: NATIONAL or NORTHWIND 26.");
+  expect(await offeredCategories(portionForm)).toEqual(['SPÉCIAL FRANCE', 'NATIONAL', 'NORTHWIND 26', 'FRA', 'GBR']);
+  await expect(categoryChoice(portionForm, 'NATIONAL')).not.toBeChecked();
+  await expect(categoryChoice(portionForm, 'NORTHWIND 26')).not.toBeChecked();
   const missionText = markedText('Fictional paragraph of the mission');
   const nationalText = markedText('Fictional national paragraph');
   await insertPortion(page, { marking: MISSION_RELEASED, text: missionText });
@@ -190,13 +194,13 @@ test("an upload into a mission's space keeps to the mission's context, and one o
 
   // Outside any mission, a label in the national context is no mission's.
   expect(await upload(page, await labelledWith(page, CODES.national), 'carried')).toBe(303);
-  await expect(pluginPanel(page).getByLabel('Base label')).toHaveValue(CODES.national);
+  await expect(pluginPanel(page).getByTestId('base-label-marking')).toHaveText(NATIONAL);
 
   const unlabelled = { name: 'Fictional unlabelled report.docx', mimeType: DOCX_TYPE, buffer: await readFile(TEMPLATE) };
   const since = new Date();
   expect(await upload(page, unlabelled, { marking: MISSION }, NORTHWIND_MISSION)).toBe(303);
   const documentId = await openedDocumentId(page);
-  await expect(pluginPanel(page).getByLabel('Base label')).toHaveValue(CODES.mission);
+  await expect(pluginPanel(page).getByTestId('base-label-marking')).toHaveText(MISSION);
   // The journal names the mission whose space the file went into.
   await expect
     .poll(() => documentLogEntries(since, 'Document uploaded', documentId))
@@ -205,7 +209,7 @@ test("an upload into a mission's space keeps to the mission's context, and one o
 
 test("a save whose base label leaves the mission's context is refused and journaled, and the stored file keeps its label", async ({ page }) => {
   const documentId = await openNewDocument(page, 'exercise-northwind.docx', NORTHWIND_MISSION);
-  await pluginPanel(page).getByLabel('Base label').selectOption({ label: MISSION });
+  await setBaseLabel(page, MISSION);
   await forceSavedDocx(page, documentId, (saved) => saved.baseLabel === CODES.mission);
   const frame = await pluginFrame(page);
 
@@ -232,7 +236,7 @@ test("a save whose base label leaves the mission's context is refused and journa
 // labels would then go unchecked.
 test("a save in a mission's space whose labels the policy service cannot check is refused and journaled", async ({ page }) => {
   const documentId = await openNewDocument(page, 'exercise-northwind.docx', NORTHWIND_MISSION);
-  await pluginPanel(page).getByLabel('Base label').selectOption({ label: MISSION });
+  await setBaseLabel(page, MISSION);
   await forceSavedDocx(page, documentId, (saved) => saved.baseLabel === CODES.mission);
 
   // DEMO-FR has no classification of lacv 9: the policy service cannot

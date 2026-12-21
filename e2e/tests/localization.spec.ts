@@ -2,6 +2,7 @@ import { copyContentsOf } from './support/clipboard.ts';
 import { moveCursorToStart, openNewDocument, waitForEditorReady } from './support/documents.ts';
 import { parsedTag } from './support/docx.ts';
 import { expect, test } from './support/fixtures.ts';
+import { chooseLabel, newPortionForm } from './support/labels.ts';
 import { markedText } from './support/marker.ts';
 import { pluginPanel } from './support/plugin.ts';
 import { forceSavedDocx, placeholderLinks } from './support/portions.ts';
@@ -28,7 +29,8 @@ test('with the editor in French, the panel, the Insert tab button and new portio
   const editor = page.frameLocator('iframe[name="frameEditor"]');
 
   await expect(panel.getByRole('heading')).toHaveText(['Étiquette du document', 'Nouvelle portion protégée', 'Portions protégées']);
-  await expect(panel.getByLabel('Étiquette de base')).toBeVisible();
+  await expect(panel.getByText('Étiquette de base', { exact: true })).toBeVisible();
+  await expect(panel.getByRole('button', { name: 'Modifier l’étiquette de base' })).toBeVisible();
   await expect(panel.getByText('Aucune portion protégée pour l’instant.')).toBeVisible();
 
   await editor.getByText('Insertion', { exact: true }).first().click();
@@ -38,7 +40,10 @@ test('with the editor in French, the panel, the Insert tab button and new portio
     'Choisissez une étiquette et saisissez le texte. La portion sera insérée après le paragraphe où se trouve le curseur.',
   );
 
-  await panel.getByRole('radio', { name: SPECIAL_FRANCE, exact: true }).check();
+  const form = newPortionForm(page);
+  await expect(form.getByTestId('resulting-label')).toHaveText('Pas encore d’étiquette');
+  await chooseLabel(form, SPECIAL_FRANCE);
+  await expect(form.getByTestId('label-rule')).toHaveText('Impossible avec SPÉCIAL FRANCE : OTAN, FRA, GBR, DEU, ITA.');
   await panel.getByRole('textbox', { name: 'Texte de la portion' }).fill(markedText(PORTION_WORDS));
   await panel.getByRole('button', { name: 'Insérer la portion protégée' }).click();
   await expect(panel.getByTestId('portion-item')).toHaveCount(1);
@@ -101,7 +106,7 @@ test('with the spreadsheet editor in French, the warning of a copy in clear in t
   await waitForEditorReady(page);
   const panel = pluginPanel(page);
 
-  await panel.getByRole('radio', { name: SPECIAL_FRANCE, exact: true }).check();
+  await chooseLabel(newPortionForm(page), SPECIAL_FRANCE);
   await panel.getByRole('textbox', { name: 'Texte de la portion' }).fill(markedText(PORTION_WORDS));
   await selectCells(page, 'F4:G4');
   await panel.getByRole('button', { name: 'Insérer la portion protégée' }).click();

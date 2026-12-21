@@ -4,6 +4,7 @@ import { ALICE, ALICE_TERMS, BOB, CHLOE, CHLOE_TERMS, ERIN, entryCell, entryForm
 import { DOMAIN, deploymentSetting } from './support/deployment.ts';
 import { openDocument, openNewDocument, waitForEditorReady } from './support/documents.ts';
 import { expect, test } from './support/fixtures.ts';
+import { categoryChoice, chooseLabel, newPortionForm } from './support/labels.ts';
 import { markedText } from './support/marker.ts';
 import { bubble, pluginPanel } from './support/plugin.ts';
 import { documentWithPortion, insertPortion, leaveAndWaitForSave, shownPortions } from './support/portions.ts';
@@ -17,7 +18,7 @@ const ALICE_WITHOUT_SPECIAL_FRANCE = { ...ALICE_TERMS, categories: ['Context:NAT
 const ALICE_NON_PROTEGE = { ...ALICE_TERMS, classification: 'NON PROTEGE', categories: [] };
 // How long the panel may take to apply a revocation: a few of the three-second
 // intervals at which it rereads the portion locks, and learns with them which
-// labels its person may read.
+// labels its person may read, and the choices of the label being chosen.
 const PANEL_REACTION_MS = 10_000;
 // How long a co-author's panel may take to see a released lock: two of those
 // intervals, well within the 20-second lease after which the lock would lapse
@@ -147,13 +148,13 @@ test.describe('signed in as bob', () => {
 // editor's language.
 async function expectErasureAtRevocation(page: Page, browser: Browser, texts: { textbox: string; message: string }): Promise<void> {
   const panel = pluginPanel(page);
-  await panel.getByRole('radio', { name: SPECIAL_FRANCE, exact: true }).check();
+  await chooseLabel(newPortionForm(page), SPECIAL_FRANCE);
   await panel.getByLabel(texts.textbox).fill(markedText('Fictional text typed before a revocation'));
 
   await withTerms(browser, ALICE, ALICE_WITHOUT_SPECIAL_FRANCE, ALICE_TERMS, async () => {
     await expect(panel.getByLabel(texts.textbox)).toHaveValue('', { timeout: PANEL_REACTION_MS });
     await expect(panel.getByTestId('insertion-failure')).toHaveText(texts.message);
-    await expect(panel.getByRole('radio', { name: SPECIAL_FRANCE, exact: true })).toHaveCount(0);
+    await expect(categoryChoice(newPortionForm(page), 'SPÉCIAL FRANCE')).toHaveCount(0);
   });
 }
 
