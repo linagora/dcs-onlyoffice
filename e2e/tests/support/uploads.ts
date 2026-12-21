@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import type { Locator, Page } from '@playwright/test';
 import JSZip from 'jszip';
-import { missionSpace, outsideMissions } from './documents.ts';
+import { placeSection } from './documents.ts';
 
 export interface UploadedFile {
   name: string;
@@ -17,7 +17,7 @@ export type RequestedLabel = 'carried' | { marking: string } | { code: string };
 // The upload form of the portal's home page: the one of the documents outside
 // any mission, or the one of the space of the mission given.
 export function uploadForm(page: Page, mission: string | null = null): Locator {
-  return (mission === null ? outsideMissions(page) : missionSpace(page, mission)).locator('form.upload');
+  return placeSection(page, mission).locator('form.upload');
 }
 
 // Fills an upload form of the portal's home page with a file to upload and
@@ -63,25 +63,21 @@ export async function submitSealedCopy(page: Page, copy: UploadedFile): Promise<
   await uploadForm(page).getByRole('button', { name: 'Upload', exact: true }).click();
 }
 
-// Uploads a file with a base label, by its code, as an upload form of the
-// portal's home page sends it, outside any mission or into the space of the
-// mission given, but without opening the editor that the portal's answer
-// leads to: no editing session saves the document afterwards. Gives the id
-// of the document stored.
-export async function uploadedDocumentId(page: Page, file: UploadedFile, base: string, mission: string | null = null): Promise<string> {
+// Uploads a file with a base label, by its code, as the upload form of the
+// documents outside any mission sends it, but without opening the editor
+// that the portal's answer leads to: no editing session saves the document
+// afterwards. Gives the id of the document stored.
+export async function uploadedDocumentId(page: Page, file: UploadedFile, base: string): Promise<string> {
   await page.goto('/');
   const url = await page.evaluate(
-    async ({ name, mimeType, content, base, mission }) => {
+    async ({ name, mimeType, content, base }) => {
       const form = new FormData();
       form.append('base', base);
-      if (mission !== null) {
-        form.append('mission', mission);
-      }
       form.append('file', new Blob([Uint8Array.from(atob(content), (character) => character.charCodeAt(0))], { type: mimeType }), name);
       const response = await fetch('/documents/upload', { method: 'POST', body: form, credentials: 'same-origin' });
       return response.url;
     },
-    { name: file.name, mimeType: file.mimeType, content: file.buffer.toString('base64'), base, mission },
+    { name: file.name, mimeType: file.mimeType, content: file.buffer.toString('base64'), base },
   );
   const documentId = /\/documents\/([a-z0-9-]+)\/edit$/.exec(new URL(url).pathname)?.[1];
   if (documentId === undefined) {

@@ -19,13 +19,18 @@ export function missionSpace(page: Page, mission: string): Locator {
   return page.locator(`section.mission-space[data-mission="${mission}"]`);
 }
 
+// The part of the portal's home page of a place: the space of the mission
+// given, or the documents outside any mission when it is null.
+export function placeSection(page: Page, mission: string | null): Locator {
+  return mission === null ? outsideMissions(page) : missionSpace(page, mission);
+}
+
 // Creates a fresh document from a portal template so that each test works on
 // its own copy, then waits until the editor is ready: outside any mission, or
 // in the space of the mission given.
 export async function openNewDocument(page: Page, templateFileName: string, mission: string | null = null): Promise<string> {
   await page.goto('/');
-  const place = mission === null ? outsideMissions(page) : missionSpace(page, mission);
-  await place.getByRole('button', { name: `New document from ${templateFileName}` }).click();
+  await placeSection(page, mission).getByRole('button', { name: `New document from ${templateFileName}` }).click();
   return openedDocumentId(page);
 }
 
