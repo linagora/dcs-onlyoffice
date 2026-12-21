@@ -14,6 +14,7 @@ import { type ClearanceTerms, type ClearanceTermsRequest, clearanceChoicesOf, re
 import { currentClearanceOf } from './directory/lookup.ts';
 import { type ClearanceDirectoryOptions, prepareClearanceDirectory } from './directory/seed.ts';
 import {
+  defaultLabelOf,
   enumerateValidLabels,
   type Label,
   type LabelCategory,
@@ -151,6 +152,7 @@ export async function buildPolicyServer(options: PolicyServerOptions): Promise<F
   const rollupRule = options.rollupRule ?? 'clear-parts';
   requireRollupIndicators(policies, rollupRule);
   requireClearPartsForNationalContexts(policies, rollupRule);
+  const defaultLabels = new Map(policies.map((policy) => [policy, defaultLabelOf(policy)]));
   const administratorsGroup = options.administratorsGroup ?? 'dcs-maquette-admin';
   // Each request is known by a random identifier, which an error's answer
   // gives and the log holds.
@@ -218,11 +220,15 @@ export async function buildPolicyServer(options: PolicyServerOptions): Promise<F
     return mappedSensitivityLabel(labelMapping, labelCode(found.policy, withoutInformativeCategories(found.label)));
   };
 
-  const leastRestrictiveLabel = (): { policy: SecurityPolicy; label: Label } | null => {
+  // The default label of a policy, null when it allows no label.
+  const defaultLabelUnder = (policy: SecurityPolicy): Label | null => defaultLabels.get(policy) ?? null;
+
+  // The label under which a document without a base label counts, as the panel
+  // shows it.
+  const defaultLabelOfFirstPolicy = (): PolicyLabel | null => {
     const [policy] = policies;
-    const enumeration = policy === undefined ? null : enumerateValidLabels(policy);
-    const [label] = enumeration?.ok === true ? enumeration.labels : [];
-    return policy === undefined || label === undefined ? null : { policy, label };
+    const label = policy === undefined ? null : defaultLabelUnder(policy);
+    return policy === undefined || label === null ? null : { policy, label };
   };
 
   // The views of a policy's valid labels that `keep` keeps.
@@ -311,7 +317,13 @@ export async function buildPolicyServer(options: PolicyServerOptions): Promise<F
     now,
   );
 
-  app.get('/policies', async () => policies.map((policy) => ({ name: policy.name, oid: policy.oid })));
+  // The policies, each with its default label.
+  app.get<{ Querystring: LanguageQuery }>('/policies', async (request) =>
+    policies.map((policy) => {
+      const label = defaultLabelUnder(policy);
+      return { name: policy.name, oid: policy.oid, defaultLabel: label === null ? null : toView(policy, label, request.query.lang ?? defaultLanguage) };
+    }),
+  );
 
   // What the provisioning job applies to OpenTDF.
   app.get<{ Params: PolicyParams }>('/policies/:policy/opentdf', async (request, reply) => {
@@ -479,9 +491,8 @@ export async function buildPolicyServer(options: PolicyServerOptions): Promise<F
   });
 
   // Whether the caller may open documents with these base labels, which cover
-  // their content in clear, and the labels decided. A document without a base
-  // label counts as the least restrictive label of the first policy, as the
-  // panel shows it; an invalid label is refused.
+  // their content in clear, and the labels decided; an invalid label is
+  // refused.
   app.post<{ Querystring: LanguageQuery }>('/labels/decisions', async (request, reply) => {
     const codes = readCodeList(request.body);
     if (codes === null) {
@@ -491,7 +502,7 @@ export async function buildPolicyServer(options: PolicyServerOptions): Promise<F
     const clearanceUnder = callerClearances(request);
     const decisions = [];
     for (const code of codes) {
-      const decided = code === null ? leastRestrictiveLabel() : labelOfCode(code);
+      const decided = code === null ? defaultLabelOfFirstPolicy() : labelOfCode(code);
       if (decided === null) {
         decisions.push({ granted: false, label: null });
         continue;
@@ -634,14 +645,14 @@ export async function buildPolicyServer(options: PolicyServerOptions): Promise<F
 
   const { bindingSignature } = options;
   if (bindingSignature !== undefined) {
-    // A document without a base label counts as the least restrictive label
-    // of the first policy, as the panel shows it. The policy service computed
-    // the signed label: it names the label authority as its originator, as
-    // the subject of its certificate names it, if that subject is not empty.
+    // A document without a base label counts as the default label of the
+    // first policy, as the panel shows it. The policy service computed the
+    // signed label: it names the label authority as its originator, as the
+    // subject of its certificate names it, if that subject is not empty.
     const authorityName = distinguishedNameOf(bindingSignature.signer.certificate);
     const labelAuthority: Originator | null = authorityName === '' ? null : { idType: 'directoryName', name: authorityName };
     const documentLabelOf: DocumentLabelOf = (baseCode, portionCodes, storedLabelXml) => {
-      const base = baseCode === null ? leastRestrictiveLabel() : labelOfCode(baseCode);
+      const base = baseCode === null ? defaultLabelOfFirstPolicy() : labelOfCode(baseCode);
       if (base === null) {
         return { ok: false, error: 'The base label designates no valid label' };
       }
@@ -706,7 +717,7 @@ export async function buildPolicyServer(options: PolicyServerOptions): Promise<F
         return read.ok ? read.code : null;
       },
       documentLabelOf,
-      placeRefusalOf: (mission, baseCode, portionCodes) => placeRefusalOf(mission, baseCode === null ? leastRestrictiveLabel() : labelOfCode(baseCode), portionCodes),
+      placeRefusalOf: (mission, baseCode, portionCodes) => placeRefusalOf(mission, baseCode === null ? defaultLabelOfFirstPolicy() : labelOfCode(baseCode), portionCodes),
     });
     // Uploads share the portal's secret, and end signed as a save.
     registerUploads(app, {

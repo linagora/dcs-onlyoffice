@@ -4,6 +4,7 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { describe, it } from 'node:test';
 import { asClient, policyServer } from './client.ts';
+import { folderWithLargeSpif, LARGE_SETTINGS } from './large-policy.ts';
 
 // A SPIF as issued, which carries none of the platform's extensions: the
 // deployment gives its policy settings beside it.
@@ -247,4 +248,73 @@ describe('the national context under the high-water-mark rule', () => {
     const server = await policyServer({ spifDirectory: await folderWithIssuedSpif({ ...SETTINGS, nationalContext: { tagSet: 'Releasable To', category: 'XAA' } }), rollupRule: 'clear-parts' });
     await server.close();
   });
+});
+
+// The code of the label under which the service takes a document that has
+// none, with the policy of a folder alone.
+async function codeWithoutLabel(folder: string): Promise<unknown> {
+  const server = await policyServer({ spifDirectory: folder });
+  try {
+    const response = await server.inject({ headers: asClient, method: 'POST', url: '/labels/decisions', payload: { codes: [null] } });
+    assert.equal(response.statusCode, 200);
+    const body: unknown = response.json();
+    const decisions: unknown = typeof body === 'object' && body !== null && 'decisions' in body ? body.decisions : null;
+    assert.ok(Array.isArray(decisions));
+    const [decision]: unknown[] = decisions;
+    assert.ok(typeof decision === 'object' && decision !== null && 'label' in decision && typeof decision.label === 'object' && decision.label !== null && 'code' in decision.label);
+    return decision.label.code;
+  } finally {
+    await server.close();
+  }
+}
+
+describe('the default label', () => {
+  it("is the one the policy's settings give, whatever the case of its names", async () => {
+    const restricted = { classification: 'restricted', categories: [{ tagSet: 'special handling', category: 'alpha' }] };
+    assert.equal(await codeWithoutLabel(await folderWithIssuedSpif({ ...SETTINGS, defaultLabel: restricted })), 'EXAMPLE:2/1.1');
+    assert.equal(await codeWithoutLabel(await folderWithLargeSpif()), 'DEMO-LARGE:1');
+  });
+
+  it('is the least restrictive label of a policy whose settings give none', async () => {
+    assert.equal(await codeWithoutLabel(await folderWithIssuedSpif(SETTINGS)), 'EXAMPLE:1');
+  });
+
+  for (const [what, settings] of [
+    ['gives none', { ...LARGE_SETTINGS, defaultLabel: undefined }],
+    ['has no settings', null],
+  ] as const) {
+    it(`stops the service at its start when a policy of too many categories to list every label ${what}`, async () => {
+      await assert.rejects(
+        policyServer({ spifDirectory: await folderWithLargeSpif(settings), rollupRule: 'high-water-mark' }),
+        /DEMO-LARGE has too many categories to list every label: give its default label, defaultLabel, in large\.spif\.json, beside its SPIF/,
+      );
+    });
+  }
+
+  const refusals: [string, unknown, RegExp][] = [
+    ['does not name its classification', 'RESTRICTED', /example\.spif\.json: the default label must name its classification/],
+    ['does not name the tag set of a category', { classification: 'RESTRICTED', categories: ['ALPHA'] }, /example\.spif\.json: a category of the default label must name its tag set and its category/],
+    ['names what the policy does not have', { classification: 'SECRET' }, /example\.spif\.json: the default label is not a label of EXAMPLE: Unknown classification SECRET/],
+    [
+      'is one the policy does not allow',
+      { classification: 'UNCLASSIFIED', categories: [{ tagSet: 'Special Handling', category: 'ALPHA' }] },
+      /example\.spif\.json: the default label is not a label of EXAMPLE: ALPHA is not allowed at UNCLASSIFIED/,
+    ],
+    [
+      'holds the rollup indicator, which only a document label holds',
+      { classification: 'UNCLASSIFIED', categories: [{ tagSet: 'Administrative', category: 'STAFF' }] },
+      /example\.spif\.json: the default label holds the rollup indicator, Administrative \/ STAFF, which only a document label holds/,
+    ],
+    [
+      "holds a value of the tag set of the national context, which only the documents of a mission's space hold",
+      { classification: 'RESTRICTED', categories: [{ tagSet: 'Releasable To', category: 'XAA' }] },
+      /example\.spif\.json: the default label holds XAA of Releasable To, the tag set of the national context, which only a document of a mission's space holds/,
+    ],
+  ];
+  for (const [what, defaultLabel, error] of refusals) {
+    it(`stops the service at its start when it ${what}`, async () => {
+      const settings = { ...SETTINGS, nationalContext: { tagSet: 'Releasable To', category: 'XAA' }, defaultLabel };
+      await assert.rejects(policyServer({ spifDirectory: await folderWithIssuedSpif(settings) }), error);
+    });
+  }
 });

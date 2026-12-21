@@ -1,6 +1,6 @@
-import { type Label, type LabelCategory, type LabelRequest, validateLabel } from './labels.ts';
-import type { CategoryTagSet, SecurityPolicy } from './spif/model.ts';
-import { classificationNamed, sameName } from './spif/lookup.ts';
+import { type Label, type LabelCategory, type LabelRequest, validateLabel, valuesIn } from './labels.ts';
+import type { SecurityPolicy } from './spif/model.ts';
+import { classificationNamed } from './spif/lookup.ts';
 import { settingsFileOf } from './spif/policy-settings.ts';
 
 export type RollupRule = 'clear-parts' | 'high-water-mark';
@@ -97,7 +97,7 @@ export function highWaterMark(policy: SecurityPolicy, labels: Label[]): Label {
     .reduce((highest, current) => (current.hierarchy > highest.hierarchy ? current : highest));
   const categories: LabelCategory[] = [];
   for (const tagSet of policy.tagSets) {
-    const perLabel = labels.map((label) => valuesOf(label, tagSet));
+    const perLabel = labels.map((label) => valuesIn(label, tagSet.name));
     const selected =
       tagSet.type === 'PERMISSIVE'
         ? perLabel.reduce((common, values) => common.filter((value) => values.includes(value)))
@@ -133,8 +133,8 @@ export function isMoreRestrictive(policy: SecurityPolicy, portion: Label, base: 
     return true;
   }
   return policy.tagSets.some((tagSet) => {
-    const portionValues = valuesOf(portion, tagSet);
-    const baseValues = valuesOf(base, tagSet);
+    const portionValues = valuesIn(portion, tagSet.name);
+    const baseValues = valuesIn(base, tagSet.name);
     switch (tagSet.type) {
       case 'RESTRICTIVE':
         return portionValues.some((value) => !baseValues.includes(value));
@@ -144,10 +144,6 @@ export function isMoreRestrictive(policy: SecurityPolicy, portion: Label, base: 
         return false;
     }
   });
-}
-
-function valuesOf(label: Label, tagSet: CategoryTagSet): string[] {
-  return label.categories.find((category) => sameName(category.tagSet, tagSet.name))?.values ?? [];
 }
 
 function toRequest(label: Label): LabelRequest {

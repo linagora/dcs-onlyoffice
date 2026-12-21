@@ -11,7 +11,7 @@ The machine-readable rules of one organisation: classifications, categories, mar
 _Avoid_: SPIF (for the concept), policy file
 
 **Policy settings**:
-What the deployment gives beside a security policy that it loads as issued: the policy's name and OID, its attribute namespace, its rollup indicator and its national context.
+What the deployment gives beside a security policy that it loads as issued: the policy's name and OID, its attribute namespace, its rollup indicator, its national context and its default label.
 _Avoid_: SPIF settings, policy configuration
 
 **Attribute namespace**:
@@ -25,6 +25,10 @@ _Avoid_: rollup marker, more-restrictive flag
 **National context**:
 The category of the tag set of the missions' context values, named in the policy settings, that a portion of a mission space may hold in place of the mission's context value, so that only nationals read it; outside any mission space, no label holds another value of that tag set.
 _Avoid_: national mission, national caveat (for the category)
+
+**Default label**:
+The label under which a document without a base label counts: the one the policy settings name, or else the least restrictive label of a policy small enough for its labels to be listed; a larger policy must name one.
+_Avoid_: implicit label, fallback label
 
 **Label**:
 An ADatP-4774 confidentiality label: one security policy, one classification and a set of categories.
@@ -156,7 +160,7 @@ What verifying a binding finds when another tool signed it with a construct that
 _Avoid_: invalid signature, foreign signature, unsupported (alone)
 
 **Base label**:
-The label an author gives to the document's unprotected content. It decides who may open the document; anyone may raise it, but only an administrator whose clearance allows it may lower it. A document without one counts as the least restrictive label.
+The label an author gives to the document's unprotected content. It decides who may open the document; anyone may raise it, but only an administrator whose clearance allows it may lower it. A document without one counts as the default label.
 
 **Upload**:
 A DOCX or an XLSX brought into the portal from outside, as the file itself or as the file inside a sealed copy, which the uploader's browser opens. Its base label is the label the file carries, as a bound document label or as a sensitivity label that the label mapping knows, or else one the person uploading it chooses.

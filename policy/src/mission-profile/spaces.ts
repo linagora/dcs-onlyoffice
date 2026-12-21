@@ -1,5 +1,5 @@
 import type { ClearanceTerms } from '../directory/clearance.ts';
-import { type Label, labelCode } from '../labels.ts';
+import { type Label, labelCode, valuesIn } from '../labels.ts';
 import { sameName } from '../spif/lookup.ts';
 import type { SecurityPolicy } from '../spif/model.ts';
 import type { OpenMission } from './registry.ts';
@@ -133,9 +133,4 @@ function outsideProblem(policy: SecurityPolicy, role: LabelRole, label: Label): 
 // The label of that role, as a refusal names it.
 function labelOfRole(role: LabelRole): string {
   return role === 'base' ? 'The base label' : 'A portion label';
-}
-
-// The values a label holds in a tag set.
-function valuesIn(label: Label, tagSet: string): string[] {
-  return label.categories.filter((category) => sameName(category.tagSet, tagSet)).flatMap((category) => category.values);
 }

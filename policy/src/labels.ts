@@ -8,6 +8,7 @@ import type {
   TagCategory,
 } from './spif/model.ts';
 import { categoryNamed, classificationNamed, sameName, tagSetNamed } from './spif/lookup.ts';
+import { settingsFileOf } from './spif/policy-settings.ts';
 
 export interface LabelCategory {
   tagSet: string;
@@ -97,6 +98,26 @@ export function enumerateValidLabels(policy: SecurityPolicy): LabelEnumeration {
     }
   }
   return { ok: true, labels };
+}
+
+// The default label of a policy, under which a document without a base label
+// counts: the one its settings give, or else its least restrictive label, the
+// first of the list; null for a policy that allows no label. The settings of
+// a policy too large for its labels to be listed must give one (ADR 0023).
+export function defaultLabelOf(policy: SecurityPolicy): Label | null {
+  if (policy.defaultLabel !== null) {
+    return policy.defaultLabel;
+  }
+  const enumeration = enumerateValidLabels(policy);
+  if (!enumeration.ok) {
+    throw new Error(`${enumeration.error}: give its default label, defaultLabel, in ${settingsFileOf(policy.sourceFile)}, beside its SPIF`);
+  }
+  return enumeration.labels[0] ?? null;
+}
+
+// The values a label holds in a tag set.
+export function valuesIn(label: Label, tagSet: string): string[] {
+  return label.categories.filter((category) => sameName(category.tagSet, tagSet)).flatMap((category) => category.values);
 }
 
 // A short code for content-control tags: policy, classification lacv, then for
