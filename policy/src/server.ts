@@ -29,7 +29,16 @@ import { isStringList, readTextField, unknownArray } from './guards.ts';
 import { registerLabelAssertions } from './label-assertion.ts';
 import { type MissionProfileOptions, MissionProfiles, type OpenMission } from './mission-profile/registry.ts';
 import { registerMissionProfiles } from './mission-profile/routes.ts';
-import { holdsContextValue, type LabelRole, offeredFor, type PlaceRefusal, placeRefusal } from './mission-profile/spaces.ts';
+import {
+  holdsContextValue,
+  type LabelRole,
+  offeredFor,
+  openMissionOf,
+  type PlaceRefusal,
+  type PolicyLabel,
+  placeRefusal,
+  requestedMission,
+} from './mission-profile/spaces.ts';
 import type { PackageKind } from './opc.ts';
 import { deriveOpentdfState, labelAttributes } from './opentdf.ts';
 import { acceptPackages, type DocumentLabelOf, registerPackageSignatures } from './package-signing.ts';
@@ -118,7 +127,7 @@ export interface LabelView {
 
 type LabelViews = { ok: true; views: LabelView[] } | { ok: false; error: string };
 
-type PolicyLabel = { ok: true; policy: SecurityPolicy; label: Label } | { ok: false; error: string };
+type PolicyLabelLookup = ({ ok: true } & PolicyLabel) | { ok: false; error: string };
 
 interface PolicyParams {
   policy: string;
@@ -247,7 +256,7 @@ export async function buildPolicyServer(options: PolicyServerOptions): Promise<F
 
   // The valid label an originator label designates, under the policy it names
   // with that identifier.
-  const designatedLabel = (designated: DesignatedLabel): PolicyLabel => {
+  const designatedLabel = (designated: DesignatedLabel): PolicyLabelLookup => {
     const policy = namedPolicy(designated.policy, designated.policyUri);
     if (policy === null) {
       return { ok: false, error: `No policy ${designated.policy} with that identifier` };
@@ -331,14 +340,15 @@ export async function buildPolicyServer(options: PolicyServerOptions): Promise<F
     request: FastifyRequest<{ Querystring: MissionQuery }>,
     policy: SecurityPolicy,
   ): Promise<{ ok: true; mission: OpenMission | null } | { ok: false; status: 400 | 403 | 422; error: string }> => {
-    const id: unknown = request.query.mission ?? null;
+    const requested = requestedMission(request.query.mission);
+    if (!requested.ok) {
+      return { ok: false, status: 400, error: requested.error };
+    }
+    const { id } = requested;
     if (id === null) {
       return { ok: true, mission: null };
     }
-    if (typeof id !== 'string') {
-      return { ok: false, status: 400, error: 'Expected at most one mission' };
-    }
-    const mission = missionProfiles?.openMissions().find((open) => open.id === id) ?? null;
+    const mission = openMissionOf(missionProfiles?.openMissions() ?? [], id);
     if (mission === null || !holdsContextValue(await callerClearance(request, mission.governing.policy), mission)) {
       return { ok: false, status: 403, error: `The mission ${id} is not open to you` };
     }
@@ -352,7 +362,7 @@ export async function buildPolicyServer(options: PolicyServerOptions): Promise<F
   // space, or outside any mission when it is null (ADR 0022): its base label
   // when given, and its portion labels, by their codes. A code that
   // designates no valid label is left to the checks that refuse it.
-  const placeRefusalOf = (mission: string | null, base: { policy: SecurityPolicy; label: Label } | null, portionCodes: readonly string[]): PlaceRefusal | null =>
+  const placeRefusalOf = (mission: string | null, base: PolicyLabel | null, portionCodes: readonly string[]): PlaceRefusal | null =>
     placeRefusal(missionProfiles?.openMissions() ?? [], mission, base, portionCodes.flatMap((code) => labelOfCode(code) ?? []));
 
   // The labels the caller's clearance allows, for new portions: an author

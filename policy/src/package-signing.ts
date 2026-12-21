@@ -111,13 +111,13 @@ export function registerPackageSignatures(app: FastifyInstance, options: Package
     if (!received.ok) {
       return reply.code(received.status).send({ error: received.error });
     }
-    const mission = missionOf(request);
-    if (mission === undefined) {
+    const place = missionOf(request);
+    if (!place.ok) {
       return reply.code(400).send({ error: `The ${DOCUMENT_MISSION_HEADER} header must be a URI-encoded mission identifier` });
     }
     const { zip } = received;
     const labels = await readPackageLabels(zip);
-    const misplaced = options.placeRefusalOf(mission, labels.baseCode, labels.portionCodes);
+    const misplaced = options.placeRefusalOf(place.mission, labels.baseCode, labels.portionCodes);
     if (misplaced !== null) {
       return reply.code(409).send({ error: misplaced.error, reason: misplaced.reason });
     }
@@ -199,17 +199,17 @@ function headerOf(request: FastifyRequest, name: string): string | null {
 }
 
 // The mission whose space the portal saves a document of, null for one
-// outside any mission; undefined for a header that does not decode.
-function missionOf(request: FastifyRequest): string | null | undefined {
+// outside any mission; not ok for a header that does not decode.
+function missionOf(request: FastifyRequest): { ok: true; mission: string | null } | { ok: false } {
   const header = headerOf(request, DOCUMENT_MISSION_HEADER);
   if (header === null) {
-    return null;
+    return { ok: true, mission: null };
   }
   try {
-    return decodeURIComponent(header);
+    return { ok: true, mission: decodeURIComponent(header) };
   } catch (error: unknown) {
     if (error instanceof URIError) {
-      return undefined;
+      return { ok: false };
     }
     throw error;
   }

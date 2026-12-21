@@ -37,11 +37,26 @@ export interface PlaceRefusal {
   error: string;
 }
 
+// The mission a request's query names, with `?mission=`, null for none; not
+// ok when it names several.
+export function requestedMission(value: unknown): { ok: true; id: string | null } | { ok: false; error: string } {
+  if (value === undefined || value === null) {
+    return { ok: true, id: null };
+  }
+  return typeof value === 'string' ? { ok: true, id: value } : { ok: false, error: 'Expected at most one mission' };
+}
+
+// The open mission of that identifier, among the open ones; null when none
+// is.
+export function openMissionOf(open: readonly OpenMission[], id: string): OpenMission | null {
+  return open.find((candidate) => candidate.id === id) ?? null;
+}
+
 // Why a document's labels, its base label when given and its portion labels,
 // cannot be those of a document of the space of that mission, among the open
 // ones, or of one outside any mission when it is null; null when they can.
 export function placeRefusal(open: readonly OpenMission[], missionId: string | null, base: PolicyLabel | null, portions: readonly PolicyLabel[]): PlaceRefusal | null {
-  const mission = missionId === null ? null : (open.find((candidate) => candidate.id === missionId) ?? null);
+  const mission = missionId === null ? null : openMissionOf(open, missionId);
   if (missionId !== null && mission === null) {
     return { reason: 'mission-not-open', error: `The mission ${missionId} is not open` };
   }
@@ -57,7 +72,7 @@ export function placeRefusal(open: readonly OpenMission[], missionId: string | n
 
 // Why a label cannot play that role in a document of the mission's space, or
 // outside any mission when the mission is null; null when it can.
-export function labelProblem(policy: SecurityPolicy, mission: OpenMission | null, role: LabelRole, label: Label): string | null {
+function labelProblem(policy: SecurityPolicy, mission: OpenMission | null, role: LabelRole, label: Label): string | null {
   return mission === null ? outsideProblem(policy, role, label) : spaceProblem(policy, mission, role, label);
 }
 
@@ -76,7 +91,7 @@ export function offeredFor(policy: SecurityPolicy, mission: OpenMission | null, 
 function spaceProblem(policy: SecurityPolicy, mission: OpenMission, role: LabelRole, label: Label): string | null {
   const governing = mission.governing.policy;
   const { context, release } = mission.governing.terms;
-  const which = role === 'base' ? 'The base label' : 'A portion label';
+  const which = labelOfRole(role);
   if (!sameName(policy.name, governing.name)) {
     return `${which} is a label of ${policy.name}, where ${governing.name} governs the mission`;
   }
@@ -108,8 +123,12 @@ function outsideProblem(policy: SecurityPolicy, role: LabelRole, label: Label): 
   if (missionValues.length === 0) {
     return null;
   }
-  const which = role === 'base' ? 'The base label' : 'A portion label';
-  return `${which} holds ${missionValues.join(', ')} of ${nationalContext.tagSet}, which only a document of a mission's space holds`;
+  return `${labelOfRole(role)} holds ${missionValues.join(', ')} of ${nationalContext.tagSet}, which only a document of a mission's space holds`;
+}
+
+// The label of that role, as a refusal names it.
+function labelOfRole(role: LabelRole): string {
+  return role === 'base' ? 'The base label' : 'A portion label';
 }
 
 // The values a label holds in a tag set.

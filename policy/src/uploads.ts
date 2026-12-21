@@ -6,7 +6,7 @@ import type JSZip from 'jszip';
 import { escapeXml } from './adatp4774.ts';
 import { BINDING_NAMESPACE, bindablePartsOf, serializeDocumentBinding } from './adatp4778.ts';
 import { type LabelMapping, labelOfSensitivityLabel } from './label-mapping.ts';
-import type { PlaceRefusal } from './mission-profile/spaces.ts';
+import { type PlaceRefusal, requestedMission } from './mission-profile/spaces.ts';
 import { appendRelationship, CONTENT_TYPES_PART, customXmlParts, declareContentType, declaredContentTypes, loadPackage, mainPartOf, type PackageKind, RELATIONSHIPS_NAMESPACE, xmlPartOf } from './opc.ts';
 import { bindingLabelXml, bindingVerdict, DOCX_TYPE, type DocumentLabelOf, type PackageLabels, packageBody, readPackageLabels, XLSX_TYPE } from './package-signing.ts';
 import type { BindingTrust } from './binding-signature.ts';
@@ -117,10 +117,11 @@ export function registerUploads(app: FastifyInstance, options: UploadOptions): v
     if (!received.ok) {
       return reply.code(received.status).send({ error: received.error });
     }
-    const mission: unknown = request.query.mission ?? null;
-    if (mission !== null && typeof mission !== 'string') {
-      return reply.code(400).send({ error: 'Expected at most one mission' });
+    const requested = requestedMission(request.query.mission);
+    if (!requested.ok) {
+      return reply.code(400).send({ error: requested.error });
     }
+    const mission = requested.id;
     const uploaded = await uploadedPackage(received.body);
     if (!uploaded.ok) {
       return refuse(reply, uploaded.refusal);
