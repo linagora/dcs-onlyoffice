@@ -13,7 +13,7 @@ const DIFFUSION_RESTREINTE = 'DIFFUSION RESTREINTE';
 const SPECIAL_FRANCE = 'DIFFUSION RESTREINTE – SPÉCIAL FRANCE';
 // Alice's clearance without SPÉCIAL FRANCE, and without anything above NON
 // PROTÉGÉ.
-const ALICE_WITHOUT_SPECIAL_FRANCE = { ...ALICE_TERMS, categories: ['Releasable To:NATO'] };
+const ALICE_WITHOUT_SPECIAL_FRANCE = { ...ALICE_TERMS, categories: ['Context:NATIONAL', 'Context:NORTHWIND 26', 'Releasable To:NATO', 'Releasable To:FRA'] };
 const ALICE_NON_PROTEGE = { ...ALICE_TERMS, classification: 'NON PROTEGE', categories: [] };
 // How long the panel may take to apply a revocation: a few of the three-second
 // intervals at which it rereads the portion locks, and learns with them which
@@ -47,7 +47,7 @@ test('the administration page lists every clearance of the directory, with who i
   await expect(bob).toContainText('GBR');
   expect(await shownTerms(page, 'bob.walker@dcs.test')).toEqual({
     classification: 'DIFFUSION RESTREINTE',
-    categories: ['Releasable To:NATO'],
+    categories: ['Context:NORTHWIND 26', 'Releasable To:NATO', 'Releasable To:GBR'],
     validFrom: '2026-01-01',
     validThrough: '2035-12-31',
   });
@@ -86,8 +86,10 @@ test('the administration page words its choices as the markings do, and keeps th
   const chloe = entryForm(page, CHLOE);
 
   await expect(chloe.getByLabel('Highest classification').getByRole('option')).toHaveText([NON_PROTEGE, DIFFUSION_RESTREINTE]);
-  await expect(chloe.getByRole('checkbox')).toHaveCount(2);
+  // SPÉCIAL FRANCE, the three values of Context and the five of Releasable To.
+  await expect(chloe.getByRole('checkbox')).toHaveCount(9);
   await expect(chloe.getByRole('checkbox', { name: 'SPÉCIAL FRANCE', exact: true })).toHaveAttribute('value', 'Special Handling:SPECIAL FRANCE');
+  await expect(chloe.getByRole('checkbox', { name: 'NORTHWIND 26', exact: true })).toHaveAttribute('value', 'Context:NORTHWIND 26');
   await expect(chloe.getByRole('checkbox', { name: 'DIFFUSION OTAN', exact: true })).toHaveAttribute('value', 'Releasable To:NATO');
   expect(await shownTerms(page, CHLOE)).toEqual(CHLOE_TERMS);
 });
