@@ -89,13 +89,15 @@ export async function spaceBaseCodesOf(policyService: PolicyService, mission: Op
     throw new Error('Unexpected label list');
   }
   // SAFETY: Array.isArray found an array; its elements are read as unknown.
-  return (labels as unknown[]).map((label) => {
-    const code: unknown = typeof label === 'object' && label !== null && 'code' in label ? label.code : null;
-    if (typeof code !== 'string') {
-      throw new Error('Unexpected label');
-    }
-    return code;
-  });
+  return (labels as unknown[]).map(codeOfLabel);
+}
+
+function codeOfLabel(label: unknown): string {
+  const code: unknown = typeof label === 'object' && label !== null && 'code' in label ? label.code : null;
+  if (typeof code !== 'string') {
+    throw new Error('Unexpected label');
+  }
+  return code;
 }
 
 export interface SpaceCreation {
@@ -151,15 +153,23 @@ export async function createDocumentInSpace(
   return { ok: true, document };
 }
 
-// The first of the base labels that the space offers, the least
-// restrictive; null when the policy service cannot tell, or offers none.
+// The least restrictive of the base labels that the space offers, which the
+// policy service finds whatever the number of its policy's categories: a base
+// label chosen step by step starts from it (ADR 0023). Null when the service
+// cannot tell, or the space offers none.
 async function leastRestrictiveBaseOf(policyService: PolicyService, mission: OpenMission, user: UserIdentity, log: FastifyBaseLogger): Promise<string | null> {
   try {
-    const [first] = await spaceBaseCodesOf(policyService, mission, user);
-    if (first === undefined) {
+    const step = await policyService.json(`/policies/${encodeURIComponent(mission.policy)}/labels/steps?mission=${encodeURIComponent(mission.id)}`, {
+      method: 'POST',
+      body: { role: 'base', current: null, choices: null },
+      user,
+      timeoutMs: CHOICES_TIMEOUT_MS,
+    });
+    const label: unknown = typeof step === 'object' && step !== null && 'label' in step ? step.label : null;
+    if (label === null) {
       throw new Error('The space offers no base label');
     }
-    return first;
+    return codeOfLabel(label);
   } catch (error: unknown) {
     log.error({ err: error, mission: mission.id }, 'The base labels of a mission space could not be read');
     return null;
