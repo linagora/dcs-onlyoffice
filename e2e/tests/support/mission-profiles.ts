@@ -23,16 +23,27 @@ export const E2E_MISSION_NAME = 'Fictional e2e exercise';
 export const MISSION_CONTEXT = { tagSet: 'Context', value: 'NORTHWIND 26' };
 export const MISSION_RELEASE = { tagSet: 'Releasable To', nations: ['FRA', 'GBR'] };
 
+// The dates within which a mission is open.
+export interface Validity {
+  notBefore: string;
+  notAfter: string;
+}
+
+// The validity of the profiles of the tests, open until 2035.
+const OPEN_VALIDITY: Validity = { notBefore: '2026-01-01T00:00:00Z', notAfter: '2035-12-31T23:59:59Z' };
+// A validity that ended in June 2026, of a mission that is no longer open.
+export const ENDED_VALIDITY: Validity = { notBefore: '2026-01-01T00:00:00Z', notAfter: '2026-06-30T23:59:59Z' };
+
 // A profile of a mission under DEMO-FR, the stack's policy, which the profile
 // tool assembles, then signed with xmlsec1 by a mission authority and
 // endorsed by an endorsing authority, each certified by the demo authority of
 // its role that init-env.sh generated. The profile takes NORTHWIND 26, a
 // value of the Context tag set of DEMO-FR version 2, as the mission's
 // context value, which the import checks against the policy, and FRA and
-// GBR as its release. Its label, DIFFUSION RESTREINTE in that context, is
-// one that the clearances of alice and bob allow, which hold the context
-// value, and chloe's does not.
-export async function signedMissionProfile(mission: string, version: number): Promise<string> {
+// GBR as its release, within the validity given. Its label, DIFFUSION
+// RESTREINTE in that context, is one that the clearances of alice and bob
+// allow, which hold the context value, and chloe's does not.
+export async function signedMissionProfile(mission: string, version: number, validity: Validity = OPEN_VALIDITY): Promise<string> {
   const directory = await mkdtemp(path.join(tmpdir(), 'mission-profile-'));
   const run = (command: string, args: string[]): void => {
     execFileSync(command, args, { cwd: directory, stdio: 'pipe' });
@@ -59,7 +70,7 @@ export async function signedMissionProfile(mission: string, version: number): Pr
     'keyUsage=critical,keyCertSign,cRLSign',
   ]);
   const spif = await readFile(DEMO_FR_SPIF);
-  await writeFile(path.join(directory, 'settings.json'), JSON.stringify(settings(mission, version, createHash('sha256').update(spif).digest('hex'))));
+  await writeFile(path.join(directory, 'settings.json'), JSON.stringify(settings(mission, version, validity, createHash('sha256').update(spif).digest('hex'))));
   run(process.execPath, [PROFILE_TOOL, 'assemble', 'settings.json', '--spif', DEMO_FR_SPIF, '--out', 'profile.xml']);
 
   await signerCertifiedBy(directory, 'mission', 'MISSION_AUTHORITY', 'Fictional e2e mission authority');
@@ -72,14 +83,14 @@ export async function signedMissionProfile(mission: string, version: number): Pr
   return path.join(directory, 'endorsed.xml');
 }
 
-function settings(mission: string, version: number, demoFrDigest: string): unknown {
+function settings(mission: string, version: number, validity: Validity, demoFrDigest: string): unknown {
   return {
     mission: {
       id: mission,
       name: E2E_MISSION_NAME,
       version,
       state: 'open',
-      validity: { notBefore: '2026-01-01T00:00:00Z', notAfter: '2035-12-31T23:59:59Z' },
+      validity,
       context: MISSION_CONTEXT,
       release: MISSION_RELEASE,
     },
@@ -107,17 +118,19 @@ function settings(mission: string, version: number, demoFrDigest: string): unkno
   };
 }
 
-// Imports a newer version of the mission of the tests, through the portal's
-// Missions page, as an administrator: the stack keeps every profile from one
-// run to the next. Gives the version imported.
-export async function importE2eMission(page: Page): Promise<number> {
-  const version = Math.floor(Date.now() / 1000);
-  const profile = await signedMissionProfile(E2E_MISSION, version);
+// Imports a newer version of the mission of the tests, within the validity
+// given, through the portal's Missions page, as an administrator: the stack
+// keeps every profile from one run to the next. Versions are seconds since
+// the epoch, of which each import takes the next after the last one.
+let lastVersion = 0;
+export async function importE2eMission(page: Page, validity: Validity = OPEN_VALIDITY): Promise<void> {
+  const version = Math.max(Math.floor(Date.now() / 1000), lastVersion + 1);
+  lastVersion = version;
+  const profile = await signedMissionProfile(E2E_MISSION, version, validity);
   await page.goto('/admin/missions');
   await page.getByLabel('Mission profile', { exact: true }).setInputFiles(profile);
   await page.getByRole('button', { name: 'Import' }).click();
   await expect(page.getByRole('status')).toHaveText(`Version ${version} of the profile of mission ${E2E_MISSION} imported.`);
-  return version;
 }
 
 // A P-384 key, `<role>.key`, and its certificate, `<role>.pem`, which the

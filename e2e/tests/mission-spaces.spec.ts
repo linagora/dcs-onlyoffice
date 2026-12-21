@@ -8,7 +8,7 @@ import { expect, test } from './support/fixtures.ts';
 import { journalFields, journalRow } from './support/journal.ts';
 import { stringField } from './support/json.ts';
 import { markedText } from './support/marker.ts';
-import { E2E_MISSION, E2E_MISSION_NAME, importE2eMission } from './support/mission-profiles.ts';
+import { E2E_MISSION, E2E_MISSION_NAME, ENDED_VALIDITY, importE2eMission } from './support/mission-profiles.ts';
 import { addToParagraph, pluginFrame, pluginPanel, replaceCustomXmlParts } from './support/plugin.ts';
 import { forceSavedDocx, insertPortion, portionPagePath, shownPortions, storedDocx } from './support/portions.ts';
 import { upload, type UploadedFile, uploadForm, withCustomXmlPart } from './support/uploads.ts';
@@ -242,4 +242,25 @@ test("a save in a mission's space whose labels the policy service cannot check i
     expect.objectContaining({ mission: E2E_MISSION, reason: 'The policy service could not check the labels of a document of a mission space' }),
   );
   expect((await storedDocx(page, documentId)).baseLabel).toBe(CODES.mission);
+});
+
+test('the documents of a mission that is no longer open are listed apart, and open to be read only', async ({ page }) => {
+  const documentId = await openNewDocument(page, 'exercise-northwind.docx', E2E_MISSION);
+
+  // A newer version of the profile, whose validity has ended.
+  await importE2eMission(page, ENDED_VALIDITY);
+  try {
+    await page.goto('/');
+    await expect(missionSpace(page, E2E_MISSION)).toHaveCount(0);
+    const closed = page.locator('section.closed-missions');
+    await expect(closed.getByRole('heading')).toHaveText(['Missions that are no longer open', E2E_MISSION]);
+    await expect(closed.locator(`a[href="/documents/${documentId}/view"]`).first()).toBeVisible();
+    await expect(closed.locator(`${documentLink(documentId)}, form`)).toHaveCount(0);
+    await expect(outsideMissions(page).locator(documentLink(documentId))).toHaveCount(0);
+
+    await page.goto(`/documents/${documentId}/edit`);
+    await expect(page).toHaveURL(new RegExp(`/documents/${documentId}/view$`));
+  } finally {
+    await importE2eMission(page);
+  }
 });
