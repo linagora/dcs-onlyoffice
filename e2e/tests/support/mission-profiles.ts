@@ -3,6 +3,7 @@ import { createHash } from 'node:crypto';
 import { mkdtemp, readFile, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
+import { expect, type Page } from '@playwright/test';
 import { deploymentSetting } from './deployment.ts';
 import { isXmlsec12 } from './signature.ts';
 
@@ -15,18 +16,22 @@ const EXCLUSIVE_C14N = 'http://www.w3.org/2001/10/xml-exc-c14n#';
 const ECDSA_SHA384 = 'http://www.w3.org/2001/04/xmldsig-more#ecdsa-sha384';
 const SHA384 = 'http://www.w3.org/2001/04/xmldsig-more#sha384';
 
-// The mission of the tests, of which each run imports a newer version.
+// The mission of the tests, of which each run imports a newer version, its
+// name, its context value and the nations its documents may be released to.
 export const E2E_MISSION = 'e2e-exercise';
+export const E2E_MISSION_NAME = 'Fictional e2e exercise';
+export const MISSION_CONTEXT = { tagSet: 'Context', value: 'NORTHWIND 26' };
+export const MISSION_RELEASE = { tagSet: 'Releasable To', nations: ['FRA', 'GBR'] };
 
 // A profile of a mission under DEMO-FR, the stack's policy, which the profile
 // tool assembles, then signed with xmlsec1 by a mission authority and
 // endorsed by an endorsing authority, each certified by the demo authority of
-// its role that init-env.sh generated. DEMO-FR has no tag set of missions:
-// the profile takes SPECIAL FRANCE, a category of its restrictive Special
-// Handling, as the mission's context value, which the import checks against
-// the policy, and NATO as its release. Its label, DIFFUSION RESTREINTE with
-// SPÉCIAL FRANCE, is one that alice's clearance allows and bob's does not;
-// alice's clearance holds the context value, bob's does not.
+// its role that init-env.sh generated. The profile takes NORTHWIND 26, a
+// value of the Context tag set of DEMO-FR version 2, as the mission's
+// context value, which the import checks against the policy, and FRA and
+// GBR as its release. Its label, DIFFUSION RESTREINTE in that context, is
+// one that the clearances of alice and bob allow, which hold the context
+// value, and chloe's does not.
 export async function signedMissionProfile(mission: string, version: number): Promise<string> {
   const directory = await mkdtemp(path.join(tmpdir(), 'mission-profile-'));
   const run = (command: string, args: string[]): void => {
@@ -71,14 +76,14 @@ function settings(mission: string, version: number, demoFrDigest: string): unkno
   return {
     mission: {
       id: mission,
-      name: 'Fictional e2e exercise',
+      name: E2E_MISSION_NAME,
       version,
       state: 'open',
       validity: { notBefore: '2026-01-01T00:00:00Z', notAfter: '2035-12-31T23:59:59Z' },
-      context: { tagSet: 'Special Handling', value: 'SPECIAL FRANCE' },
-      release: { tagSet: 'Releasable To', nations: ['NATO'] },
+      context: MISSION_CONTEXT,
+      release: MISSION_RELEASE,
     },
-    policies: [{ oid: '2.25.166231019600111174217682845337071458325', version: '1', sha256: demoFrDigest, governing: true }],
+    policies: [{ oid: '2.25.166231019600111174217682845337071458325', version: '2', sha256: demoFrDigest, governing: true }],
     issuers: [{ issuer: 'https://idp.fictional.test', claims: { name: 'name', email: 'email', username: 'preferred_username', groups: 'groups' } }],
     securityOfficers: [{ issuer: 'https://idp.fictional.test', subject: 'officer-0001' }],
     participants: [
@@ -98,8 +103,21 @@ function settings(mission: string, version: number, demoFrDigest: string): unkno
     keyAccessMode: 'any-of',
     journal: { required: true },
     authenticationLevels: ['urn:fictional:acr:password'],
-    label: { classification: 'DIFFUSION RESTREINTE', categories: [{ tagSet: 'Special Handling', values: ['SPECIAL FRANCE'] }] },
+    label: { classification: 'DIFFUSION RESTREINTE', categories: [{ tagSet: 'Context', values: ['NORTHWIND 26'] }] },
   };
+}
+
+// Imports a newer version of the mission of the tests, through the portal's
+// Missions page, as an administrator: the stack keeps every profile from one
+// run to the next. Gives the version imported.
+export async function importE2eMission(page: Page): Promise<number> {
+  const version = Math.floor(Date.now() / 1000);
+  const profile = await signedMissionProfile(E2E_MISSION, version);
+  await page.goto('/admin/missions');
+  await page.getByLabel('Mission profile', { exact: true }).setInputFiles(profile);
+  await page.getByRole('button', { name: 'Import' }).click();
+  await expect(page.getByRole('status')).toHaveText(`Version ${version} of the profile of mission ${E2E_MISSION} imported.`);
+  return version;
 }
 
 // A P-384 key, `<role>.key`, and its certificate, `<role>.pem`, which the
