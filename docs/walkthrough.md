@@ -1,12 +1,12 @@
 # Demo walkthrough
 
-The demo scenario, step by step, on the standalone stack and its fictional accounts: in a text document, then, from step 12, in a workbook, in step 21 on a portion page, in step 22 with a forged label, in step 23 with a sealed copy, and last, in step 24, with a copy in clear. Alice Martin, a French officer and an administrator, is cleared for every label of the demo security policy that the scenario uses; Bob Walker, an allied officer, for every one but DIFFUSION RESTREINTE – SPÉCIAL FRANCE. The documents, their portions and every text below are fictional.
+The demo scenario, step by step, on the standalone stack and its fictional accounts: in a text document, then, from step 12, in a workbook, in step 21 on a portion page, in step 22 with a forged label, in step 23 with a sealed copy, in step 24 with a copy in clear, and last, from step 25, in a mission's space. Alice Martin, a French officer and an administrator, is cleared for every label of the demo security policy that the scenario uses; Bob Walker, an allied officer, for every one but DIFFUSION RESTREINTE – SPÉCIAL FRANCE and, in step 27, DIFFUSION RESTREINTE – NATIONAL; Chloe Bernard, who comes in at step 28, for NON PROTÉGÉ alone. The documents, their portions and every text below are fictional.
 
-`pnpm --filter @dcs/e2e demo` replays the same scenario and records a video of each person's browser, `alice.webm` and `bob.webm`, under `e2e/test-results/demo`; the CI replays it after the end-to-end suite on each Document Server and keeps the videos for 14 days, as an artefact of each run named after the Document Server, such as `demo-videos-onlyoffice`. [Hosted mode](hosting.md#demo-replay) says how to replay it on a hosted stack. On a stack under another domain than `.localhost`, the machine must resolve its host names too, for instance in `/etc/hosts`: the replay sends the forms that open an editor again through Playwright's own client, which does not use the browsers' resolution rules. The pictures below come from the same scenario, taken with `pnpm --filter @dcs/e2e captures` on a fresh stack.
+`pnpm --filter @dcs/e2e demo` replays the same scenario and records a video of each person's browser, `alice.webm`, `bob.webm` and, from step 28, `chloe.webm`, under `e2e/test-results/demo`; the CI replays it after the end-to-end suite on each Document Server and keeps the videos for 14 days, as an artefact of each run named after the Document Server, such as `demo-videos-onlyoffice`. [Hosted mode](hosting.md#demo-replay) says how to replay it on a hosted stack. On a stack under another domain than `.localhost`, the machine must resolve its host names too, for instance in `/etc/hosts`: the replay sends the forms that open an editor again through Playwright's own client, which does not use the browsers' resolution rules. The pictures below come from the same scenario, taken with `pnpm --filter @dcs/e2e captures` on a fresh stack.
 
 ## Before you start
 
-Start the stack with `deploy/scripts/start.sh`, as the [README](../README.md#run-the-stack-locally) shows, on the Document Server of your choice: ONLYOFFICE Docs by default, which the pictures show, or one of its forks, Euro-Office or ElixirOffice ([Choose the Document Server](../README.md#choose-the-document-server)). Open the portal in two browsers, or in a normal and a private window: one for Alice, signed in as `alice`, one for Bob, signed in as `bob`. The password is the login.
+Start the stack with `deploy/scripts/start.sh`, as the [README](../README.md#run-the-stack-locally) shows, on the Document Server of your choice: ONLYOFFICE Docs by default, which the pictures show, or one of its forks, Euro-Office or ElixirOffice ([Choose the Document Server](../README.md#choose-the-document-server)). Open the portal in two browsers, or in a normal and a private window: one for Alice, signed in as `alice`, one for Bob, signed in as `bob`; step 28 signs Chloe in, as `chloe`. The password is the login.
 
 ## 1. A base label
 
@@ -174,6 +174,42 @@ The panel also told the portal, which wrote the journal entry "Copy in clear fou
 
 The copy guard is a courtesy of the pages it covers, not an access control. It stops neither a screenshot nor a photograph of the screen, nor the browser's developer tools, nor text typed into another document, nor text typed from memory, and Protect takes nothing back of what the Document Server received when Alice typed the paragraph: it protects it from now on only, as the warning of step 11 says. In a text document, the panel finds a copy only in the paragraphs of the body, of its tables and of the content controls that hold no portion, and offers **Show** only for one in a table or in a content control; in a workbook, it looks in the rows of every sheet, across their cells. It does not see a reworded copy, nor one in a header, a footer, a note or a comment. [SECURITY.md](../SECURITY.md#known-limitations) gives the guard's reach and its limits. `COPY_GUARD=false` turns the guard off, as the [hosting guide](hosting.md#configuration) says, which stops the replay at this step.
 
+## 25. A mission profile
+
+The last steps work in a mission. The demo policy's Context tag set holds the national context, NATIONAL, and two fictional missions, NORTHWIND 26 and SOUTHERN CROSS 27: a mission is a value of it, once its profile says so. The stack starts without any mission: a mission's profile comes from outside, signed by a mission authority and endorsed by an endorsing authority ([ADR 0018](adr/0018-a-mission-profile-is-signed-by-its-mission-authority-then-endorsed.md)). Alice, an administrator, opens **Missions** in the portal's header and imports the profile of Exercise NORTHWIND 26. The policy service checks both signatures up to the stack's demo authorities, which certified their signers, then the policy, the context value and the release nations that the profile gives ([ADR 0021](adr/0021-an-instance-checks-the-policies-a-profile-designates.md)). The page then shows the profile in force, field by field: the mission is open, its context value is NORTHWIND 26, and its documents may be released to France and the United Kingdom only.
+
+![The Missions page, with the profile of Exercise NORTHWIND 26 in force](screenshots/walkthrough/25-mission-profile.png)
+
+The replay signs a profile for the occasion, with the keys of the demo authorities that `deploy/scripts/init-env.sh` generated. By hand, `pnpm --filter @dcs/e2e mission-profile` writes one and prints where it is: choose it under **Mission profile**, and press **Import**. The stack keeps every version of a mission's profile, and only imports one newer than those it holds: the replay and the command number theirs by the time, so that each run brings a newer one. It keeps the mission from one demo to the next, as it keeps the documents, until it is reset.
+
+## 26. A mission's space
+
+Alice's and Bob's clearances hold NORTHWIND 26, the mission's context value: each of them now finds on their home page the space of Exercise NORTHWIND 26, above the documents outside any mission, with its own documents, templates and upload form ([ADR 0022](adr/0022-a-document-belongs-to-a-mission-through-its-space.md)). Alice creates a document there, from the `exercise-northwind.docx` template. In a mission's space, a document's base label holds the mission's context value, and the panel offers no other: the document starts with the least restrictive of these labels, which Alice raises to DIFFUSION RESTREINTE – NORTHWIND 26. Bob finds the document in his space.
+
+![Alice's home page, with the space of Exercise NORTHWIND 26](screenshots/walkthrough/26-mission-space.png)
+
+![The editor, with the base label DIFFUSION RESTREINTE – NORTHWIND 26](screenshots/walkthrough/26-mission-document.png)
+
+![Bob's home page, with the document in the mission's space](screenshots/walkthrough/26-mission-space-allied.png)
+
+## 27. A portion for the mission, and one for nationals
+
+Bob opens the document and seals a portion at DIFFUSION RESTREINTE – NORTHWIND 26: Alice's panel reads it. She then seals one at DIFFUSION RESTREINTE – NATIONAL: in a mission's document, a portion may hold the national context in the mission's place, so that only nationals read it. Bob's clearance holds the mission, but not the national context: OpenTDF refuses him that portion's key, and his panel shows "Access denied". A national portion is more restrictive than the document's base label, so the document label reads DIFFUSION RESTREINTE – NORTHWIND 26 – CONTIENT DES PORTIONS PLUS RESTRICTIVES.
+
+![Alice's panel, which reads both portions](screenshots/walkthrough/27-mission-portions.png)
+
+![Bob's panel, where the national portion shows "Access denied"](screenshots/walkthrough/27-national-portion-refused.png)
+
+When Alice and Bob leave the editor, the policy service checks the document's labels against the mission's terms before it signs them: it would refuse a save whose base label left the mission's context, and the portal would not store it.
+
+## 28. Outside the mission
+
+Chloe Bernard signs in, whose clearance holds NON PROTÉGÉ alone, neither the mission nor the document's level. The portal shows them no mission space, only a list of documents, where the mission's document is a restricted one: without its name, by the marking of its base label, DIFFUSION RESTREINTE – NORTHWIND 26. The pages of its two portions, the mission's and the national one, are shut to them as the document is: the portal refuses both, and shows that marking alone.
+
+![Chloe's home page, without any mission space, where the document is a restricted one](screenshots/walkthrough/28-outside-mission.png)
+
+![The portal's refusal of the page of a portion](screenshots/walkthrough/28-outside-mission-refused.png)
+
 ## The journal
 
-Every step that changes a label is in the journal, which never holds a portion's text, and so are the clearance change of step 9 and the editing session it ended, the export and the upload of step 23, as a sealed copy exported, with who exported it, the document label it carries and the KAS keys of the copy and of its portions, and a document uploaded from a sealed copy, and the copy in clear that the panel found in step 24, with the person whose panel found it, the portion and its label: Alice, an administrator, opens **Journal** in the portal's header, and filters it by document, person, period or category. The portal also writes the journal to its log: in `deploy`, `docker compose logs portal | grep -E 'Base label|Portion|Document uploaded|Existing content|Sealed copy|Copy in clear'`.
+Every step that changes a label is in the journal, which never holds a portion's text, and so are the clearance change of step 9 and the editing session it ended, the export and the upload of step 23, as a sealed copy exported, with who exported it, the document label it carries and the KAS keys of the copy and of its portions, and a document uploaded from a sealed copy, the copy in clear that the panel found in step 24, with the person whose panel found it, the portion and its label, the import of the mission's profile in step 25, with its version and its signers, and the document created in the mission's space in step 26, with the mission: Alice, an administrator, opens **Journal** in the portal's header, and filters it by document, person, period or category. The portal also writes the journal to its log: in `deploy`, `docker compose logs portal | grep -E 'Base label|Portion|Document uploaded|Existing content|Sealed copy|Copy in clear|Mission profile|Document created'`.

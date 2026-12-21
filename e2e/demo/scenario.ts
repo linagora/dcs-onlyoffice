@@ -5,7 +5,17 @@ import { BOB, BOB_TERMS, saveTerms, yesterday } from '../tests/support/clearance
 import { copyContentsOf } from '../tests/support/clipboard.ts';
 import { COPY_BLOCKED, COPY_FOUND, copyInClear, typeCopyInOwnParagraph } from '../tests/support/copy-guard.ts';
 import { MARKING_LANGUAGE } from '../tests/support/deployment.ts';
-import { dismissEditorTip, editorDisconnection, moveCursorToStart, openDocument, openedDocumentId, openNewDocument } from '../tests/support/documents.ts';
+import {
+  dismissEditorTip,
+  documentLink,
+  editorDisconnection,
+  missionSpace,
+  moveCursorToStart,
+  openDocument,
+  openedDocumentId,
+  openNewDocument,
+  outsideMissions,
+} from '../tests/support/documents.ts';
 import { DOCX_TYPE, labelOfXml, pageMarkingTexts } from '../tests/support/docx.ts';
 import {
   boundLabelXml,
@@ -16,13 +26,16 @@ import {
 } from '../tests/support/envelopes.ts';
 import { journalFields, journalRow } from '../tests/support/journal.ts';
 import type { MarkedText } from '../tests/support/marker.ts';
+import { importNorthwindMission, MISSION_CONTEXT, NORTHWIND_MISSION, NORTHWIND_MISSION_NAME } from '../tests/support/mission-profiles.ts';
 import { bubble, insertEnvelope, labelAuthoritySignature, labelXmlOf, pluginFrame, pluginPanel, selectParagraphs } from '../tests/support/plugin.ts';
 import { labelAuthorityKeys, markingOfLabel } from '../tests/support/policy-service.ts';
 import {
   insertPortion,
   leaveAndWaitForSave,
   portionPageAddress,
+  portionPagePath,
   savedPortion,
+  scrollToPortions,
   shownPortions,
   storedDocx,
   storedFile,
@@ -77,6 +90,13 @@ const RELEASABLE_TO_NATO_CODE = 'DEMO-FR:2/2.1';
 const SPECIAL_FRANCE_CODE = 'DEMO-FR:2/1.1';
 // The demo SPIF's code for DIFFUSION RESTREINTE, the lower label of step 22.
 const DIFFUSION_RESTREINTE_CODE = 'DEMO-FR:2';
+// The markings of DIFFUSION RESTREINTE in the mission's context value and in
+// the national context, which the demo SPIF marks the same in both
+// languages, and its codes for them.
+const NORTHWIND_26 = `${DIFFUSION_RESTREINTE} – NORTHWIND 26`;
+const NATIONAL = `${DIFFUSION_RESTREINTE} – NATIONAL`;
+const NORTHWIND_26_CODE = 'DEMO-FR:2/4.2';
+const NATIONAL_CODE = 'DEMO-FR:2/4.1';
 // What the panel shows, in the editor's English, of a portion whose label
 // does not give its envelope attributes.
 const REFUSED_LABEL = 'Refused label';
@@ -92,29 +112,34 @@ const SECOND_CELLS = 'F7:I8';
 // gives DIFFUSION RESTREINTE.
 const WITH_MORE_RESTRICTIVE_PORTIONS_CENTRE = `&C&"-,Bold"&KE8590C${WITH_MORE_RESTRICTIVE_PORTIONS}`;
 
-// The two people of the demo: the French officer, an administrator cleared
-// for every label of the demo policy outside missions that releases to NATO,
-// and the allied officer, cleared for the same but SPECIAL FRANCE; both
-// signed in, in browsers of their own.
+// The two people of the demo until its last step: the French officer, an
+// administrator cleared for every label of the demo policy outside missions
+// that releases to NATO, and the allied officer, cleared for the same but
+// SPECIAL FRANCE; both signed in, in browsers of their own. Both hold the
+// context value of the mission of the last steps, and the French officer the
+// national context too.
 export interface DemoPeople {
   alice: Page;
   bob: Page;
 }
 
 export interface DemoOptions {
-  // Takes the screenshot of a step, for the walkthrough; nothing in the
-  // replay.
+  // Keeps what a page shows at a step: the walkthrough takes its screenshot,
+  // and the replay stays on it, for the video.
   capture: (page: Page, name: string) => Promise<void>;
-  // Takes the screenshot of the top of the editor's first page.
+  // Likewise for the top of the editor's first page.
   captureTopOfPage: (page: Page, name: string) => Promise<void>;
   // A portion's fictional text.
   text: (words: string) => MarkedText;
+  // Signs in the person outside the mission, in a browser of their own, once
+  // the last step needs them.
+  signInOutsider: () => Promise<Page>;
 }
 
 // The demo scenario, step by step, as docs/walkthrough.md tells it: in a text
 // document, then in a workbook, on a portion page, with a forged label, with a
-// sealed copy, and last with a copy in clear. It checks each step's outcome,
-// so that a broken demo fails.
+// sealed copy, with a copy in clear, and last in a mission's space. It checks
+// each step's outcome, so that a broken demo fails.
 export async function playDemo(people: DemoPeople, options: DemoOptions): Promise<void> {
   const raised = await playTextDocumentPart(people, options);
   await playWorkbookPart(people, options);
@@ -122,6 +147,7 @@ export async function playDemo(people: DemoPeople, options: DemoOptions): Promis
   await playForgedLabelPart(people, raised);
   await playSealedCopyPart(people, options, raised);
   await playCopyInClearPart(people, options, raised);
+  await playMissionPart(people, options);
 }
 
 // Step 22 for a demo played by hand, once the stack is reset: the French
@@ -174,6 +200,7 @@ async function playTextDocumentPart({ alice, bob }: DemoPeople, options: DemoOpt
     const ids = [await portionIdOf(alice, first), await portionIdOf(alice, second)] as const;
     await expect(aliceItem(ids[0]).getByTestId('portion-text')).toHaveText(first);
     await expect(aliceItem(ids[1]).getByTestId('portion-text')).toHaveText(second);
+    await scrollToPortions(alice);
     await options.capture(alice, '02-portions');
     return ids;
   });
@@ -183,6 +210,7 @@ async function playTextDocumentPart({ alice, bob }: DemoPeople, options: DemoOpt
     await dismissEditorTip(bob, 15_000);
     await expect(bobItem(firstId).getByTestId('portion-text')).toHaveText(first);
     await expect(bobItem(secondId).getByTestId('portion-text')).toHaveText(second);
+    await scrollToPortions(bob);
     await options.capture(bob, '03-co-editing');
   });
 
@@ -191,6 +219,7 @@ async function playTextDocumentPart({ alice, bob }: DemoPeople, options: DemoOpt
     const textbox = aliceItem(firstId).getByRole('textbox', { name: 'Portion text' });
     await expect(textbox).toHaveValue(first);
     await expect(bobItem(firstId).getByTestId('portion-status')).toHaveText('Being changed by Alice Martin.');
+    await scrollToPortions(bob);
     await textbox.fill(changed);
     await options.capture(bob, '04-being-changed');
     await aliceItem(firstId).getByRole('button', { name: 'Save the change' }).click();
@@ -206,6 +235,7 @@ async function playTextDocumentPart({ alice, bob }: DemoPeople, options: DemoOpt
     await expect(bobItem(firstId).getByTestId('portion-marking')).toHaveText(SPECIAL_FRANCE);
     await expect(bobItem(firstId).getByTestId('portion-notice')).toHaveText('Access denied');
     await expect(alicePanel.getByTestId('document-label-marking')).toHaveText(WITH_MORE_RESTRICTIVE_PORTIONS);
+    await scrollToPortions(bob);
     await options.capture(bob, '05-access-denied');
   });
 
@@ -352,6 +382,7 @@ async function newRestrictedDocument(page: Page): Promise<string> {
 async function expectForgedLabelRefused(alice: Page, documentId: string): Promise<void> {
   await openDocument(alice, documentId);
   await expect.poll(() => shownPortions(alice)).toEqual([{ marking: REFUSED_LABEL, text: null, notice: MISLABELLED }]);
+  await scrollToPortions(alice);
 }
 
 // Step 23, back in the text document of the first steps, which holds the
@@ -371,7 +402,7 @@ async function playSealedCopyPart({ alice, bob }: DemoPeople, options: DemoOptio
     const exportLink = alice.locator(`a[href="/documents/${raised.documentId}/export"]`);
     await expect(exportLink).toBeVisible();
     await exportLink.scrollIntoViewIfNeeded();
-    const fileName = await alice.locator(`a[href="/documents/${raised.documentId}/edit"]`).innerText();
+    const fileName = await alice.locator(documentLink(raised.documentId)).innerText();
     await options.capture(alice, '23-sealed-copy-export');
     const [download] = await Promise.all([alice.waitForEvent('download'), exportLink.click()]);
     // The copy is named after the document, with .tdf appended.
@@ -407,6 +438,7 @@ async function playSealedCopyPart({ alice, bob }: DemoPeople, options: DemoOptio
     await uploadForm(bob).getByRole('button', { name: 'Upload', exact: true }).click();
     const uploadedId = await openedDocumentId(bob);
     await expect.poll(() => shownPortions(bob)).toEqual([{ marking: SPECIAL_FRANCE, text: null, notice: 'Access denied' }]);
+    await scrollToPortions(bob);
     await options.capture(bob, '23-sealed-copy-uploaded');
     expect((await storedDocx(bob, uploadedId)).baseLabel).toBe(DIFFUSION_RESTREINTE_CODE);
   });
@@ -484,6 +516,9 @@ async function playCopyInClearPart({ alice }: DemoPeople, options: DemoOptions, 
     await typeCopyInOwnParagraph(alice, raised.text);
     await expect(warnings).toHaveCount(1);
     await expect(panel.getByTestId('copy-in-clear-message')).toHaveText(copyInClear(SPECIAL_FRANCE));
+    // Her panel stays down at the portion she tried to copy, while the
+    // warning shows at its top.
+    await warnings.scrollIntoViewIfNeeded();
     await options.capture(alice, '24-copy-in-clear');
 
     // Protect gives the paragraph the label of the portion copied, which the
@@ -512,6 +547,84 @@ async function playCopyInClearPart({ alice }: DemoPeople, options: DemoOptions, 
     expect(await journalFields(row)).toEqual({ portion: raised.portionId, label: SPECIAL_FRANCE_CODE, paragraph: expect.any(String), user: expect.any(String) });
     await expect(alice.getByRole('table')).not.toContainText(raised.text);
     await options.capture(alice, '24-journal');
+  });
+}
+
+// Steps 25 to 28, in the space of a mission under the demo policy, whose
+// context value both officers' clearances hold (ADR 0022): its document opens
+// to its members alone, and a portion in the national context to the
+// nationals among them. The stack imports no mission by itself: the French
+// officer, an administrator, imports the profile, signed by a mission
+// authority and endorsed by an endorsing authority that the stack's demo
+// authorities certify.
+async function playMissionPart({ alice, bob }: DemoPeople, options: DemoOptions): Promise<void> {
+  const alicePanel = pluginPanel(alice);
+  const joint = options.text('Fictional paragraph: both contingents reach the field headquarters on day 1.');
+  const national = options.text('Fictional national paragraph: the French contingent keeps a reserve of its own.');
+
+  await test.step('25. The French officer imports the profile of a mission, which the Missions page shows in force', async () => {
+    const version = await importNorthwindMission(alice);
+    const inForce = alice.getByRole('region', { name: `Mission ${NORTHWIND_MISSION}` });
+    await expect(inForce.getByRole('heading')).toHaveText(`${NORTHWIND_MISSION_NAME} (${NORTHWIND_MISSION}), version ${version}, open`);
+    await options.capture(alice, '25-mission-profile');
+  });
+
+  const documentId = await test.step("26. She creates and labels a document in the mission's space, where the allied officer finds it", async () => {
+    await alice.goto('/');
+    await expect(missionSpace(alice, NORTHWIND_MISSION).getByRole('heading', { level: 3 })).toHaveText(NORTHWIND_MISSION_NAME);
+    await options.capture(alice, '26-mission-space');
+    const id = await openNewDocument(alice, TEXT_TEMPLATE, NORTHWIND_MISSION);
+    await alicePanel.getByLabel('Base label').selectOption({ label: NORTHWIND_26 });
+    await expect(alicePanel.getByTestId('document-label-marking')).toHaveText(NORTHWIND_26);
+    await options.capture(alice, '26-mission-document');
+    await bob.goto('/');
+    await expect(missionSpace(bob, NORTHWIND_MISSION).locator(documentLink(id))).toHaveCount(1);
+    await options.capture(bob, '26-mission-space-allied');
+    return id;
+  });
+
+  const [jointId, nationalId] = await test.step('27. He seals a portion that both read, and she one in the national context, which his panel refuses', async () => {
+    await openDocument(bob, documentId);
+    await insertPortion(bob, { marking: NORTHWIND_26, text: joint });
+    const sealedByBob = await portionIdOf(bob, joint);
+    await expect(portionItem(alice, sealedByBob).getByTestId('portion-text')).toHaveText(joint);
+    await insertPortion(alice, { marking: NATIONAL, text: national });
+    const sealedByAlice = await portionIdOf(alice, national);
+    await scrollToPortions(alice);
+    await options.capture(alice, '27-mission-portions');
+    const refused = portionItem(bob, sealedByAlice);
+    await expect(refused.getByTestId('portion-marking')).toHaveText(NATIONAL);
+    await expect(refused.getByTestId('portion-notice')).toHaveText('Access denied');
+    await expect(portionItem(bob, sealedByBob).getByTestId('portion-text')).toHaveText(joint);
+    await expect(alicePanel.getByTestId('document-label-marking')).toHaveText(`${NORTHWIND_26} – ${PHRASES.moreRestrictivePortions}`);
+    await scrollToPortions(bob);
+    await options.capture(bob, '27-national-portion-refused');
+
+    await leaveAndWaitForSave([alice, bob], documentId, [sealedByBob, sealedByAlice]);
+    const stored = await storedDocx(alice, documentId);
+    expect(stored.baseLabel).toBe(NORTHWIND_26_CODE);
+    expect(Object.fromEntries(stored.portionParts.map((part) => [part.id, part.label]))).toEqual({ [sealedByBob]: NORTHWIND_26_CODE, [sealedByAlice]: NATIONAL_CODE });
+    return [sealedByBob, sealedByAlice];
+  });
+
+  await test.step('28. A person outside the mission sees no space, only a restricted document, whose portions stay shut to them', async () => {
+    // Every document of the mission, those that earlier runs left included,
+    // is a restricted one to them, which shows only its marking: they have as
+    // many as Alice's space has rows. These come last on their page: once
+    // they show, the spaces and the links before them would too.
+    const inSpace = await missionSpace(alice, NORTHWIND_MISSION).getByRole('row').count();
+    const chloe = await options.signInOutsider();
+    await expect(outsideMissions(chloe).locator('tr.restricted-document', { hasText: MISSION_CONTEXT.value })).toHaveCount(inSpace);
+    await expect(chloe.locator('section.mission-space')).toHaveCount(0);
+    await expect(chloe.locator(documentLink(documentId))).toHaveCount(0);
+    await options.capture(chloe, '28-outside-mission');
+    for (const portionId of [jointId, nationalId]) {
+      const answer = await chloe.goto(portionPagePath({ documentId, portionId }));
+      expect(answer?.status()).toBe(403);
+      await expect(chloe.getByRole('heading', { name: 'Access denied' })).toBeVisible();
+      await expect(chloe.getByText(NORTHWIND_26)).toBeVisible();
+    }
+    await options.capture(chloe, '28-outside-mission-refused');
   });
 }
 
@@ -544,6 +657,7 @@ async function playWorkbookPart({ alice, bob }: DemoPeople, options: DemoOptions
     await expect(aliceItem(ids[1]).getByTestId('portion-text')).toHaveText(second);
     // Away from the placeholders, which the bubble would cover.
     await selectCells(alice, 'B12');
+    await scrollToPortions(alice);
     await options.capture(alice, '13-workbook-portions');
     return ids;
   });
@@ -558,6 +672,7 @@ async function playWorkbookPart({ alice, bob }: DemoPeople, options: DemoOptions
     }
     await selectCells(bob, FIRST_CELLS);
     await expect(bubble(bob).getByTestId('bubble-text')).toHaveText(first);
+    await scrollToPortions(bob);
     await options.capture(bob, '14-workbook-co-editing');
   });
 
@@ -566,6 +681,7 @@ async function playWorkbookPart({ alice, bob }: DemoPeople, options: DemoOptions
     const textbox = aliceItem(firstId).getByRole('textbox', { name: 'Portion text' });
     await expect(textbox).toHaveValue(first);
     await expect(bobItem(firstId).getByTestId('portion-status')).toHaveText('Being changed by Alice Martin.');
+    await scrollToPortions(bob);
     const changed = options.text('Fictional stock, changed: 1,500 rations reach the forward depot on day 1.');
     await textbox.fill(changed);
     await options.capture(bob, '15-workbook-being-changed');
@@ -586,6 +702,7 @@ async function playWorkbookPart({ alice, bob }: DemoPeople, options: DemoOptions
     await expect(bubble(bob).owner()).toHaveCount(0);
     await expect(alicePanel.getByTestId('document-label-marking')).toHaveText(WITH_MORE_RESTRICTIVE_PORTIONS);
     await expect(bob.getByTestId('screen-marking')).toHaveText([WITH_MORE_RESTRICTIVE_PORTIONS, WITH_MORE_RESTRICTIVE_PORTIONS]);
+    await scrollToPortions(bob);
     await options.capture(bob, '16-workbook-access-denied');
   });
 

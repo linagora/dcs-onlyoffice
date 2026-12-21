@@ -2,21 +2,22 @@ import { readFile } from 'node:fs/promises';
 import type { Page } from '@playwright/test';
 import { DEMO_ACCOUNTS, signedInPage } from './support/accounts.ts';
 import { documentLogEntries } from './support/deployment.ts';
-import { browserFetch, missionSpace, openDocument, openedDocumentId, openNewDocument, outsideMissions } from './support/documents.ts';
+import { browserFetch, documentLink, missionSpace, openDocument, openedDocumentId, openNewDocument, outsideMissions } from './support/documents.ts';
 import { BINDING_NAMESPACE, DOCX_TYPE } from './support/docx.ts';
 import { expect, test } from './support/fixtures.ts';
 import { journalFields, journalRow } from './support/journal.ts';
 import { stringField } from './support/json.ts';
 import { markedText } from './support/marker.ts';
-import { E2E_MISSION, E2E_MISSION_NAME, ENDED_VALIDITY, importE2eMission } from './support/mission-profiles.ts';
+import { ENDED_VALIDITY, importNorthwindMission, NORTHWIND_MISSION, NORTHWIND_MISSION_NAME } from './support/mission-profiles.ts';
 import { addToParagraph, pluginFrame, pluginPanel, replaceCustomXmlParts } from './support/plugin.ts';
 import { forceSavedDocx, insertPortion, portionPagePath, shownPortions, storedDocx } from './support/portions.ts';
 import { upload, type UploadedFile, uploadForm, withCustomXmlPart } from './support/uploads.ts';
 
-// The space of the mission of the tests (ADR 0022), whose profile takes
-// NORTHWIND 26, of the Context tag set of DEMO-FR, as its context value,
-// and FRA and GBR as its release. Alice's clearance holds the national
-// context, NORTHWIND 26 and FRA; bob's NORTHWIND 26 and GBR; chloe's none.
+// The space of the mission that the tests share with the demo (ADR 0022),
+// whose profile takes NORTHWIND 26, of the Context tag set of DEMO-FR, as
+// its context value, and FRA and GBR as its release. Alice's clearance holds
+// the national context, NORTHWIND 26 and FRA; bob's NORTHWIND 26 and GBR;
+// chloe's none.
 const TEMPLATE = new URL('../../deploy/demo/documents/exercise-northwind.docx', import.meta.url);
 const LABELLED_IN_MICROSOFT_365 = new URL('../../deploy/demo/uploads/fictional-report-labelled-in-microsoft-365.docx', import.meta.url);
 const DOCUMENT_NAMESPACE = 'urn:linagora:dcs:document:1';
@@ -55,11 +56,6 @@ const ALICE_PORTION_LABELS = [
   'DIFFUSION RESTREINTE – NATIONAL – DIFFUSION FRA, GBR',
   MISSION_RELEASED,
 ];
-
-// A link to a stored document's editor, on the home page.
-function documentLink(documentId: string): string {
-  return `a[href="/documents/${documentId}/edit"]`;
-}
 
 // The platform's document part with the base label and the label of the
 // code given, as someone writing in the file past the panel could.
@@ -108,19 +104,19 @@ async function labelledWith(page: Page, code: string): Promise<UploadedFile> {
 }
 
 test.beforeEach(async ({ page }) => {
-  await importE2eMission(page);
+  await importNorthwindMission(page);
 });
 
 test("a document created in a mission's space holds the mission's context, and each portion opens only to whom its label allows", async ({ page, browser }) => {
   await page.goto('/');
-  await expect(missionSpace(page, E2E_MISSION).getByRole('heading', { level: 3 })).toHaveText(E2E_MISSION_NAME);
+  await expect(missionSpace(page, NORTHWIND_MISSION).getByRole('heading', { level: 3 })).toHaveText(NORTHWIND_MISSION_NAME);
   await expect(outsideMissions(page).getByRole('heading', { level: 2 })).toHaveText([
     'Documents outside any mission',
     'Templates',
     'Upload',
   ]);
 
-  const documentId = await openNewDocument(page, 'exercise-northwind.docx', E2E_MISSION);
+  const documentId = await openNewDocument(page, 'exercise-northwind.docx', NORTHWIND_MISSION);
 
   // The panel offers the base labels of the space only, from the least
   // restrictive, which the document got.
@@ -151,7 +147,7 @@ test("a document created in a mission's space holds the mission's context, and e
   // Bob holds the mission's context value and GBR, not the national context.
   const bob = await signedInPage(browser, DEMO_ACCOUNTS.bob);
   await bob.goto('/');
-  await expect(missionSpace(bob, E2E_MISSION).locator(documentLink(documentId))).toHaveCount(1);
+  await expect(missionSpace(bob, NORTHWIND_MISSION).locator(documentLink(documentId))).toHaveCount(1);
   await expect(outsideMissions(bob).locator(documentLink(documentId))).toHaveCount(0);
   await openDocument(bob, documentId);
   await expect.poll(() => shownPortions(bob)).toEqual([
@@ -168,7 +164,7 @@ test("a document created in a mission's space holds the mission's context, and e
   // Chloe holds neither: the document is a restricted row outside any space.
   const chloe = await signedInPage(browser, DEMO_ACCOUNTS.chloe);
   await chloe.goto('/');
-  await expect(missionSpace(chloe, E2E_MISSION)).toHaveCount(0);
+  await expect(missionSpace(chloe, NORTHWIND_MISSION)).toHaveCount(0);
   await expect(outsideMissions(chloe).locator('tr.restricted-document', { hasText: 'NORTHWIND 26' }).first()).toBeVisible();
   expect((await chloe.goto(portionPagePath({ documentId, portionId: portionOf(CODES.missionReleased) })))?.status()).toBe(403);
   await chloe.context().close();
@@ -176,12 +172,12 @@ test("a document created in a mission's space holds the mission's context, and e
 
 test("an upload into a mission's space keeps to the mission's context, and one outside any mission holds none", async ({ page }) => {
   await page.goto('/');
-  await expect(uploadForm(page, E2E_MISSION).getByLabel('Base label').locator('option')).toHaveText([
+  await expect(uploadForm(page, NORTHWIND_MISSION).getByLabel('Base label').locator('option')).toHaveText([
     'The label the file carries',
     ...SPACE_BASE_LABELS.filter((marking) => marking !== 'DIFFUSION RESTREINTE – NORTHWIND 26 – DIFFUSION GBR'),
   ]);
 
-  expect(await upload(page, await labelledWith(page, CODES.southernCross), 'carried', E2E_MISSION)).toBe(422);
+  expect(await upload(page, await labelledWith(page, CODES.southernCross), 'carried', NORTHWIND_MISSION)).toBe(422);
   await expect(page.getByRole('main')).toContainText("The base label must hold the mission's context value, NORTHWIND 26, and no other value of Context.");
 
   expect(await upload(page, await labelledWith(page, CODES.mission), 'carried')).toBe(422);
@@ -189,7 +185,7 @@ test("an upload into a mission's space keeps to the mission's context, and one o
 
   // A file that Microsoft 365 labelled carries a label outside any mission.
   const labelledInMicrosoft365 = { name: 'Fictional report labelled in Microsoft 365.docx', mimeType: DOCX_TYPE, buffer: await readFile(LABELLED_IN_MICROSOFT_365) };
-  expect(await upload(page, labelledInMicrosoft365, 'carried', E2E_MISSION)).toBe(422);
+  expect(await upload(page, labelledInMicrosoft365, 'carried', NORTHWIND_MISSION)).toBe(422);
   await expect(page.getByRole('main')).toContainText("The base label must hold the mission's context value, NORTHWIND 26, and no other value of Context.");
 
   // Outside any mission, a label in the national context is no mission's.
@@ -198,17 +194,17 @@ test("an upload into a mission's space keeps to the mission's context, and one o
 
   const unlabelled = { name: 'Fictional unlabelled report.docx', mimeType: DOCX_TYPE, buffer: await readFile(TEMPLATE) };
   const since = new Date();
-  expect(await upload(page, unlabelled, { marking: MISSION }, E2E_MISSION)).toBe(303);
+  expect(await upload(page, unlabelled, { marking: MISSION }, NORTHWIND_MISSION)).toBe(303);
   const documentId = await openedDocumentId(page);
   await expect(pluginPanel(page).getByLabel('Base label')).toHaveValue(CODES.mission);
   // The journal names the mission whose space the file went into.
   await expect
     .poll(() => documentLogEntries(since, 'Document uploaded', documentId))
-    .toEqual([expect.objectContaining({ base: CODES.mission, mission: E2E_MISSION, user: 'alice' })]);
+    .toEqual([expect.objectContaining({ base: CODES.mission, mission: NORTHWIND_MISSION, user: 'alice' })]);
 });
 
 test("a save whose base label leaves the mission's context is refused and journaled, and the stored file keeps its label", async ({ page }) => {
-  const documentId = await openNewDocument(page, 'exercise-northwind.docx', E2E_MISSION);
+  const documentId = await openNewDocument(page, 'exercise-northwind.docx', NORTHWIND_MISSION);
   await pluginPanel(page).getByLabel('Base label').selectOption({ label: MISSION });
   await forceSavedDocx(page, documentId, (saved) => saved.baseLabel === CODES.mission);
   const frame = await pluginFrame(page);
@@ -218,7 +214,7 @@ test("a save whose base label leaves the mission's context is refused and journa
   await forceSavedUntilLogged(page, documentId, since, 'The policy service refused labels that leave the place of the document');
 
   expect(await refusedSaves(page, documentId)).toContainEqual(
-    expect.objectContaining({ mission: E2E_MISSION, reason: "The base label must hold the mission's context value, NORTHWIND 26, and no other value of Context" }),
+    expect.objectContaining({ mission: NORTHWIND_MISSION, reason: "The base label must hold the mission's context value, NORTHWIND 26, and no other value of Context" }),
   );
   expect((await storedDocx(page, documentId)).baseLabel).toBe(CODES.mission);
 
@@ -235,7 +231,7 @@ test("a save whose base label leaves the mission's context is refused and journa
 // Outside any mission, such a save would be stored unsigned: in a space, its
 // labels would then go unchecked.
 test("a save in a mission's space whose labels the policy service cannot check is refused and journaled", async ({ page }) => {
-  const documentId = await openNewDocument(page, 'exercise-northwind.docx', E2E_MISSION);
+  const documentId = await openNewDocument(page, 'exercise-northwind.docx', NORTHWIND_MISSION);
   await pluginPanel(page).getByLabel('Base label').selectOption({ label: MISSION });
   await forceSavedDocx(page, documentId, (saved) => saved.baseLabel === CODES.mission);
 
@@ -246,21 +242,21 @@ test("a save in a mission's space whose labels the policy service cannot check i
   await forceSavedUntilLogged(page, documentId, since, 'A save is not stored: the policy service could not check its labels');
 
   expect(await refusedSaves(page, documentId)).toContainEqual(
-    expect.objectContaining({ mission: E2E_MISSION, reason: 'The policy service could not check the labels of a document of a mission space' }),
+    expect.objectContaining({ mission: NORTHWIND_MISSION, reason: 'The policy service could not check the labels of a document of a mission space' }),
   );
   expect((await storedDocx(page, documentId)).baseLabel).toBe(CODES.mission);
 });
 
 test('the documents of a mission that is no longer open are listed apart, and open to be read only', async ({ page }) => {
-  const documentId = await openNewDocument(page, 'exercise-northwind.docx', E2E_MISSION);
+  const documentId = await openNewDocument(page, 'exercise-northwind.docx', NORTHWIND_MISSION);
 
   // A newer version of the profile, whose validity has ended.
-  await importE2eMission(page, ENDED_VALIDITY);
+  await importNorthwindMission(page, ENDED_VALIDITY);
   try {
     await page.goto('/');
-    await expect(missionSpace(page, E2E_MISSION)).toHaveCount(0);
+    await expect(missionSpace(page, NORTHWIND_MISSION)).toHaveCount(0);
     const closed = page.locator('section.closed-missions');
-    await expect(closed.getByRole('heading')).toHaveText(['Missions that are no longer open', E2E_MISSION]);
+    await expect(closed.getByRole('heading')).toHaveText(['Missions that are no longer open', NORTHWIND_MISSION]);
     await expect(closed.locator(`a[href="/documents/${documentId}/view"]`).first()).toBeVisible();
     await expect(closed.locator(`${documentLink(documentId)}, form`)).toHaveCount(0);
     await expect(outsideMissions(page).locator(documentLink(documentId))).toHaveCount(0);
@@ -268,6 +264,6 @@ test('the documents of a mission that is no longer open are listed apart, and op
     await page.goto(`/documents/${documentId}/edit`);
     await expect(page).toHaveURL(new RegExp(`/documents/${documentId}/view$`));
   } finally {
-    await importE2eMission(page);
+    await importNorthwindMission(page);
   }
 });

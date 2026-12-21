@@ -29,6 +29,13 @@ export async function insertPortion(page: Page, portion: NewPortion): Promise<vo
   await expect(panel.getByTestId('portion-item')).toHaveCount(before + 1);
 }
 
+// Scrolls a person's panel down to its portions, as they would: the labels
+// offered above fill it, and neither a screenshot nor a video would show the
+// portions.
+export async function scrollToPortions(page: Page): Promise<void> {
+  await pluginPanel(page).getByTestId('portion-item').last().scrollIntoViewIfNeeded();
+}
+
 export interface ShownPortion {
   marking: string;
   text: string | null;
