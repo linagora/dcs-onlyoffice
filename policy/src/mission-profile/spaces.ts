@@ -1,5 +1,5 @@
 import type { ClearanceTerms } from '../directory/clearance.ts';
-import type { Label } from '../labels.ts';
+import { type Label, labelCode } from '../labels.ts';
 import { sameName } from '../spif/lookup.ts';
 import type { SecurityPolicy } from '../spif/model.ts';
 import type { OpenMission } from './registry.ts';
@@ -79,13 +79,17 @@ function labelProblem(policy: SecurityPolicy, mission: OpenMission | null, role:
 // Whether the label choices offer a label for that role in a document of the
 // mission's space, or outside any mission when the mission is null, where they
 // offer no value of the tag set of the national context, the national context
-// itself included.
-export function offeredFor(policy: SecurityPolicy, mission: OpenMission | null, role: LabelRole, label: Label): boolean {
+// itself included, but keep the current label when a document there may hold
+// it.
+export function offeredFor(policy: SecurityPolicy, mission: OpenMission | null, role: LabelRole, label: Label, current: Label | null): boolean {
   if (mission !== null) {
     return spaceProblem(policy, mission, role, label) === null;
   }
   const { nationalContext } = policy;
-  return nationalContext === null || valuesIn(label, nationalContext.tagSet).length === 0;
+  if (nationalContext === null || valuesIn(label, nationalContext.tagSet).length === 0) {
+    return true;
+  }
+  return current !== null && labelCode(policy, label) === labelCode(policy, current) && outsideProblem(policy, role, label) === null;
 }
 
 function spaceProblem(policy: SecurityPolicy, mission: OpenMission, role: LabelRole, label: Label): string | null {

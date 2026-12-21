@@ -343,5 +343,14 @@ describe('mission spaces', () => {
         ['1', '2'].flatMap((classification) => releasableToXfr.map((release) => `DEMO-NATION:${classification}${release}`)),
       );
     });
+
+    it('keep a current label in the national context, which a document outside any mission may hold', async () => {
+      assert.ok((await codesOf(ALICE, '/policies/DEMO-NATION/labels/portion-choices?current=DEMO-NATION%3A2%2F1.1')).includes('DEMO-NATION:2/1.1'));
+      assert.ok((await codesOf(ALICE, '/policies/DEMO-NATION/labels/base-choices?current=DEMO-NATION%3A2%2F1.1')).includes('DEMO-NATION:2/1.1'));
+    });
+
+    it("keep no current label in a mission's context value", async () => {
+      assert.ok(!(await codesOf(ALICE, '/policies/DEMO-NATION/labels/portion-choices?current=DEMO-NATION%3A2%2F1.2')).includes('DEMO-NATION:2/1.2'));
+    });
   });
 });

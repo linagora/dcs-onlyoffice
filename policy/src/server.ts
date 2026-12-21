@@ -383,7 +383,7 @@ export async function buildPolicyServer(options: PolicyServerOptions): Promise<F
     const views = labelViews(
       policy,
       request.query.lang ?? defaultLanguage,
-      (label) => accessDecision(policy, clearance, label) && offeredFor(policy, place.mission, 'portion', label),
+      (label) => accessDecision(policy, clearance, label) && offeredFor(policy, place.mission, 'portion', label, null),
     );
     return views.ok ? views.views : reply.code(422).send({ error: views.error });
   });
@@ -406,7 +406,7 @@ export async function buildPolicyServer(options: PolicyServerOptions): Promise<F
     return labelViews(
       policy,
       language,
-      (label) => (mayLower || !lowers(label)) && (!readableOnly || accessDecision(policy, clearance, label)) && offeredFor(policy, mission, role, label),
+      (label) => (mayLower || !lowers(label)) && (!readableOnly || accessDecision(policy, clearance, label)) && offeredFor(policy, mission, role, label, current),
     );
   };
 
