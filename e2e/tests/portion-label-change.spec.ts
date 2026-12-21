@@ -1,5 +1,6 @@
 import type { Page } from '@playwright/test';
 import { DEMO_ACCOUNTS, signedInPage } from './support/accounts.ts';
+import { ALICE_OUTSIDE_MISSIONS, BOB_OUTSIDE_MISSIONS, markingsOf } from './support/demo-labels.ts';
 import { portalLog, portionJournal } from './support/deployment.ts';
 import { openDocument, openNewDocument } from './support/documents.ts';
 import { pageMarkingTexts, parsedTag } from './support/docx.ts';
@@ -11,7 +12,6 @@ import { documentWithPortion, forceSavedDocx, insertPortion, placeholderLinks, s
 const NON_PROTEGE = 'NON PROTÉGÉ';
 const DIFFUSION_RESTREINTE = 'DIFFUSION RESTREINTE';
 const SPECIAL_FRANCE = 'DIFFUSION RESTREINTE – SPÉCIAL FRANCE';
-const RELEASABLE_TO_NATO = 'DIFFUSION RESTREINTE – DIFFUSION OTAN';
 const WITH_MORE_RESTRICTIVE_PORTIONS = `${DIFFUSION_RESTREINTE} – CONTIENT DES PORTIONS PLUS RESTRICTIVES`;
 // The demo SPIF's codes for these labels, which the journal names.
 const NON_PROTEGE_CODE = 'DEMO-FR:1';
@@ -85,11 +85,14 @@ test('only an administrator cleared for a portion label is offered a lower one, 
   const portion = await documentWithPortion(page, { marking: DIFFUSION_RESTREINTE, text });
   const bob = await signedInPage(browser, DEMO_ACCOUNTS.bob);
   await openDocument(bob, portion.documentId);
-  expect(await startChange(bob)).toEqual([DIFFUSION_RESTREINTE, RELEASABLE_TO_NATO]);
+  // Bob may raise the portion to the labels his clearance allows outside any
+  // mission, all but NON PROTÉGÉ, the first; alice, an administrator, may
+  // lower it too.
+  expect(await startChange(bob)).toEqual(markingsOf(BOB_OUTSIDE_MISSIONS).slice(1));
   await pluginPanel(bob).getByTestId('portion-item').getByRole('button', { name: 'Cancel' }).click();
   await bob.context().close();
 
-  expect(await startChange(page)).toEqual([NON_PROTEGE, DIFFUSION_RESTREINTE, SPECIAL_FRANCE, RELEASABLE_TO_NATO]);
+  expect(await startChange(page)).toEqual(markingsOf(ALICE_OUTSIDE_MISSIONS));
   await saveWithLabel(page, NON_PROTEGE);
 
   await expect(pluginPanel(page).getByTestId('portion-item').getByTestId('portion-marking')).toHaveText(NON_PROTEGE);

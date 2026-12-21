@@ -1,5 +1,5 @@
 import { DEMO_ACCOUNTS, type DemoAccount } from './support/accounts.ts';
-import { markingsAllowedTo, OUTSIDE_MISSIONS_MARKINGS } from './support/demo-labels.ts';
+import { ALICE_OUTSIDE_MISSIONS, BOB_OUTSIDE_MISSIONS, markingsOf, OUTSIDE_MISSIONS } from './support/demo-labels.ts';
 import { openDocument } from './support/documents.ts';
 import { expect, test } from './support/fixtures.ts';
 import { pluginPanel } from './support/plugin.ts';
@@ -9,13 +9,13 @@ import { pluginPanel } from './support/plugin.ts';
 test("the labelling panel offers alice the labels outside any mission that alice's clearance allows", async ({ page }) => {
   await openDocument(page, 'exercise-northwind');
 
-  await expect(pluginPanel(page).getByTestId('label-marking')).toHaveText(markingsAllowedTo(['OTAN', 'FRA'], true));
+  await expect(pluginPanel(page).getByTestId('label-marking')).toHaveText(markingsOf(ALICE_OUTSIDE_MISSIONS));
 });
 
 // An author never writes what they could not read; the base label describes
 // the document's unprotected content, so it keeps every choice.
 const OFFERED: [DemoAccount, string[]][] = [
-  [DEMO_ACCOUNTS.bob, markingsAllowedTo(['OTAN', 'GBR'], false)],
+  [DEMO_ACCOUNTS.bob, markingsOf(BOB_OUTSIDE_MISSIONS)],
   [DEMO_ACCOUNTS.chloe, ['NON PROTÉGÉ']],
 ];
 for (const [account, markings] of OFFERED) {
@@ -27,7 +27,7 @@ for (const [account, markings] of OFFERED) {
 
       const panel = pluginPanel(page);
       await expect(panel.getByTestId('label-marking')).toHaveText(markings);
-      await expect(panel.getByLabel('Base label').locator('option')).toHaveText(OUTSIDE_MISSIONS_MARKINGS);
+      await expect(panel.getByLabel('Base label').locator('option')).toHaveText(markingsOf(OUTSIDE_MISSIONS));
     });
   });
 }

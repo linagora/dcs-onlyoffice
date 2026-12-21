@@ -1,6 +1,6 @@
 import type { Page } from '@playwright/test';
 import { DEMO_ACCOUNTS, signedInPage } from './support/accounts.ts';
-import { OUTSIDE_MISSIONS_MARKINGS } from './support/demo-labels.ts';
+import { markingsOf, OUTSIDE_MISSIONS } from './support/demo-labels.ts';
 import { browserFetch, openDocument, openNewDocument } from './support/documents.ts';
 import { expect, test } from './support/fixtures.ts';
 import { pluginPanel } from './support/plugin.ts';
@@ -68,11 +68,11 @@ test('lowering the base label is offered only to administrators cleared for it',
   await setBaseLabel(page, documentId, DIFFUSION_RESTREINTE, 'DIFFUSION RESTREINTE', null);
   const baseLabelChoices = (reader: Page): Promise<string[]> => pluginPanel(reader).getByLabel('Base label').locator('option').allTextContents();
 
-  await expect.poll(() => baseLabelChoices(page)).toEqual(OUTSIDE_MISSIONS_MARKINGS);
+  await expect.poll(() => baseLabelChoices(page)).toEqual(markingsOf(OUTSIDE_MISSIONS));
 
   // A release to nations does not lower a label released to none.
   const bob = await signedInPage(browser, DEMO_ACCOUNTS.bob);
   await openDocument(bob, documentId);
-  await expect.poll(() => baseLabelChoices(bob)).toEqual(OUTSIDE_MISSIONS_MARKINGS.filter((marking) => marking !== NON_PROTEGE));
+  await expect.poll(() => baseLabelChoices(bob)).toEqual(markingsOf(OUTSIDE_MISSIONS).filter((marking) => marking !== NON_PROTEGE));
   await bob.context().close();
 });
