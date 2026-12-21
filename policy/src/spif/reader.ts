@@ -1,6 +1,8 @@
+import { createHash } from 'node:crypto';
 import { readdir, readFile } from 'node:fs/promises';
 import path from 'node:path';
 import type { Element } from '@xmldom/xmldom';
+import { ancestorNamed, SIGNATURE_NAMESPACE } from '../binding-signature.ts';
 import { childrenNamed, parseXml } from '../xml.ts';
 import { categoryNamed, classificationNamed, sameName, tagSetNamed } from './lookup.ts';
 import { readPolicySettings, settingsFileOf } from './policy-settings.ts';
@@ -8,6 +10,7 @@ import type {
   CategoryGroup,
   CategoryTagSet,
   CategoryType,
+  IssuedSpif,
   MarkingPhrase,
   MarkingQualifier,
   QualifierCode,
@@ -58,11 +61,16 @@ export async function loadPolicies(directory: string): Promise<SecurityPolicy[]>
   }
   const policies: SecurityPolicy[] = [];
   for (const file of files) {
-    const issued = parseSpif(await readFile(path.join(directory, file), 'utf8'), file);
+    const fromSpif = parseSpif(await readFile(path.join(directory, file)), file);
     const settingsFile = settingsFileOf(file);
-    const policy = entries.includes(settingsFile) ? withSettings(issued, await readFile(path.join(directory, settingsFile), 'utf8'), settingsFile) : issued;
+    const policy = entries.includes(settingsFile) ? withSettings(fromSpif, await readFile(path.join(directory, settingsFile), 'utf8'), settingsFile) : fromSpif;
     if (policies.some((existing) => sameName(existing.name, policy.name))) {
       throw new SpifError(`${file}: policy ${policy.name} is already defined by another SPIF`);
+    }
+    // A mission profile designates a policy by its OID.
+    const sameOid = policies.find((existing) => existing.oid === policy.oid);
+    if (sameOid !== undefined) {
+      throw new SpifError(`${file}: policy ${policy.name} has the OID ${policy.oid}, which policy ${sameOid.name} of ${sameOid.sourceFile} has already`);
     }
     policies.push(policy);
   }
@@ -96,8 +104,10 @@ function withSettings(policy: SecurityPolicy, text: string, settingsFile: string
   });
 }
 
-export function parseSpif(xml: string, sourceFile: string): SecurityPolicy {
-  return inFile(sourceFile, () => readPolicy(parseSpifXml(xml), sourceFile));
+// The policy of a SPIF, as its authority issued it, byte for byte.
+export function parseSpif(bytes: Uint8Array, sourceFile: string): SecurityPolicy {
+  const issued: IssuedSpif = { sha256: createHash('sha256').update(bytes).digest('hex'), xml: new TextDecoder().decode(bytes) };
+  return inFile(sourceFile, () => readPolicy(parseSpifXml(issued.xml), sourceFile, issued));
 }
 
 // A read of a file of the folder, whose errors name the file.
@@ -118,7 +128,7 @@ function parseSpifXml(xml: string): Element {
   return parsed.root;
 }
 
-function readPolicy(root: Element, sourceFile: string): SecurityPolicy {
+function readPolicy(root: Element, sourceFile: string, issued: IssuedSpif): SecurityPolicy {
   if (root.namespaceURI !== SPIF_NAMESPACE || root.localName !== 'SPIF') {
     throw new SpifError(`the root element must be SPIF in namespace ${SPIF_NAMESPACE}`);
   }
@@ -138,7 +148,8 @@ function readPolicy(root: Element, sourceFile: string): SecurityPolicy {
   const policy: SecurityPolicy = {
     name: requiredAttribute(policyId, 'name'),
     oid: requiredAttribute(policyId, 'id'),
-    version: root.getAttribute('version') || null,
+    version: root.getAttribute('version') || '1',
+    issued,
     rollupIndicator: readRollupIndicator(root),
     attributeNamespace: readAttributeNamespace(root),
     classifications,
@@ -295,10 +306,13 @@ function attributeNamespaceOf(name: string): string {
   return name.toLowerCase();
 }
 
-// Project extensions sit in the SPIF's `extensions` element.
+// Project extensions sit in the SPIF's `extensions` element, outside any
+// signature there: a signature over the whole SPIF covers all of it but
+// itself.
 function projectExtension(root: Element, localName: string): Element | null {
   const extensions = optionalChild(root, 'extensions');
-  return extensions === null ? null : (Array.from(extensions.getElementsByTagNameNS(EXTENSION_NAMESPACE, localName))[0] ?? null);
+  const found = extensions === null ? [] : Array.from(extensions.getElementsByTagNameNS(EXTENSION_NAMESPACE, localName));
+  return found.find((element) => ancestorNamed(element, SIGNATURE_NAMESPACE, 'Signature') === null) ?? null;
 }
 
 // The rollup indicator, from the SPIF's extensions or the settings beside

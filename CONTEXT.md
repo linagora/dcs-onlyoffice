@@ -204,17 +204,33 @@ _Avoid_: leak, leaked text, duplicate, unencrypted portion
 What an organisation undertakes, nationally or with partners, from a start to an end, with its participants: a value of the context category of the national security policy, whose rules its mission profile gives.
 _Avoid_: operation (for the concept), project, campaign
 
+**Governing policy**:
+The security policy, among those a mission profile designates, of which the mission's context value and release nations are categories and the profile's own label is a label: for a national mission, the national policy.
+_Avoid_: main policy, primary policy
+
+**Context value**:
+The category of the governing policy that is a mission, in the tag set its profile names: a label that holds it marks a document of the mission, and a clearance that holds it gives a person the mission; under one policy, one mission at a time that is not closed holds it.
+_Avoid_: mission tag, mission category
+
 **Mission profile**:
 The signed XML document that holds everything that grounds trust for one mission: the security policies it relies on, by OID, version and digest, the identity issuers whose tokens it accepts, with their claims, its security officers, participants, label syntax, algorithms, key access mode, journal rules, authentication levels and its own label. A version only grows; a closed one ends the mission.
 _Avoid_: mission settings, mission configuration
 
 **Profile in force**:
-The newest version of a mission's profile that the instance holds, once its signatures verify, which applies to the mission; a newest version that no longer verifies leaves the mission with none.
+The newest version of a mission's profile that the instance holds, once its signatures verify and the policies it designates are loaded as it designates them, which applies to the mission; a newest version that no longer verifies, or designates a policy the instance no longer loads as designated, leaves the mission with none.
 _Avoid_: current profile, active profile
 
 **Profile import**:
-An administrator's giving the instance a version of a mission's profile, which it keeps once both signatures verify and the version is newer than the newest it holds for the mission; a document comes in by an upload instead.
+An administrator's giving the instance a version of a mission's profile, which it keeps once both signatures verify, every policy it designates is loaded with the version and digest it designates, the mission's context value and release nations are categories of the governing policy that no other mission, not closed, holds as context value, and the version is newer than the newest it holds for the mission; a document comes in by an upload instead.
 _Avoid_: upload (for a profile), profile deployment
+
+**Open mission**:
+A mission whose profile in force says it is open, at a time within its validity; the policy service gives each person those whose context value their clearance holds.
+_Avoid_: active mission, current mission
+
+**Policy authority**:
+The organisation that issues a security policy's SPIF, and may sign it over its whole; an instance trusts its signature from the anchors of the policy authorities, which its settings give.
+_Avoid_: SPIF owner, policy issuer (for the signer)
 
 **Mission authority**:
 Who signs a mission's profile, first, through PKCS#11.

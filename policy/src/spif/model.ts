@@ -72,12 +72,21 @@ export interface RollupIndicator {
   category: string;
 }
 
+// A SPIF as its authority issued it: the SHA-256 digest of its bytes, in
+// lowercase hexadecimal, by which a mission profile designates it, and its
+// text, which its signature, if it carries one, covers whole.
+export interface IssuedSpif {
+  sha256: string;
+  xml: string;
+}
+
 export interface SecurityPolicy {
   name: string;
   oid: string;
   // The SPIF's version, which a mission profile designates it by with its
-  // OID; null for a SPIF that gives none.
-  version: string | null;
+  // OID: 1 for a SPIF that gives none, as the SPIF schema's default.
+  version: string;
+  issued: IssuedSpif;
   rollupIndicator: RollupIndicator | null;
   // Where OpenTDF keeps the attributes derived from the policy (ADR 0003).
   attributeNamespace: string | null;

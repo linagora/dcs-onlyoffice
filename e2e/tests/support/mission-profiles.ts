@@ -15,14 +15,18 @@ const EXCLUSIVE_C14N = 'http://www.w3.org/2001/10/xml-exc-c14n#';
 const ECDSA_SHA384 = 'http://www.w3.org/2001/04/xmldsig-more#ecdsa-sha384';
 const SHA384 = 'http://www.w3.org/2001/04/xmldsig-more#sha384';
 
+// The mission of the tests, of which each run imports a newer version.
+export const E2E_MISSION = 'e2e-exercise';
+
 // A profile of a mission under DEMO-FR, the stack's policy, which the profile
 // tool assembles, then signed with xmlsec1 by a mission authority and
 // endorsed by an endorsing authority, each certified by the demo authority of
-// its role that init-env.sh generated. DEMO-FR has no category whose values
-// are missions: the profile names one of its categories as the mission's
-// context, which the import does not check against the policy. Its label,
-// DIFFUSION RESTREINTE with SPÉCIAL FRANCE, is one that alice's clearance
-// allows and bob's does not.
+// its role that init-env.sh generated. DEMO-FR has no tag set of missions:
+// the profile takes SPECIAL FRANCE, a category of its restrictive Special
+// Handling, as the mission's context value, which the import checks against
+// the policy, and NATO as its release. Its label, DIFFUSION RESTREINTE with
+// SPÉCIAL FRANCE, is one that alice's clearance allows and bob's does not;
+// alice's clearance holds the context value, bob's does not.
 export async function signedMissionProfile(mission: string, version: number): Promise<string> {
   const directory = await mkdtemp(path.join(tmpdir(), 'mission-profile-'));
   const run = (command: string, args: string[]): void => {
@@ -71,7 +75,7 @@ function settings(mission: string, version: number, demoFrDigest: string): unkno
       version,
       state: 'open',
       validity: { notBefore: '2026-01-01T00:00:00Z', notAfter: '2035-12-31T23:59:59Z' },
-      context: { tagSet: 'Releasable To', value: 'NATO' },
+      context: { tagSet: 'Special Handling', value: 'SPECIAL FRANCE' },
       release: { tagSet: 'Releasable To', nations: ['NATO'] },
     },
     policies: [{ oid: '2.25.166231019600111174217682845337071458325', version: '1', sha256: demoFrDigest, governing: true }],

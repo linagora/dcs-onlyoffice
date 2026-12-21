@@ -708,14 +708,14 @@ export async function buildPolicyServer(options: PolicyServerOptions): Promise<F
 
   // Profiles are kept beside the clearance directory, which decides who may
   // read the profile in force.
-  const missionProfiles = options.missionProfiles === undefined || clearanceDirectory === undefined ? null : new MissionProfiles(options.missionProfiles, now, app.log);
+  const missionProfiles = options.missionProfiles === undefined || clearanceDirectory === undefined ? null : new MissionProfiles(options.missionProfiles, policies, now, app.log);
   if (missionProfiles !== null) {
     await missionProfiles.prepare();
     app.addHook('onClose', async () => {
       await missionProfiles.close();
     });
   }
-  registerMissionProfiles(app, missionProfiles, { administrationSecret: directoryAdministrationSecret ?? null, designatedLabel, callerClearance });
+  registerMissionProfiles(app, missionProfiles, { administrationSecret: directoryAdministrationSecret ?? null, designatedLabel, callerClearances });
 
   app.post<{ Params: PolicyParams; Querystring: LanguageQuery }>(
     '/policies/:policy/document-label',

@@ -171,9 +171,16 @@ describe('policies OpenTDF cannot hold', () => {
     });
   });
 
+  // Another policy, which has an OID of its own: two SPIFs of one OID stop
+  // the service at its start.
   it('refuses two policies that declare the same attribute namespace', async () => {
-    const other = changed(DEMO_SPIF, 'securityPolicyId name="DEMO-FR"', 'securityPolicyId name="DEMO-FR-2"');
-    const otherSettings = { ...DEMO_SETTINGS, policy: { ...DEMO_SETTINGS.policy, name: 'DEMO-FR-2' } };
+    const otherOid = '2.25.166231019600111174217682845337071458326';
+    const other = changed(
+      DEMO_SPIF,
+      'securityPolicyId name="DEMO-FR" id="2.25.166231019600111174217682845337071458325"',
+      `securityPolicyId name="DEMO-FR-2" id="${otherOid}"`,
+    );
+    const otherSettings = { ...DEMO_SETTINGS, policy: { name: 'DEMO-FR-2', oid: otherOid } };
     const server = await policyServer({ spifDirectory: await spifFolder({ spif: DEMO_SPIF, settings: DEMO_SETTINGS }, { spif: other, settings: otherSettings }) });
     try {
       const first = await server.inject({ headers: asClient, method: 'GET', url: '/policies/DEMO-FR/opentdf' });
