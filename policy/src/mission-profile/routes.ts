@@ -5,9 +5,9 @@ import { holdsSecret } from '../bearer.ts';
 import { callerEmail } from '../caller.ts';
 import type { ClearanceTerms } from '../directory/clearance.ts';
 import type { Label } from '../labels.ts';
-import { sameName } from '../spif/lookup.ts';
 import type { SecurityPolicy } from '../spif/model.ts';
-import type { MissionProfiles, OpenMission, ProfileInForce } from './registry.ts';
+import type { MissionProfiles, ProfileInForce } from './registry.ts';
+import { holdsContextValue } from './spaces.ts';
 
 // The routes through which the portal imports mission profiles and shows
 // those in force, which only the portal may call, with the administration
@@ -103,10 +103,6 @@ export function registerMissionProfiles(app: FastifyInstance, profiles: MissionP
     },
     { prefix: '/missions' },
   );
-}
-
-function holdsContextValue(clearance: ClearanceTerms | null, { governing: { terms } }: OpenMission): boolean {
-  return clearance?.categories.some((held) => sameName(held.tagSet, terms.context.tagSet) && sameName(held.name, terms.context.value)) ?? false;
 }
 
 // The hook has checked it already; the types cannot tell.
