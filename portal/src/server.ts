@@ -16,7 +16,7 @@ import type { PortalConfig } from './config.ts';
 import { Journal } from './journal.ts';
 import { registerJournalAdmin } from './journal-admin.ts';
 import { registerMissionAdmin } from './mission-admin.ts';
-import { createDocumentInSpace, missionOpenTo, openMissionsOf } from './mission-spaces.ts';
+import { createDocumentInSpace, missionOpenTo, missionSpacesOf, openMissionsOf } from './mission-spaces.ts';
 import { type CopyPlace, LabelJournal, type PortionState } from './label-journal.ts';
 import { type DocumentDecision, DocumentAccessCheck } from './document-access.ts';
 import { StoredLabels, storedPortionPartOf } from './document-labels.ts';
@@ -175,15 +175,7 @@ export function buildServer(config: PortalConfig): FastifyInstance {
     storedLabels.retain(new Set(documents.map((document) => document.id)));
     const [decisions, spaces] = await Promise.all([
       documentAccess.decide(session.user, documents),
-      missions === null
-        ? null
-        : Promise.all(
-            missions.map(async (mission) => ({
-              id: mission.id,
-              name: mission.name,
-              uploadLabels: await labelsForUpload(policyService, session.user, request.log, null, mission),
-            })),
-          ),
+      missionSpacesOf(missions, async (mission) => labelsForUpload(policyService, session.user, request.log, null, mission)),
     ]);
     const listed = documents.map((document, index) => ({ document, decision: decisions[index] ?? { open: false, reason: 'unavailable' } as const }));
     return reply
@@ -232,10 +224,11 @@ export function buildServer(config: PortalConfig): FastifyInstance {
       return reply.redirect(`/documents/${document.id}/edit`, 303);
     }
     const { user } = requireSession(request);
-    const mission = await missionOpenTo(policyService, user, request.log, missionId);
-    if (mission === undefined) {
+    const open = await missionOpenTo(policyService, user, request.log, missionId);
+    if (!open.ok) {
       return sendMessagePage(reply, 503, 'Document not created', 'The policy service cannot tell which missions are open to you. Try again later.');
     }
+    const { mission } = open;
     if (mission === null) {
       return sendMessagePage(reply, 403, 'Document not created', `The mission ${missionId} is not open to you.`);
     }
@@ -280,8 +273,8 @@ export function buildServer(config: PortalConfig): FastifyInstance {
     // without an editing session (ADR 0022), as when the policy service
     // cannot tell.
     if (mode === 'edit' && document.mission !== null) {
-      const mission = await missionOpenTo(policyService, user, request.log, document.mission);
-      if (mission === null || mission === undefined) {
+      const open = await missionOpenTo(policyService, user, request.log, document.mission);
+      if (!open.ok || open.mission === null) {
         return reply.redirect(`/documents/${document.id}/view${request.query.lang === undefined ? '' : `?lang=${encodeURIComponent(language)}`}`, 303);
       }
     }

@@ -3,6 +3,7 @@ import type { UserIdentity } from './auth/sessions.ts';
 import type { BindingSignatures } from './binding-signature.ts';
 import { fileNameOf, newDocumentId, readTemplate, type StoredDocument, storeNewDocument } from './documents.ts';
 import type { LabelJournal } from './label-journal.ts';
+import type { MissionSpace, UploadLabel } from './pages.ts';
 import type { PolicyService } from './policy-service.ts';
 
 // A mission's space (ADR 0022): each open mission whose context value a
@@ -53,11 +54,48 @@ function openMissionOf(value: unknown): OpenMission | null {
   return typeof id === 'string' && typeof name === 'string' && typeof policy === 'string' ? { id, name, policy } : null;
 }
 
-// The open mission of that identifier among a person's; null when it is not
-// open to them, and undefined when the policy service cannot tell.
-export async function missionOpenTo(policyService: PolicyService, user: UserIdentity, log: FastifyBaseLogger, id: string): Promise<OpenMission | null | undefined> {
+// The open mission of that identifier among a person's, null when it is not
+// open to them; not ok when the policy service cannot tell.
+export async function missionOpenTo(
+  policyService: PolicyService,
+  user: UserIdentity,
+  log: FastifyBaseLogger,
+  id: string,
+): Promise<{ ok: true; mission: OpenMission | null } | { ok: false }> {
   const missions = await openMissionsOf(policyService, user, log);
-  return missions === null ? undefined : (missions.find((mission) => mission.id === id) ?? null);
+  return missions === null ? { ok: false } : { ok: true, mission: missions.find((mission) => mission.id === id) ?? null };
+}
+
+// The spaces of a person's open missions, each with the labels its upload
+// form offers; null when the policy service cannot tell which missions are
+// open to them.
+export async function missionSpacesOf(
+  missions: readonly OpenMission[] | null,
+  uploadLabelsOf: (mission: OpenMission) => Promise<UploadLabel[] | null>,
+): Promise<MissionSpace[] | null> {
+  return missions === null
+    ? null
+    : await Promise.all(missions.map(async (mission) => ({ id: mission.id, name: mission.name, uploadLabels: await uploadLabelsOf(mission) })));
+}
+
+// The codes of the base labels that a mission's space offers the person, the
+// least restrictive first.
+export async function spaceBaseCodesOf(policyService: PolicyService, mission: OpenMission, user: UserIdentity): Promise<string[]> {
+  const labels = await policyService.json(`/policies/${encodeURIComponent(mission.policy)}/labels/base-choices?mission=${encodeURIComponent(mission.id)}`, {
+    user,
+    timeoutMs: CHOICES_TIMEOUT_MS,
+  });
+  if (!Array.isArray(labels)) {
+    throw new Error('Unexpected label list');
+  }
+  // SAFETY: Array.isArray found an array; its elements are read as unknown.
+  return (labels as unknown[]).map((label) => {
+    const code: unknown = typeof label === 'object' && label !== null && 'code' in label ? label.code : null;
+    if (typeof code !== 'string') {
+      throw new Error('Unexpected label');
+    }
+    return code;
+  });
 }
 
 export interface SpaceCreation {
@@ -117,16 +155,11 @@ export async function createDocumentInSpace(
 // restrictive; null when the policy service cannot tell, or offers none.
 async function leastRestrictiveBaseOf(policyService: PolicyService, mission: OpenMission, user: UserIdentity, log: FastifyBaseLogger): Promise<string | null> {
   try {
-    const labels = await policyService.json(`/policies/${encodeURIComponent(mission.policy)}/labels/base-choices?mission=${encodeURIComponent(mission.id)}`, {
-      user,
-      timeoutMs: CHOICES_TIMEOUT_MS,
-    });
-    const first: unknown = Array.isArray(labels) ? labels[0] : null;
-    const code: unknown = typeof first === 'object' && first !== null && 'code' in first ? first.code : null;
-    if (typeof code !== 'string') {
+    const [first] = await spaceBaseCodesOf(policyService, mission, user);
+    if (first === undefined) {
       throw new Error('The space offers no base label');
     }
-    return code;
+    return first;
   } catch (error: unknown) {
     log.error({ err: error, mission: mission.id }, 'The base labels of a mission space could not be read');
     return null;

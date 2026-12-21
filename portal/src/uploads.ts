@@ -6,7 +6,7 @@ import type { BindingSignatures } from './binding-signature.ts';
 import { markingOfLabel } from './document-access.ts';
 import { FORMAT_NAMES, nameInFormat, newDocumentId, splitFileName, storeNewDocument } from './documents.ts';
 import { isLowering, type LabelJournal } from './label-journal.ts';
-import { missionOpenTo, type OpenMission } from './mission-spaces.ts';
+import { missionOpenTo, type OpenMission, spaceBaseCodesOf } from './mission-spaces.ts';
 import { renderMessagePage, type UploadLabel } from './pages.ts';
 import type { PolicyService } from './policy-service.ts';
 
@@ -73,16 +73,20 @@ export function registerUploads(app: FastifyInstance, options: UploadOptions): v
         return refuse(reply, 400, `Choose a ${FORMAT_NAMES} file.`);
       }
       // Into a mission's space, which must be open to the person.
-      const mission = missionId === null ? null : await missionOpenTo(options.policyService, user, request.log, missionId);
-      if (mission === undefined) {
-        return refuse(reply, 503, 'The policy service cannot tell which missions are open to you. Try again later.');
-      }
-      if (missionId !== null && mission === null) {
-        return refuse(reply, 403, `The mission ${missionId} is not open to you.`);
+      let mission: OpenMission | null = null;
+      if (missionId !== null) {
+        const open = await missionOpenTo(options.policyService, user, request.log, missionId);
+        if (!open.ok) {
+          return refuse(reply, 503, 'The policy service cannot tell which missions are open to you. Try again later.');
+        }
+        if (open.mission === null) {
+          return refuse(reply, 403, `The mission ${missionId} is not open to you.`);
+        }
+        mission = open.mission;
       }
       // The name only says how to send the file: its main part decides.
       const namedFormat = splitFileName(upload.fileName).format ?? 'docx';
-      const reading = await options.signatures.readUpload(upload.content, namedFormat, mission?.id ?? null);
+      const reading = await options.signatures.readUpload(upload.content, namedFormat, missionId);
       if (!reading.ok) {
         return refuse(reply, reading.status, reading.message);
       }
@@ -120,16 +124,16 @@ export function registerUploads(app: FastifyInstance, options: UploadOptions): v
       // The document is named after the file, with its format's extension.
       const name = nameInFormat(upload.fileName, prepared.value.format);
       const documentId = newDocumentId(name);
-      const signed = await options.signatures.signedUpload(prepared.value, documentId, mission?.id ?? null);
+      const signed = await options.signatures.signedUpload(prepared.value, documentId, missionId);
       if (signed === null) {
         return refuse(reply, 503, 'The policy service could not sign the document. Try again later.');
       }
       if ('refused' in signed) {
         return refuse(reply, 422, `${signed.refused}.`);
       }
-      await storeNewDocument(options.documentsDirectory, documentId, signed.content, prepared.value.format, name, signed.signatureValue, mission?.id ?? null);
+      await storeNewDocument(options.documentsDirectory, documentId, signed.content, prepared.value.format, name, signed.signatureValue, missionId);
       options.labelJournal.recordUpload(
-        { documentId, base: kept, read: carried, signature: reading.value.signature, mission: mission?.id ?? null },
+        { documentId, base: kept, read: carried, signature: reading.value.signature, mission: missionId },
         lowering,
         user,
         sealedCopyLabel,
@@ -158,20 +162,20 @@ export async function labelsForUpload(
 ): Promise<UploadLabel[] | null> {
   try {
     const name = mission?.policy ?? (await firstPolicyName(policyService));
-    const policy = `/policies/${encodeURIComponent(name)}`;
-    const place = mission === null ? [] : [`mission=${encodeURIComponent(mission.id)}`];
+    const policyPath = `/policies/${encodeURIComponent(name)}`;
+    const missionQuery = mission === null ? [] : [`mission=${encodeURIComponent(mission.id)}`];
     const route = carried === null ? 'labels/allowed' : 'labels/portion-choices';
-    const query = [...(carried === null ? [] : [`current=${encodeURIComponent(carried)}`]), ...place];
+    const query = [...(carried === null ? [] : [`current=${encodeURIComponent(carried)}`]), ...missionQuery];
     const search = query.length === 0 ? '' : `?${query.join('&')}`;
-    const labels = uploadLabelsOf(await policyService.json(`${policy}/${route}${search}`, { user, timeoutMs: POLICY_TIMEOUT_MS }));
+    const labels = uploadLabelsOf(await policyService.json(`${policyPath}/${route}${search}`, { user, timeoutMs: POLICY_TIMEOUT_MS }));
     if (mission === null) {
       return labels;
     }
     // A portion of a space may take the national context, but a base label
     // holds the mission's context value (ADR 0022): of those labels, the
     // space keeps the base labels it offers.
-    const bases = uploadLabelsOf(await policyService.json(`${policy}/labels/base-choices?${place.join('&')}`, { user, timeoutMs: POLICY_TIMEOUT_MS }));
-    return labels.filter((label) => bases.some((base) => base.code === label.code));
+    const bases = await spaceBaseCodesOf(policyService, mission, user);
+    return labels.filter((label) => bases.includes(label.code));
   } catch (error: unknown) {
     log.error({ err: error }, 'The labels allowed for an upload could not be read');
     return null;

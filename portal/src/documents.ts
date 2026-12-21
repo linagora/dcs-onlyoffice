@@ -118,9 +118,14 @@ export async function listTemplates(directory: string): Promise<DocumentTemplate
   return (await listDocumentFiles(directory)).map(({ id, format }) => ({ id, format, fileName: fileNameOf(id, format) }));
 }
 
+// The format of a template; null for an unknown template.
+async function templateFormatOf(directory: string, templateId: string): Promise<DocumentFormat | null> {
+  return DOCUMENT_ID_PATTERN.test(templateId) ? await formatOf(directory, templateId) : null;
+}
+
 // The file of a template, and its format; null for an unknown template.
 export async function readTemplate(directory: string, templateId: string): Promise<{ format: DocumentFormat; content: Uint8Array } | null> {
-  const format = DOCUMENT_ID_PATTERN.test(templateId) ? await formatOf(directory, templateId) : null;
+  const format = await templateFormatOf(directory, templateId);
   return format === null ? null : { format, content: new Uint8Array(await readFile(documentPath(directory, templateId, format))) };
 }
 
@@ -129,7 +134,7 @@ export async function createDocumentFromTemplate(
   templatesDirectory: string,
   templateId: string,
 ): Promise<StoredDocument | null> {
-  const format = DOCUMENT_ID_PATTERN.test(templateId) ? await formatOf(templatesDirectory, templateId) : null;
+  const format = await templateFormatOf(templatesDirectory, templateId);
   if (format === null) {
     return null;
   }
