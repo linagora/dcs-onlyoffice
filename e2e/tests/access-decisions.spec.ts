@@ -1,5 +1,6 @@
 import type { Page } from '@playwright/test';
 import { DEMO_ACCOUNTS, type DemoAccount, signInEach } from './support/accounts.ts';
+import { ALICE_OUTSIDE_MISSIONS, BOB_OUTSIDE_MISSIONS, codesOf } from './support/demo-labels.ts';
 import { expect, test } from './support/fixtures.ts';
 import { arrayField, field } from './support/json.ts';
 import { callPlatform, requestAccessToken } from './support/opentdf.ts';
@@ -18,28 +19,58 @@ interface Clearance {
 const CLEARANCES: { account: DemoAccount; clearance: Clearance | null }[] = [
   {
     account: DEMO_ACCOUNTS.alice,
-    clearance: { classification: 'DIFFUSION RESTREINTE', categories: ['Special Handling:SPECIAL FRANCE', 'Releasable To:NATO'] },
+    clearance: {
+      classification: 'DIFFUSION RESTREINTE',
+      categories: ['Special Handling:SPECIAL FRANCE', 'Context:NATIONAL', 'Context:NORTHWIND 26', 'Releasable To:NATO', 'Releasable To:FRA'],
+    },
   },
-  { account: DEMO_ACCOUNTS.bob, clearance: { classification: 'DIFFUSION RESTREINTE', categories: ['Releasable To:NATO'] } },
+  {
+    account: DEMO_ACCOUNTS.bob,
+    clearance: { classification: 'DIFFUSION RESTREINTE', categories: ['Context:NORTHWIND 26', 'Releasable To:NATO', 'Releasable To:GBR'] },
+  },
   { account: DEMO_ACCOUNTS.chloe, clearance: { classification: 'NON PROTEGE', categories: [] } },
   { account: DEMO_ACCOUNTS.dan, clearance: null },
   { account: DEMO_ACCOUNTS.erin, clearance: null },
 ];
 
 // The rollup indicator, which document labels carry: the informative category
-// MORE RESTRICTIVE PORTIONS (lacv 1) of the tag set Composition (arc 3).
+// MORE RESTRICTIVE PORTIONS (lacv 1) of the tag set Composition (arc 3), last
+// in the SPIF's order.
 const ROLLUP_INDICATOR = '/3.1';
 
-// The labels of the demo policy each account may read, by code: NON PROTÉGÉ,
-// DIFFUSION RESTREINTE, the same with SPÉCIAL FRANCE, and released to NATO,
-// each also with the rollup indicator, which grants and refuses nothing.
-const READABLE: Record<string, string[]> = {
-  alice: ['DEMO-FR:1', 'DEMO-FR:1/3.1', 'DEMO-FR:2', 'DEMO-FR:2/1.1', 'DEMO-FR:2/1.1/3.1', 'DEMO-FR:2/2.1', 'DEMO-FR:2/2.1/3.1', 'DEMO-FR:2/3.1'],
-  bob: ['DEMO-FR:1', 'DEMO-FR:1/3.1', 'DEMO-FR:2', 'DEMO-FR:2/2.1', 'DEMO-FR:2/2.1/3.1', 'DEMO-FR:2/3.1'],
-  chloe: ['DEMO-FR:1', 'DEMO-FR:1/3.1'],
+// With the rollup indicator too, which grants and refuses nothing.
+function withRollup(codes: string[]): string[] {
+  return [...codes, ...codes.map((code) => `${code}${ROLLUP_INDICATOR}`)].sort();
+}
+
+// The labels outside any mission's space, which hold no value of Context
+// (arc 4), that each account may read, by code.
+const READABLE_OUTSIDE_MISSIONS: Record<string, string[]> = {
+  alice: withRollup(codesOf(ALICE_OUTSIDE_MISSIONS)),
+  bob: withRollup(codesOf(BOB_OUTSIDE_MISSIONS)),
+  chloe: withRollup(['DEMO-FR:1']),
   dan: [],
   erin: [],
 };
+
+// Labels in a Context value: NORTHWIND 26 alone at NON PROTÉGÉ, NATIONAL,
+// NORTHWIND 26 or SOUTHERN CROSS 27 at DIFFUSION RESTREINTE, NATIONAL with
+// SPÉCIAL FRANCE, and NORTHWIND 26 released to GBR, or to FRA and GBR.
+const IN_CONTEXT = ['DEMO-FR:1/4.2', 'DEMO-FR:2/4.1', 'DEMO-FR:2/4.2', 'DEMO-FR:2/4.3', 'DEMO-FR:2/1.1/4.1', 'DEMO-FR:2/4.2/2.3', 'DEMO-FR:2/4.2/2.2+3'];
+// Those each account may read: a value of Context and one of Releasable To
+// that the label holds is enough, as for any permissive tag set.
+const READABLE_IN_CONTEXT: Record<string, string[]> = {
+  alice: ['DEMO-FR:1/4.2', 'DEMO-FR:2/1.1/4.1', 'DEMO-FR:2/4.1', 'DEMO-FR:2/4.2', 'DEMO-FR:2/4.2/2.2+3'],
+  bob: ['DEMO-FR:1/4.2', 'DEMO-FR:2/4.2', 'DEMO-FR:2/4.2/2.2+3', 'DEMO-FR:2/4.2/2.3'],
+  chloe: [],
+  dan: [],
+  erin: [],
+};
+
+// Of each account's readable codes, those that `keep` keeps.
+function keptOf(readable: Record<string, string[]>, keep: (code: string) => boolean): Record<string, string[]> {
+  return Object.fromEntries(Object.entries(readable).map(([login, codes]) => [login, codes.filter(keep)]));
+}
 
 // Calls the policy service through the portal's relay, as the plugin does.
 async function callPolicy(page: Page, path: string, body: unknown = null): Promise<unknown> {
@@ -113,5 +144,6 @@ test("OpenTDF's decision is the security policy's access decision for every acco
   }
 
   expect(opentdf).toEqual(policy);
-  expect(policy).toEqual(READABLE);
+  expect(keptOf(policy, (code) => !/\/4\./.test(code))).toEqual(READABLE_OUTSIDE_MISSIONS);
+  expect(keptOf(policy, (code) => IN_CONTEXT.includes(code))).toEqual(READABLE_IN_CONTEXT);
 });
