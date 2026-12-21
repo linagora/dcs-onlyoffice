@@ -2,7 +2,7 @@ import type { Page } from '@playwright/test';
 import { DEMO_ACCOUNTS, signedInPage } from './support/accounts.ts';
 import { expect, test } from './support/fixtures.ts';
 import { journalFields, journalRow } from './support/journal.ts';
-import { E2E_MISSION, E2E_MISSION_NAME, MISSION_CONTEXT, MISSION_RELEASE, signedMissionProfile } from './support/mission-profiles.ts';
+import { MISSION_CONTEXT, MISSION_RELEASE, newerProfileVersion, NORTHWIND_MISSION, NORTHWIND_MISSION_NAME, signedMissionProfile } from './support/mission-profiles.ts';
 
 // The open missions that the policy service gives a person, through the
 // policy relay, as the panel and the portal read them.
@@ -21,10 +21,10 @@ async function openMissions(page: Page): Promise<unknown[]> {
 test('an administrator imports a mission profile, sees it in force, an import of the same version is refused, and the mission is open to whom its context value is granted', async ({ page, browser }) => {
   // The stack keeps every profile from one run to the next, and a mission
   // keeps its context value until it is closed: each run imports a newer
-  // version of the one mission.
-  const mission = E2E_MISSION;
-  const version = Math.floor(Date.now() / 1000);
-  const profile = await signedMissionProfile(mission, version);
+  // version of the one mission, which the demo's replay imports too.
+  const mission = NORTHWIND_MISSION;
+  const version = newerProfileVersion();
+  const profile = await signedMissionProfile(version);
 
   await page.goto('/');
   await page.getByRole('link', { name: 'Missions' }).click();
@@ -33,8 +33,8 @@ test('an administrator imports a mission profile, sees it in force, an import of
 
   await expect(page.getByRole('status')).toHaveText(`Version ${version} of the profile of mission ${mission} imported.`);
   const inForce = page.getByRole('region', { name: `Mission ${mission}` });
-  await expect(inForce.getByRole('heading')).toHaveText(`${E2E_MISSION_NAME} (${mission}), version ${version}, open`);
-  await expect(inForce).toContainText('Signed by CN=Fictional e2e mission authority, endorsed by CN=Fictional e2e endorsing authority.');
+  await expect(inForce.getByRole('heading')).toHaveText(`${NORTHWIND_MISSION_NAME} (${mission}), version ${version}, open`);
+  await expect(inForce).toContainText('Signed by CN=Fictional mission authority, endorsed by CN=Fictional endorsing authority.');
   await expect(inForce.getByRole('row', { name: 'LabelSyntax xml' })).toBeVisible();
 
   await page.getByLabel('Mission profile', { exact: true }).setInputFiles(profile);
@@ -49,13 +49,13 @@ test('an administrator imports a mission profile, sees it in force, an import of
       expect.objectContaining({
         mission,
         version: String(version),
-        signers: { 'mission authority': 'CN=Fictional e2e mission authority', 'endorsing authority': 'CN=Fictional e2e endorsing authority' },
+        signers: { 'mission authority': 'CN=Fictional mission authority', 'endorsing authority': 'CN=Fictional endorsing authority' },
       }),
       expect.objectContaining({ mission, version: String(version), reason: notNewer }),
     ]),
   );
 
-  expect(await openMissions(page)).toContainEqual({ id: mission, name: E2E_MISSION_NAME, policy: 'DEMO-FR', context: MISSION_CONTEXT, release: MISSION_RELEASE });
+  expect(await openMissions(page)).toContainEqual({ id: mission, name: NORTHWIND_MISSION_NAME, policy: 'DEMO-FR', context: MISSION_CONTEXT, release: MISSION_RELEASE });
   const chloe = await signedInPage(browser, DEMO_ACCOUNTS.chloe);
   expect(await openMissions(chloe)).not.toContainEqual(expect.objectContaining({ id: mission }));
   await chloe.context().close();

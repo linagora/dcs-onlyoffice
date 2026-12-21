@@ -25,6 +25,11 @@ export function placeSection(page: Page, mission: string | null): Locator {
   return mission === null ? outsideMissions(page) : missionSpace(page, mission);
 }
 
+// The link to a stored document's editor, on the home page.
+export function documentLink(documentId: string): string {
+  return `a[href="/documents/${documentId}/edit"]`;
+}
+
 // Creates a fresh document from a portal template so that each test works on
 // its own copy, then waits until the editor is ready: outside any mission, or
 // in the space of the mission given.
