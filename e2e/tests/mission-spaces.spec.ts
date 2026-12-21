@@ -2,7 +2,7 @@ import { readFile } from 'node:fs/promises';
 import type { Page } from '@playwright/test';
 import { DEMO_ACCOUNTS, signedInPage } from './support/accounts.ts';
 import { documentLogEntries } from './support/deployment.ts';
-import { browserFetch, missionSpace, openDocument, openNewDocument, outsideMissions } from './support/documents.ts';
+import { browserFetch, missionSpace, openDocument, openedDocumentId, openNewDocument, outsideMissions } from './support/documents.ts';
 import { BINDING_NAMESPACE, DOCX_TYPE } from './support/docx.ts';
 import { expect, test } from './support/fixtures.ts';
 import { journalFields, journalRow } from './support/journal.ts';
@@ -197,8 +197,14 @@ test("an upload into a mission's space keeps to the mission's context, and one o
   await expect(pluginPanel(page).getByLabel('Base label')).toHaveValue(CODES.national);
 
   const unlabelled = { name: 'Fictional unlabelled report.docx', mimeType: DOCX_TYPE, buffer: await readFile(TEMPLATE) };
+  const since = new Date();
   expect(await upload(page, unlabelled, { marking: MISSION }, E2E_MISSION)).toBe(303);
+  const documentId = await openedDocumentId(page);
   await expect(pluginPanel(page).getByLabel('Base label')).toHaveValue(CODES.mission);
+  // The journal names the mission whose space the file went into.
+  await expect
+    .poll(() => documentLogEntries(since, 'Document uploaded', documentId))
+    .toEqual([expect.objectContaining({ base: CODES.mission, mission: E2E_MISSION, user: 'alice' })]);
 });
 
 test("a save whose base label leaves the mission's context is refused and journaled, and the stored file keeps its label", async ({ page }) => {
