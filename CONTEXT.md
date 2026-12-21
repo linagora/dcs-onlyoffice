@@ -11,7 +11,7 @@ The machine-readable rules of one organisation: classifications, categories, mar
 _Avoid_: SPIF (for the concept), policy file
 
 **Policy settings**:
-What the deployment gives beside a security policy that it loads as issued: the policy's name and OID, its attribute namespace and its rollup indicator.
+What the deployment gives beside a security policy that it loads as issued: the policy's name and OID, its attribute namespace, its rollup indicator and its national context.
 _Avoid_: SPIF settings, policy configuration
 
 **Attribute namespace**:
@@ -21,6 +21,10 @@ _Avoid_: attribute domain, OpenTDF namespace (for the concept)
 **Rollup indicator**:
 The informative category of a security policy that the clear-parts rule adds to a document label when a portion is more restrictive than the base label.
 _Avoid_: rollup marker, more-restrictive flag
+
+**National context**:
+The category of the tag set of the missions' context values, named in the policy settings, that a portion of a mission space may hold in place of the mission's context value, so that only nationals read it; outside any mission space, no label holds another value of that tag set.
+_Avoid_: national mission, national caveat (for the category)
 
 **Label**:
 An ADatP-4774 confidentiality label: one security policy, one classification and a set of categories.
@@ -227,6 +231,10 @@ _Avoid_: upload (for a profile), profile deployment
 **Open mission**:
 A mission whose profile in force says it is open, at a time within its validity; the policy service gives each person those whose context value their clearance holds.
 _Avoid_: active mission, current mission
+
+**Mission space**:
+The part of the portal where the documents of an open mission lie, for each person whose clearance holds its context value: a document created or uploaded there belongs to the mission, its base label holds the mission's context value, its portions that value or the national context, and none of its labels releases to a nation the profile does not list. Once the mission is no longer open, its documents are listed apart and open to be read only.
+_Avoid_: mission folder, mission workspace
 
 **Policy authority**:
 The organisation that issues a security policy's SPIF, and may sign it over its whole; an instance trusts its signature from the anchors of the policy authorities, which its settings give.
