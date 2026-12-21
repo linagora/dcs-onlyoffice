@@ -28,11 +28,7 @@ export function renderMarking(policy: SecurityPolicy, label: Label, language: st
   }
   for (const labelCategory of label.categories) {
     const tagSet = requireTagSet(policy, labelCategory.tagSet);
-    const values = labelCategory.values
-      .map((value) => requireCategory(tagSet, value))
-      .filter((category) => !hasCode(category.markings, 'noMarkingDisplay'))
-      .map((category) => phraseFor(category.markings, category.name, language))
-      .filter((phrase) => phrase !== '');
+    const values = labelCategory.values.map((value) => shownPhrase(requireCategory(tagSet, value), language)).filter((phrase) => phrase !== '');
     if (values.length > 0) {
       const prefix = qualifierFor(tagSet.qualifiers, 'prefix', language) ?? '';
       const separator = qualifierFor(tagSet.qualifiers, 'separator', language) ?? '/';
@@ -54,13 +50,25 @@ export function classificationMarkingText(classification: SecurityClassification
 // prefix and suffix, for a choice offered to an administrator; the tag set and
 // category names stand in for a phrase the marking leaves out.
 export function categoryMarkingText(tagSet: CategoryTagSet, category: TagCategory, language: string): string {
-  const phrase = hasCode(category.markings, 'noMarkingDisplay') ? '' : phraseFor(category.markings, category.name, language);
+  const phrase = shownPhrase(category, language);
   if (phrase === '') {
     return `${tagSet.name}: ${category.name}`;
   }
   const prefix = qualifierFor(tagSet.qualifiers, 'prefix', language) ?? '';
   const suffix = qualifierFor(tagSet.qualifiers, 'suffix', language) ?? '';
   return `${prefix}${phrase}${suffix}`;
+}
+
+// How a marking words a category, without its tag set's prefix and suffix, for
+// a choice offered under the tag set's name; the category's name stands in for
+// a phrase the marking leaves out.
+export function categoryPhrase(category: TagCategory, language: string): string {
+  return shownPhrase(category, language) || category.name;
+}
+
+// What a marking shows of a category, empty when it shows nothing of it.
+function shownPhrase(category: TagCategory, language: string): string {
+  return hasCode(category.markings, 'noMarkingDisplay') ? '' : phraseFor(category.markings, category.name, language);
 }
 
 // A phrase in the requested language wins, then a language-neutral phrase, then

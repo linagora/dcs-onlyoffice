@@ -1,7 +1,8 @@
 import type { ClearanceTerms } from './directory/clearance.ts';
+import { type LabelBounds, NO_BOUNDS, type Requirement } from './label-rules.ts';
 import type { Label } from './labels.ts';
 import { classificationNamed, sameName } from './spif/lookup.ts';
-import type { SecurityPolicy } from './spif/model.ts';
+import type { SecurityPolicy, TagCategory } from './spif/model.ts';
 
 // The SPIF access control decision, as spiffing implements it: a clearance
 // holds every classification up to its highest one, and must hold each
@@ -28,4 +29,29 @@ export function accessDecision(policy: SecurityPolicy, clearance: ClearanceTerms
         return true;
     }
   });
+}
+
+// The same decision as the bounds of the labels a clearance allows, for a
+// label chosen step by step: a permissive value it does not hold needs one it
+// holds beside it.
+export function clearanceBounds(policy: SecurityPolicy, clearance: ClearanceTerms | null): LabelBounds {
+  const highest = clearance === null ? null : classificationNamed(policy, clearance.classification);
+  if (clearance === null || highest === null) {
+    return { ...NO_BOUNDS, highest: -Infinity };
+  }
+  const barred = new Set<TagCategory>();
+  const requirementsBeside = new Map<TagCategory, Requirement[]>();
+  for (const tagSet of policy.tagSets.filter(({ type }) => type !== 'INFORMATIVE')) {
+    const held = new Set(
+      tagSet.categories.filter((category) => clearance.categories.some((one) => sameName(one.tagSet, tagSet.name) && sameName(one.name, category.name))),
+    );
+    for (const category of tagSet.categories.filter((candidate) => !held.has(candidate))) {
+      if (tagSet.type === 'RESTRICTIVE' || held.size === 0) {
+        barred.add(category);
+      } else {
+        requirementsBeside.set(category, [{ rule: 'clearance', by: null, among: held, least: 1, most: Infinity }]);
+      }
+    }
+  }
+  return { ...NO_BOUNDS, highest: highest.hierarchy, barred, requirementsBeside };
 }

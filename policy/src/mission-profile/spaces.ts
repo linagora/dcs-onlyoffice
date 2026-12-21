@@ -1,7 +1,8 @@
 import type { ClearanceTerms } from '../directory/clearance.ts';
+import { type LabelBounds, NO_BOUNDS } from '../label-rules.ts';
 import { type Label, labelCode, valuesIn } from '../labels.ts';
 import { sameName } from '../spif/lookup.ts';
-import type { SecurityPolicy } from '../spif/model.ts';
+import type { CategoryTagSet, SecurityPolicy, TagCategory } from '../spif/model.ts';
 import type { OpenMission } from './registry.ts';
 
 // A mission's space (ADR 0022). A document belongs to an open mission through
@@ -90,6 +91,35 @@ export function offeredFor(policy: SecurityPolicy, mission: OpenMission | null, 
     return true;
   }
   return current !== null && labelCode(policy, label) === labelCode(policy, current) && outsideProblem(policy, role, label) === null;
+}
+
+// The same choices as bounds, for a label chosen step by step; the current
+// label, which a document outside any mission may keep, is left aside. The
+// policy governs the mission when there is one.
+export function placeBounds(policy: SecurityPolicy, mission: OpenMission | null, role: LabelRole): LabelBounds {
+  const { nationalContext } = policy;
+  const holdsNationalContext = (tagSet: CategoryTagSet): boolean => nationalContext !== null && sameName(tagSet.name, nationalContext.tagSet);
+  if (mission === null) {
+    return { ...NO_BOUNDS, barred: new Set(policy.tagSets.filter(holdsNationalContext).flatMap((tagSet) => tagSet.categories)) };
+  }
+  const { context, release } = mission.governing.terms;
+  const among = new Set<TagCategory>();
+  const barred = new Set<TagCategory>();
+  for (const tagSet of policy.tagSets) {
+    const holdsMissionValue = sameName(tagSet.name, context.tagSet);
+    const holdsContext = holdsMissionValue || holdsNationalContext(tagSet);
+    const isRelease = sameName(tagSet.name, release.tagSet);
+    for (const category of tagSet.categories) {
+      const isMissionValue = holdsMissionValue && sameName(category.name, context.value);
+      const isNational = role === 'portion' && holdsNationalContext(tagSet) && nationalContext !== null && sameName(category.name, nationalContext.category);
+      if (isMissionValue || isNational) {
+        among.add(category);
+      } else if (holdsContext || (isRelease && !release.nations.some((listed) => sameName(listed, category.name)))) {
+        barred.add(category);
+      }
+    }
+  }
+  return { ...NO_BOUNDS, barred, requirements: [{ rule: 'mission', by: null, among, least: 1, most: 1 }] };
 }
 
 function spaceProblem(policy: SecurityPolicy, mission: OpenMission, role: LabelRole, label: Label): string | null {

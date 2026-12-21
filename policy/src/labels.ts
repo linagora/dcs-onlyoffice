@@ -31,7 +31,7 @@ export type LabelValidation = { valid: true; label: Label } | { valid: false; er
 
 export type LabelEnumeration = { ok: true; labels: Label[] } | { ok: false; error: string };
 
-interface SelectedCategory {
+export interface SelectedCategory {
   tagSet: CategoryTagSet;
   category: TagCategory;
 }
@@ -41,9 +41,27 @@ interface SelectedCategory {
 const MAX_ENUMERATED_CATEGORIES = 12;
 
 export function validateLabel(policy: SecurityPolicy, request: LabelRequest): LabelValidation {
+  const { classification, selected, errors } = namedParts(policy, request);
+  if (classification === null || errors.length > 0) {
+    return { valid: false, errors };
+  }
+  const violations = ruleViolations(policy, classification, selected);
+  if (violations.length > 0) {
+    return { valid: false, errors: violations };
+  }
+  return { valid: true, label: buildLabel(policy, classification, selected) };
+}
+
+// The classification and the categories that a request names, and the names
+// that the policy does not have; the classification is null when the request
+// names none.
+export function namedParts(
+  policy: SecurityPolicy,
+  request: { classification: string | null; categories: LabelRequest['categories'] },
+): { classification: SecurityClassification | null; selected: SelectedCategory[]; errors: string[] } {
   const errors: string[] = [];
-  const classification = classificationNamed(policy, request.classification);
-  if (classification === null) {
+  const classification = request.classification === null ? null : classificationNamed(policy, request.classification);
+  if (request.classification !== null && classification === null) {
     errors.push(`Unknown classification ${request.classification}`);
   }
   const selected: SelectedCategory[] = [];
@@ -62,14 +80,7 @@ export function validateLabel(policy: SecurityPolicy, request: LabelRequest): La
       }
     }
   }
-  if (classification === null || errors.length > 0) {
-    return { valid: false, errors };
-  }
-  const violations = ruleViolations(policy, classification, selected);
-  if (violations.length > 0) {
-    return { valid: false, errors: violations };
-  }
-  return { valid: true, label: buildLabel(policy, classification, selected) };
+  return { classification, selected, errors };
 }
 
 // Labels are ordered by classification hierarchy, then by number of
@@ -169,7 +180,9 @@ export function parseLabelCode(policy: SecurityPolicy, code: string): LabelReque
   return { classification: classification.name, categories };
 }
 
-function isRollupIndicator(policy: SecurityPolicy, tagSet: CategoryTagSet, category: TagCategory): boolean {
+// Whether a category is the policy's rollup indicator, which only a document
+// label holds.
+export function isRollupIndicator(policy: SecurityPolicy, tagSet: CategoryTagSet, category: TagCategory): boolean {
   const indicator = policy.rollupIndicator;
   return indicator !== null && sameName(indicator.tagSet, tagSet.name) && sameName(indicator.category, category.name);
 }
