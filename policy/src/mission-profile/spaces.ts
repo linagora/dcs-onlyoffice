@@ -23,6 +23,38 @@ export function holdsContextValue(clearance: ClearanceTerms | null, { governing:
   return clearance?.categories.some((held) => sameName(held.tagSet, terms.context.tagSet) && sameName(held.name, terms.context.value)) ?? false;
 }
 
+// A label, under the policy it belongs to.
+export interface PolicyLabel {
+  policy: SecurityPolicy;
+  label: Label;
+}
+
+// Why a document's labels cannot be those of a document where it stands: in
+// the space of a mission that is not open, or beyond the mission's terms; or,
+// outside any mission, a mission's context value.
+export interface PlaceRefusal {
+  reason: 'mission-not-open' | 'mission-terms';
+  error: string;
+}
+
+// Why a document's labels, its base label when given and its portion labels,
+// cannot be those of a document of the space of that mission, among the open
+// ones, or of one outside any mission when it is null; null when they can.
+export function placeRefusal(open: readonly OpenMission[], missionId: string | null, base: PolicyLabel | null, portions: readonly PolicyLabel[]): PlaceRefusal | null {
+  const mission = missionId === null ? null : (open.find((candidate) => candidate.id === missionId) ?? null);
+  if (missionId !== null && mission === null) {
+    return { reason: 'mission-not-open', error: `The mission ${missionId} is not open` };
+  }
+  const labels = [...(base === null ? [] : [{ role: 'base' as const, ...base }]), ...portions.map((portion) => ({ role: 'portion' as const, ...portion }))];
+  for (const { role, policy, label } of labels) {
+    const problem = labelProblem(policy, mission, role, label);
+    if (problem !== null) {
+      return { reason: 'mission-terms', error: problem };
+    }
+  }
+  return null;
+}
+
 // Why a label cannot play that role in a document of the mission's space, or
 // outside any mission when the mission is null; null when it can.
 export function labelProblem(policy: SecurityPolicy, mission: OpenMission | null, role: LabelRole, label: Label): string | null {

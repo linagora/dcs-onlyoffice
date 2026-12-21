@@ -1,8 +1,10 @@
 import assert from 'node:assert/strict';
 import { after, before, describe, it } from 'node:test';
 import type { FastifyInstance } from 'fastify';
+import { bindingSigner, selfSigned } from './certificates.ts';
 import { type Person, relayHeaders } from './client.ts';
 import { ALICE, BOB, imported, missionFixtures, type MissionFixtures } from './missions.ts';
+import { minimalDocx } from './packages.ts';
 
 // A mission's space (ADR 0022): a document of the space holds the mission's
 // context value as its base label, its portions that value or the national
@@ -27,13 +29,31 @@ const NATIONAL_SETTINGS = JSON.stringify({
   nationalContext: { tagSet: 'Context', category: 'NATIONAL' },
 });
 
+// The secret with which the portal has packages read and signed.
+const SIGNING_SECRET = 'fictional-binding-signature-secret';
+const DOCX_TYPE = 'application/vnd.openxmlformats-officedocument.wordprocessingml.document';
+
+// The platform's part for a document's base label, and the tag of a
+// portion's content control, as the panel writes them.
+function basePart(code: string): string {
+  return `<dcs:document xmlns:dcs="urn:linagora:dcs:document:1" base="${code}"/>`;
+}
+
+function portionTag(id: string, code: string): string {
+  return JSON.stringify({ id, label: code });
+}
+
 describe('mission spaces', () => {
   let fixtures: MissionFixtures;
   let server: FastifyInstance;
 
   before(async () => {
     fixtures = await missionFixtures(CLEARANCES);
-    server = await fixtures.service({ ...fixtures.issuedSpifs(), 'national.spif.json': NATIONAL_SETTINGS });
+    const signer = await selfSigned('Fictional binding signer', 'P-384');
+    const boundLabelSigner = await selfSigned('Fictional bound label signer', 'P-256');
+    server = await fixtures.service({ ...fixtures.issuedSpifs(), 'national.spif.json': NATIONAL_SETTINGS }, undefined, {}, null, {
+      bindingSignature: { secret: SIGNING_SECRET, signer: bindingSigner(signer), boundLabelSigner: bindingSigner(boundLabelSigner) },
+    });
     assert.equal((await imported(server, fixtures.profile())).status, 201);
   });
 
@@ -116,6 +136,158 @@ describe('mission spaces', () => {
       const response = await server.inject({ method: 'GET', url: '/policies/DEMO-ALLIANCE/labels/base-choices?mission=northwind', headers: relayHeaders(ALICE) });
       assert.equal(response.statusCode, 422);
       assert.deepEqual(response.json(), { error: 'The mission northwind is governed by DEMO-NATION, not DEMO-ALLIANCE' });
+    });
+  });
+
+  // What the policy service reads of an uploaded file, as the portal sends
+  // it, into the space of the mission given or outside any mission.
+  async function readUpload(file: Uint8Array, mission: string | null = null): Promise<{ status: number; body: unknown }> {
+    const response = await server.inject({
+      method: 'POST',
+      url: mission === null ? '/uploads/read' : `/uploads/read?mission=${encodeURIComponent(mission)}`,
+      headers: { authorization: `Bearer ${SIGNING_SECRET}`, 'content-type': DOCX_TYPE },
+      payload: Buffer.from(file),
+    });
+    return { status: response.statusCode, body: response.json() };
+  }
+
+  describe('an upload into a space', () => {
+    it("is refused when its base label does not hold the mission's context value", async () => {
+      assert.deepEqual(await readUpload(await minimalDocx([], [basePart('DEMO-NATION:2/1.1')]), 'northwind'), {
+        status: 422,
+        body: { error: "The base label must hold the mission's context value, NORTHWIND 26, and no other value of Context", reason: 'mission-terms' },
+      });
+    });
+
+    it("is read when its labels meet the mission's terms, a portion under the national context among them", async () => {
+      const file = await minimalDocx([portionTag('p1', 'DEMO-NATION:2/1.2'), portionTag('p2', 'DEMO-NATION:2/1.1')], [basePart('DEMO-NATION:2/1.2/2.1')]);
+      assert.deepEqual(await readUpload(file, 'northwind'), {
+        status: 200,
+        body: { label: { code: 'DEMO-NATION:2/1.2/2.1', source: 'base-label' }, documentLabel: null, signature: 'absent' },
+      });
+    });
+
+    it('is read without a label, which the person then chooses among those of the space', async () => {
+      assert.deepEqual(await readUpload(await minimalDocx(), 'northwind'), { status: 200, body: { label: null, documentLabel: null, signature: 'absent' } });
+    });
+
+    it("is refused when its label releases to a nation that the mission's profile does not list", async () => {
+      assert.deepEqual(await readUpload(await minimalDocx([], [basePart('DEMO-NATION:2/1.2/2.1+3')]), 'northwind'), {
+        status: 422,
+        body: { error: "The base label releases to XIT, which the mission's profile does not list", reason: 'mission-terms' },
+      });
+    });
+
+    it("is refused when a portion label holds another mission's context value", async () => {
+      const file = await minimalDocx([portionTag('p1', 'DEMO-NATION:2/1.3')], [basePart('DEMO-NATION:2/1.2')]);
+      assert.deepEqual(await readUpload(file, 'northwind'), {
+        status: 422,
+        body: {
+          error: "A portion label must hold the mission's context value, NORTHWIND 26, or the national context, NATIONAL, and no other value of Context",
+          reason: 'mission-terms',
+        },
+      });
+    });
+
+    it('is refused into a mission that is not open', async () => {
+      assert.deepEqual(await readUpload(await minimalDocx([], [basePart('DEMO-NATION:2/1.3')]), 'southern-cross'), {
+        status: 422,
+        body: { error: 'The mission southern-cross is not open', reason: 'mission-not-open' },
+      });
+    });
+  });
+
+  describe('an upload outside any mission', () => {
+    it("is refused when its label holds a mission's context value", async () => {
+      assert.deepEqual(await readUpload(await minimalDocx([], [basePart('DEMO-NATION:2/1.2')])), {
+        status: 422,
+        body: { error: "The base label holds NORTHWIND 26 of Context, which only a document of a mission's space holds", reason: 'mission-terms' },
+      });
+    });
+
+    it('is read with the national context', async () => {
+      assert.deepEqual(await readUpload(await minimalDocx([], [basePart('DEMO-NATION:2/1.1')])), {
+        status: 200,
+        body: { label: { code: 'DEMO-NATION:2/1.1', source: 'base-label' }, documentLabel: null, signature: 'absent' },
+      });
+    });
+  });
+
+  // A file with the parts the panel writes, its base label and the binding
+  // of its document label, as the policy service prepares an upload.
+  async function labelledFile(base: string, portions: string[] = []): Promise<Buffer> {
+    const response = await server.inject({
+      method: 'POST',
+      url: `/uploads/prepare?base=${encodeURIComponent(base)}`,
+      headers: { authorization: `Bearer ${SIGNING_SECRET}`, 'content-type': DOCX_TYPE },
+      payload: Buffer.from(await minimalDocx(portions.map((code, index) => portionTag(`p${index + 1}`, code)))),
+    });
+    assert.equal(response.statusCode, 200, response.body);
+    return response.rawPayload;
+  }
+
+  // The policy service's answer to the signing of a save, which the portal
+  // asks for a document of the mission's space, or outside any mission.
+  async function signedSave(file: Buffer, mission: string | null): Promise<{ status: number; body: unknown }> {
+    const response = await server.inject({
+      method: 'POST',
+      url: '/bindings/sign',
+      headers: {
+        authorization: `Bearer ${SIGNING_SECRET}`,
+        'content-type': DOCX_TYPE,
+        'x-document-id': 'fictional-document',
+        ...(mission === null ? {} : { 'x-document-mission': encodeURIComponent(mission) }),
+      },
+      payload: file,
+    });
+    return { status: response.statusCode, body: response.json() };
+  }
+
+  describe('the signing of a save', () => {
+    it("is refused, for a document of a space, when its base label no longer holds the mission's context value", async () => {
+      assert.deepEqual(await signedSave(await labelledFile('DEMO-NATION:2/1.1'), 'northwind'), {
+        status: 409,
+        body: { error: "The base label must hold the mission's context value, NORTHWIND 26, and no other value of Context", reason: 'mission-terms' },
+      });
+    });
+
+    it("signs the save of a document of a space whose labels meet the mission's terms", async () => {
+      const { status, body } = await signedSave(await labelledFile('DEMO-NATION:2/1.2/2.1+2', ['DEMO-NATION:2/1.1']), 'northwind');
+      assert.equal(status, 200);
+      assert.ok(typeof body === 'object' && body !== null && 'signed' in body && body.signed !== null);
+    });
+
+    it('is refused, for a document of a space, when a portion label releases to a nation the profile does not list', async () => {
+      assert.deepEqual(await signedSave(await labelledFile('DEMO-NATION:2/1.2', ['DEMO-NATION:2/1.2/2.4']), 'northwind'), {
+        status: 409,
+        body: { error: "A portion label releases to XES, which the mission's profile does not list", reason: 'mission-terms' },
+      });
+    });
+
+    it('is refused, for a document of a space, without a base label, which counts as the least restrictive label of the first policy', async () => {
+      assert.deepEqual(await signedSave(Buffer.from(await minimalDocx()), 'northwind'), {
+        status: 409,
+        body: { error: 'The base label is a label of DEMO-ALLIANCE, where DEMO-NATION governs the mission', reason: 'mission-terms' },
+      });
+    });
+
+    it('is refused for a document of a mission that is no longer open', async () => {
+      assert.deepEqual(await signedSave(await labelledFile('DEMO-NATION:2/1.3'), 'southern-cross'), {
+        status: 409,
+        body: { error: 'The mission southern-cross is not open', reason: 'mission-not-open' },
+      });
+    });
+
+    it("is refused, for a document outside any mission, when its label holds a mission's context value", async () => {
+      assert.deepEqual(await signedSave(await labelledFile('DEMO-NATION:1', ['DEMO-NATION:2/1.2+3']), null), {
+        status: 409,
+        body: { error: "A portion label holds NORTHWIND 26, SOUTHERN CROSS 27 of Context, which only a document of a mission's space holds", reason: 'mission-terms' },
+      });
+    });
+
+    it('signs the save of a document outside any mission, unlabelled or under the national context', async () => {
+      assert.equal((await signedSave(Buffer.from(await minimalDocx()), null)).status, 200);
+      assert.equal((await signedSave(await labelledFile('DEMO-NATION:2/1.1'), null)).status, 200);
     });
   });
 

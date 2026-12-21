@@ -29,7 +29,7 @@ import { isStringList, readTextField, unknownArray } from './guards.ts';
 import { registerLabelAssertions } from './label-assertion.ts';
 import { type MissionProfileOptions, MissionProfiles, type OpenMission } from './mission-profile/registry.ts';
 import { registerMissionProfiles } from './mission-profile/routes.ts';
-import { holdsContextValue, type LabelRole, offeredFor } from './mission-profile/spaces.ts';
+import { holdsContextValue, type LabelRole, offeredFor, type PlaceRefusal, placeRefusal } from './mission-profile/spaces.ts';
 import type { PackageKind } from './opc.ts';
 import { deriveOpentdfState, labelAttributes } from './opentdf.ts';
 import { acceptPackages, type DocumentLabelOf, registerPackageSignatures } from './package-signing.ts';
@@ -346,6 +346,13 @@ export async function buildPolicyServer(options: PolicyServerOptions): Promise<F
     }
     return { ok: true, mission };
   };
+
+  // Why a document's labels cannot be those of a document of that mission's
+  // space, or outside any mission when it is null (ADR 0022): its base label
+  // when given, and its portion labels, by their codes. A code that
+  // designates no valid label is left to the checks that refuse it.
+  const placeRefusalOf = (mission: string | null, base: { policy: SecurityPolicy; label: Label } | null, portionCodes: readonly string[]): PlaceRefusal | null =>
+    placeRefusal(missionProfiles?.openMissions() ?? [], mission, base, portionCodes.flatMap((code) => labelOfCode(code) ?? []));
 
   // The labels the caller's clearance allows, for new portions: an author
   // never writes what they could not read.
@@ -688,6 +695,7 @@ export async function buildPolicyServer(options: PolicyServerOptions): Promise<F
         return read.ok ? read.code : null;
       },
       documentLabelOf,
+      placeRefusalOf: (mission, baseCode, portionCodes) => placeRefusalOf(mission, baseCode === null ? leastRestrictiveLabel() : labelOfCode(baseCode), portionCodes),
     });
     // Uploads share the portal's secret, and end signed as a save.
     registerUploads(app, {
@@ -707,6 +715,7 @@ export async function buildPolicyServer(options: PolicyServerOptions): Promise<F
         return found === null ? code : labelCode(found.policy, withoutInformativeCategories(found.label));
       },
       labelMapping,
+      placeRefusalOf: (mission, baseCode, portionCodes) => placeRefusalOf(mission, baseCode === null ? null : labelOfCode(baseCode), portionCodes),
       now,
     });
     // The previous signing certificates the trust keeps still check the

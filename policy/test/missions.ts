@@ -6,6 +6,7 @@ import path from 'node:path';
 import type { FastifyInstance } from 'fastify';
 import { assembleProfile } from '../src/mission-profile/assemble.ts';
 import type { MissionProfileOptions } from '../src/mission-profile/registry.ts';
+import type { PolicyServerOptions } from '../src/server.ts';
 import { type MissionState, readProfileSettings } from '../src/mission-profile/settings.ts';
 import { signedProfile } from '../src/mission-profile/signatures.ts';
 import { parseSpif } from '../src/spif/reader.ts';
@@ -75,12 +76,14 @@ export interface MissionFixtures {
   // A folder that `close` removes.
   temporaryFolder(prefix: string): Promise<string>;
   // The service, loading the SPIFs given, by file name, and importing
-  // profiles into `store`; its log lines go to `logLines` when given.
+  // profiles into `store`; its log lines go to `logLines` when given, and
+  // `options` adds to its own, as the signing of bindings.
   service(
     spifs: Record<string, Uint8Array | string>,
     store?: MemoryMissionProfileStore,
     missionProfiles?: Partial<MissionProfileOptions>,
     logLines?: string[] | null,
+    options?: Partial<Omit<PolicyServerOptions, 'clientSecret'>>,
   ): Promise<FastifyInstance>;
   // The SPIFs of the tests, as their authorities issued them.
   issuedSpifs(): Record<string, Uint8Array>;
@@ -129,7 +132,7 @@ export async function missionFixtures(clearances: readonly MissionClearance[]): 
     nationalBytes,
     allianceBytes,
     temporaryFolder,
-    async service(spifs, store = new MemoryMissionProfileStore(), missionProfiles = {}, logLines = null) {
+    async service(spifs, store = new MemoryMissionProfileStore(), missionProfiles = {}, logLines = null, options = {}) {
       const folder = await temporaryFolder('dcs-designated-spifs-');
       for (const [file, content] of Object.entries(spifs)) {
         await writeFile(path.join(folder, file), content);
@@ -150,6 +153,7 @@ export async function missionFixtures(clearances: readonly MissionClearance[]): 
           ...missionProfiles,
         },
         now: (): Date => NOW,
+        ...options,
       });
       servers.push(server);
       return server;
