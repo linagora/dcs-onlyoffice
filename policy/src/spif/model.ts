@@ -72,6 +72,15 @@ export interface RollupIndicator {
   category: string;
 }
 
+// The national context of a policy, against the context value of each of its
+// missions: a category of a tag set that grants access, which a portion of a
+// mission's document may carry instead of its mission's value, so that only
+// the people cleared for it read the portion.
+export interface NationalContext {
+  tagSet: string;
+  category: string;
+}
+
 // A SPIF as its authority issued it: the SHA-256 digest of its bytes, in
 // lowercase hexadecimal, by which a mission profile designates it, and its
 // text, which its signature, if it carries one, covers whole.
@@ -88,6 +97,9 @@ export interface SecurityPolicy {
   version: string;
   issued: IssuedSpif;
   rollupIndicator: RollupIndicator | null;
+  // The category that stands for the national context, which the settings
+  // beside the SPIF give (ADR 0022); null when they give none.
+  nationalContext: NationalContext | null;
   // Where OpenTDF keeps the attributes derived from the policy (ADR 0003).
   attributeNamespace: string | null;
   classifications: SecurityClassification[];

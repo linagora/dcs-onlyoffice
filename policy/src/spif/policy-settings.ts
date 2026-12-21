@@ -1,14 +1,16 @@
 import { readField } from '../guards.ts';
-import type { RollupIndicator } from './model.ts';
+import type { NationalContext, RollupIndicator } from './model.ts';
 
 // What a deployment gives beside a SPIF that it loads as issued (ADR 0020):
 // the attribute namespace of the policy and its rollup indicator, which the
-// platform's extensions of a SPIF give otherwise, spelt as given. The
-// settings name their policy, so that they cannot apply to another.
+// platform's extensions of a SPIF give otherwise, and the category of its
+// national context (ADR 0022), spelt as given. The settings name their
+// policy, so that they cannot apply to another.
 export interface PolicySettings {
   policy: { name: string; oid: string };
   attributeNamespace: string | null;
   rollupIndicator: RollupIndicator | null;
+  nationalContext: NationalContext | null;
 }
 
 // The settings of a SPIF sit beside it, in the file of its name with .json in
@@ -37,18 +39,20 @@ export function readPolicySettings(text: string): PolicySettings {
   return {
     policy: { name, oid },
     attributeNamespace: optionalText(document, 'attributeNamespace'),
-    rollupIndicator: readRollupIndicator(readField(document, 'rollupIndicator')),
+    rollupIndicator: readCategoryName(readField(document, 'rollupIndicator'), 'the rollup indicator'),
+    nationalContext: readCategoryName(readField(document, 'nationalContext'), 'the national context'),
   };
 }
 
-function readRollupIndicator(value: unknown): RollupIndicator | null {
+// A category the settings name by its tag set, as `what`.
+function readCategoryName(value: unknown, what: string): { tagSet: string; category: string } | null {
   if (value === null) {
     return null;
   }
   const tagSet = readField(value, 'tagSet');
   const category = readField(value, 'category');
   if (typeof tagSet !== 'string' || typeof category !== 'string') {
-    throw new Error('the rollup indicator must name its tag set and its category, as { "tagSet": …, "category": … }');
+    throw new Error(`${what} must name its tag set and its category, as { "tagSet": …, "category": … }`);
   }
   return { tagSet, category };
 }

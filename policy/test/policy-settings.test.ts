@@ -105,6 +105,9 @@ describe('policy settings beside a SPIF', () => {
     ['settings that are not JSON', '{ "policy": ', /example\.spif\.json: the settings are not JSON/],
     ['settings that name no policy', { attributeNamespace: 'example.fictional.test' }, /example\.spif\.json: the settings must name their policy/],
     ['a rollup indicator that is not an informative category', { ...SETTINGS, rollupIndicator: { tagSet: 'Special Handling', category: 'ALPHA' } }, /example\.spif\.json: the rollup indicator must be an informative category \(Special Handling \/ ALPHA\)/],
+    ['a national context that does not name its tag set and its category', { ...SETTINGS, nationalContext: 'XAA' }, /example\.spif\.json: the national context must name its tag set and its category/],
+    ['a national context that is not a category of the policy', { ...SETTINGS, nationalContext: { tagSet: 'Releasable To', category: 'XZZ' } }, /example\.spif\.json: the national context Releasable To \/ XZZ is not a category of EXAMPLE/],
+    ['a national context of an informative tag set', { ...SETTINGS, nationalContext: { tagSet: 'Administrative', category: 'STAFF' } }, /example\.spif\.json: the national context Administrative \/ STAFF is a category of an informative tag set of EXAMPLE/],
   ];
   for (const [what, settings, error] of refusals) {
     it(`does not start with ${what}`, async () => {
