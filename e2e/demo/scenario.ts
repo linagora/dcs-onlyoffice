@@ -28,7 +28,7 @@ import {
   storedFile,
 } from '../tests/support/portions.ts';
 import { demoAuthorityCertificate, verifyBindingSignature } from '../tests/support/signature.ts';
-import { fillUploadForm, sealedCopyFile } from '../tests/support/uploads.ts';
+import { fillUploadForm, sealedCopyFile, uploadForm } from '../tests/support/uploads.ts';
 import {
   cellValue,
   closePrintPreview,
@@ -256,9 +256,9 @@ async function playTextDocumentPart({ alice, bob }: DemoPeople, options: DemoOpt
   await test.step('10. She uploads a Word file labelled in Microsoft 365, which gets the matching label', async () => {
     const file = { name: 'Fictional report labelled in Microsoft 365.docx', mimeType: DOCX_TYPE, buffer: await readFile(LABELLED_WORD_FILE) };
     await fillUploadForm(alice, file, 'carried');
-    await alice.getByRole('button', { name: 'Upload' }).scrollIntoViewIfNeeded();
+    await uploadForm(alice).getByRole('button', { name: 'Upload' }).scrollIntoViewIfNeeded();
     await options.capture(alice, '10-upload');
-    await alice.getByRole('button', { name: 'Upload' }).click();
+    await uploadForm(alice).getByRole('button', { name: 'Upload' }).click();
     await openedDocumentId(alice);
     await expect(alicePanel.getByLabel('Base label')).toHaveValue(RELEASABLE_TO_NATO_CODE);
     await expect(alicePanel.getByTestId('document-label-marking')).toHaveText(RELEASABLE_TO_NATO);
@@ -403,7 +403,7 @@ async function playSealedCopyPart({ alice, bob }: DemoPeople, options: DemoOptio
     // inside.
     await fillUploadForm(bob, sealedCopyFile(copy, fileName), 'carried');
     await options.capture(bob, '23-sealed-copy-upload');
-    await bob.getByRole('button', { name: 'Upload', exact: true }).click();
+    await uploadForm(bob).getByRole('button', { name: 'Upload', exact: true }).click();
     const uploadedId = await openedDocumentId(bob);
     await expect.poll(() => shownPortions(bob)).toEqual([{ marking: SPECIAL_FRANCE, text: null, notice: 'Access denied' }]);
     await options.capture(bob, '23-sealed-copy-uploaded');

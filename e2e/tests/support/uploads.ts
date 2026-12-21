@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto';
-import type { Page } from '@playwright/test';
+import type { Locator, Page } from '@playwright/test';
 import JSZip from 'jszip';
+import { missionSpace, outsideMissions } from './documents.ts';
 
 export interface UploadedFile {
   name: string;
@@ -13,11 +14,18 @@ export interface UploadedFile {
 // the page could, a code the form does not offer.
 export type RequestedLabel = 'carried' | { marking: string } | { code: string };
 
-// Fills the form of the portal's home page with a file to upload and its
-// base label, ready to submit.
-export async function fillUploadForm(page: Page, file: UploadedFile, label: RequestedLabel): Promise<void> {
+// The upload form of the portal's home page: the one of the documents outside
+// any mission, or the one of the space of the mission given.
+export function uploadForm(page: Page, mission: string | null = null): Locator {
+  return (mission === null ? outsideMissions(page) : missionSpace(page, mission)).locator('form.upload');
+}
+
+// Fills an upload form of the portal's home page with a file to upload and
+// its base label, ready to submit.
+export async function fillUploadForm(page: Page, file: UploadedFile, label: RequestedLabel, mission: string | null = null): Promise<void> {
   await page.goto('/');
-  const labels = page.getByLabel('Base label');
+  const form = uploadForm(page, mission);
+  const labels = form.getByLabel('Base label');
   if (label === 'carried') {
     await labels.selectOption('');
   } else if ('code' in label) {
@@ -28,15 +36,15 @@ export async function fillUploadForm(page: Page, file: UploadedFile, label: Requ
   } else {
     await labels.selectOption({ label: label.marking });
   }
-  await page.getByLabel('DOCX or XLSX file, up to 20 MB').setInputFiles(file);
+  await form.getByLabel('DOCX or XLSX file, up to 20 MB').setInputFiles(file);
 }
 
-// Uploads a file through the form of the portal's home page, and gives the
-// status of the portal's answer.
-export async function upload(page: Page, file: UploadedFile, label: RequestedLabel): Promise<number> {
-  await fillUploadForm(page, file, label);
+// Uploads a file through an upload form of the portal's home page, and gives
+// the status of the portal's answer.
+export async function upload(page: Page, file: UploadedFile, label: RequestedLabel, mission: string | null = null): Promise<number> {
+  await fillUploadForm(page, file, label, mission);
   const response = page.waitForResponse((candidate) => candidate.url().endsWith('/documents/upload'));
-  await page.getByRole('button', { name: 'Upload' }).click();
+  await uploadForm(page, mission).getByRole('button', { name: 'Upload' }).click();
   return (await response).status();
 }
 
@@ -52,24 +60,28 @@ export function sealedCopyFile(copy: Buffer, documentFileName: string): Uploaded
 // opens, and says on the page what became of the copy otherwise.
 export async function submitSealedCopy(page: Page, copy: UploadedFile): Promise<void> {
   await fillUploadForm(page, copy, 'carried');
-  await page.getByRole('button', { name: 'Upload', exact: true }).click();
+  await uploadForm(page).getByRole('button', { name: 'Upload', exact: true }).click();
 }
 
-// Uploads a file with a base label, by its code, as the form of the portal's
-// home page sends it, but without opening the editor that the portal's
-// answer leads to: no editing session saves the document afterwards. Gives
-// the id of the document stored.
-export async function uploadedDocumentId(page: Page, file: UploadedFile, base: string): Promise<string> {
+// Uploads a file with a base label, by its code, as an upload form of the
+// portal's home page sends it, outside any mission or into the space of the
+// mission given, but without opening the editor that the portal's answer
+// leads to: no editing session saves the document afterwards. Gives the id
+// of the document stored.
+export async function uploadedDocumentId(page: Page, file: UploadedFile, base: string, mission: string | null = null): Promise<string> {
   await page.goto('/');
   const url = await page.evaluate(
-    async ({ name, mimeType, content, base }) => {
+    async ({ name, mimeType, content, base, mission }) => {
       const form = new FormData();
       form.append('base', base);
+      if (mission !== null) {
+        form.append('mission', mission);
+      }
       form.append('file', new Blob([Uint8Array.from(atob(content), (character) => character.charCodeAt(0))], { type: mimeType }), name);
       const response = await fetch('/documents/upload', { method: 'POST', body: form, credentials: 'same-origin' });
       return response.url;
     },
-    { name: file.name, mimeType: file.mimeType, content: file.buffer.toString('base64'), base },
+    { name: file.name, mimeType: file.mimeType, content: file.buffer.toString('base64'), base, mission },
   );
   const documentId = /\/documents\/([a-z0-9-]+)\/edit$/.exec(new URL(url).pathname)?.[1];
   if (documentId === undefined) {
