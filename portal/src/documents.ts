@@ -15,6 +15,9 @@ export interface StoredDocument {
   // The value of the latest signature the portal stored for the document;
   // null before it stored a signed file.
   latestSignature: string | null;
+  // The mission whose space the document belongs to (ADR 0022); null for a
+  // document outside any mission.
+  mission: string | null;
 }
 
 export interface DocumentTemplate {
@@ -72,6 +75,8 @@ interface DocumentMetadata {
   version: number;
   // The name of the file an upload brought, which the portal shows.
   name?: string;
+  // The mission whose space the document was created or uploaded in.
+  mission?: string;
 }
 
 const METADATA_EXTENSION = '.meta.json';
@@ -105,11 +110,18 @@ export async function findDocument(directory: string, id: string): Promise<Store
     filePath,
     key: documentKey(id, metadata),
     latestSignature: await latestSignatureOf(directory, id),
+    mission: metadata.mission ?? null,
   };
 }
 
 export async function listTemplates(directory: string): Promise<DocumentTemplate[]> {
   return (await listDocumentFiles(directory)).map(({ id, format }) => ({ id, format, fileName: fileNameOf(id, format) }));
+}
+
+// The file of a template, and its format; null for an unknown template.
+export async function readTemplate(directory: string, templateId: string): Promise<{ format: DocumentFormat; content: Uint8Array } | null> {
+  const format = DOCUMENT_ID_PATTERN.test(templateId) ? await formatOf(directory, templateId) : null;
+  return format === null ? null : { format, content: new Uint8Array(await readFile(documentPath(directory, templateId, format))) };
 }
 
 export async function createDocumentFromTemplate(
@@ -141,8 +153,9 @@ export function newDocumentId(name: string): string {
 }
 
 // Stores a new document of a format under an identifier that names no stored
-// document, with the name of the file it comes from and the value of its
-// signature: the file appears whole, and with its name, or not at all.
+// document, with the name of the file it comes from, the value of its
+// signature and the mission whose space it belongs to, if any: the file
+// appears whole, and with its name and its mission, or not at all.
 export async function storeNewDocument(
   directory: string,
   id: string,
@@ -150,12 +163,18 @@ export async function storeNewDocument(
   format: DocumentFormat,
   name: string,
   latestSignature: string | null,
+  mission: string | null,
 ): Promise<StoredDocument> {
   if (!DOCUMENT_ID_PATTERN.test(id)) {
     throw new Error(`Invalid document identifier ${id}`);
   }
   const shown = shownName(name);
-  await writeMetadata(directory, id, { epoch: randomBytes(4).toString('hex'), version: 1, ...(shown === null ? {} : { name: shown }) });
+  await writeMetadata(directory, id, {
+    epoch: randomBytes(4).toString('hex'),
+    version: 1,
+    ...(shown === null ? {} : { name: shown }),
+    ...(mission === null ? {} : { mission }),
+  });
   if (latestSignature !== null) {
     await recordLatestSignature(directory, id, latestSignature);
   }
@@ -312,7 +331,8 @@ function isDocumentMetadata(value: unknown): value is DocumentMetadata {
     typeof value.epoch === 'string' &&
     'version' in value &&
     typeof value.version === 'number' &&
-    (!('name' in value) || typeof value.name === 'string')
+    (!('name' in value) || typeof value.name === 'string') &&
+    (!('mission' in value) || typeof value.mission === 'string')
   );
 }
 

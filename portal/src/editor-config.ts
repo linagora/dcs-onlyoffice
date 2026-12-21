@@ -32,11 +32,13 @@ export interface EditorConfig {
 // KAS address goes into every envelope, the stored document, whose base
 // label changes it reports to the portal, and whether the panel and its
 // bubble refuse to copy a protected portion's text out and the panel looks
-// for copies in clear of it.
+// for copies in clear of it; and the mission whose space the document
+// belongs to, null for none, whose label choices the panel offers.
 export interface PluginOptions {
   opentdfUrl: string;
   documentId: string;
   copyGuard: boolean;
+  mission: string | null;
 }
 
 export interface EditorPlugin {
@@ -102,7 +104,7 @@ export function buildEditorConfig(
         autostart: [plugin.guid],
         pluginsData: [mode === 'view' ? plugin.viewConfigUrl : plugin.configUrl],
         options: {
-          [plugin.guid]: { opentdfUrl: config.opentdfPublicUrl, documentId: document.id, copyGuard: config.copyGuard },
+          [plugin.guid]: { opentdfUrl: config.opentdfPublicUrl, documentId: document.id, copyGuard: config.copyGuard, mission: document.mission },
         },
       },
     },

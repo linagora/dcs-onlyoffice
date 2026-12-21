@@ -69,6 +69,17 @@ export interface DocumentUpload {
   base: string;
   read: CarriedLabel | null;
   signature: UploadReading['signature'];
+  // The mission whose space the file was uploaded into, null for none.
+  mission: string | null;
+}
+
+// A document created from a template in a mission's space, with the base
+// label the portal gave it: the least restrictive the space offers.
+export interface DocumentCreation {
+  documentId: string;
+  template: string;
+  base: string;
+  mission: string;
 }
 
 // The label changes of the journal. Any editor can change a label in the
@@ -148,6 +159,18 @@ export class LabelJournal {
         this.#recordSaved(documentId, { portion, before: previous, after: labels, sessionUsers }, session, lowering, 'Portion label');
       }
     }
+  }
+
+  recordCreationInSpace({ documentId, ...creation }: DocumentCreation, author: UserIdentity): void {
+    this.#recordAuthored('label', 'info', 'Document created in a mission space', documentId, { ...creation, user: author.id }, author);
+  }
+
+  // A save that the policy service refused to sign, since its labels take the
+  // document out of its mission's space, or into one when it is outside any
+  // mission (ADR 0022): the portal did not store it.
+  recordRefusedSave(documentId: string, mission: string | null, reason: string, session: JournalPerson[]): void {
+    const sessionUsers = session.map((person) => person.id);
+    this.#journal.record({ category: 'save', level: 'warn', message: 'Save refused for its labels', documentId, fields: { mission, reason, sessionUsers }, people: session });
   }
 
   // Every change the panel reports is recorded.
