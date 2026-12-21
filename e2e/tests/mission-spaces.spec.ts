@@ -18,6 +18,7 @@ import { upload, type UploadedFile, uploadForm, withCustomXmlPart } from './supp
 // and FRA and GBR as its release. Alice's clearance holds the national
 // context, NORTHWIND 26 and FRA; bob's NORTHWIND 26 and GBR; chloe's none.
 const TEMPLATE = new URL('../../deploy/demo/documents/exercise-northwind.docx', import.meta.url);
+const LABELLED_IN_MICROSOFT_365 = new URL('../../deploy/demo/uploads/fictional-report-labelled-in-microsoft-365.docx', import.meta.url);
 const DOCUMENT_NAMESPACE = 'urn:linagora:dcs:document:1';
 const MISSION = 'DIFFUSION RESTREINTE – NORTHWIND 26';
 const MISSION_RELEASED = 'DIFFUSION RESTREINTE – NORTHWIND 26 – DIFFUSION FRA, GBR';
@@ -154,6 +155,15 @@ test("an upload into a mission's space keeps to the mission's context, and one o
 
   expect(await upload(page, await labelledWith(page, CODES.mission), 'carried')).toBe(422);
   await expect(page.getByRole('main')).toContainText("The base label holds NORTHWIND 26 of Context, which only a document of a mission's space holds.");
+
+  // A file that Microsoft 365 labelled carries a label outside any mission.
+  const labelledInMicrosoft365 = { name: 'Fictional report labelled in Microsoft 365.docx', mimeType: DOCX_TYPE, buffer: await readFile(LABELLED_IN_MICROSOFT_365) };
+  expect(await upload(page, labelledInMicrosoft365, 'carried', E2E_MISSION)).toBe(422);
+  await expect(page.getByRole('main')).toContainText("The base label must hold the mission's context value, NORTHWIND 26, and no other value of Context.");
+
+  // Outside any mission, a label in the national context is no mission's.
+  expect(await upload(page, await labelledWith(page, CODES.national), 'carried')).toBe(303);
+  await expect(pluginPanel(page).getByLabel('Base label')).toHaveValue(CODES.national);
 
   const unlabelled = { name: 'Fictional unlabelled report.docx', mimeType: DOCX_TYPE, buffer: await readFile(TEMPLATE) };
   expect(await upload(page, unlabelled, { marking: MISSION }, E2E_MISSION)).toBe(303);
