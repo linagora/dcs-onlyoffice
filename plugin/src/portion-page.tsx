@@ -6,7 +6,7 @@ import { EnvelopeClient } from './envelopes.ts';
 import { field } from './json.ts';
 import { describeError } from './log.ts';
 import { messages } from './messages.ts';
-import { fetchDefaultPolicyLabels, type LabelView, policyService } from './policy.ts';
+import { fetchPolicyLabels, type LabelView, policyService } from './policy.ts';
 import { Notice, PortionBody, PortionMarking } from './PortionList.tsx';
 import { type StoredPortion, storedPortionOf } from './portions.ts';
 import { type PortionReading, PortionReader, shownLabelOf } from './readings.ts';
@@ -51,7 +51,7 @@ async function readPortion({ documentId, portionId, opentdfUrl }: PortionPageSet
   }
   const portion = storedPortionOf(portionId, placeholderLabelCode, part);
   const reader = new PortionReader(new EnvelopeClient(opentdfUrl), policyService);
-  const [labels, reading] = await Promise.all([fetchDefaultPolicyLabels(), reader.read(portion)]);
+  const [labels, reading] = await Promise.all([fetchPolicyLabels(null), reader.read(portion)]);
   return { status: 'read', portion, reading, labels };
 }
 

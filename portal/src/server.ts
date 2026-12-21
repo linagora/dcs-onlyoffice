@@ -271,12 +271,12 @@ export function buildServer(config: PortalConfig): FastifyInstance {
     }
     // A document of a mission that is no longer open opens to be read only,
     // without an editing session (ADR 0022), as when the policy service
-    // cannot tell.
-    if (mode === 'edit' && document.mission !== null) {
-      const open = await missionOpenTo(policyService, user, request.log, document.mission);
-      if (!open.ok || open.mission === null) {
-        return reply.redirect(`/documents/${document.id}/view${request.query.lang === undefined ? '' : `?lang=${encodeURIComponent(language)}`}`, 303);
-      }
+    // cannot tell. The panel works with the policy that governs an open
+    // mission.
+    const open = document.mission === null ? null : await missionOpenTo(policyService, user, request.log, document.mission);
+    const mission = open !== null && open.ok ? open.mission : null;
+    if (mode === 'edit' && open !== null && mission === null) {
+      return reply.redirect(`/documents/${document.id}/view${request.query.lang === undefined ? '' : `?lang=${encodeURIComponent(language)}`}`, 303);
     }
     // A session the portal ended may still send its last save: a newer
     // session would start without it.
@@ -284,7 +284,7 @@ export function buildServer(config: PortalConfig): FastifyInstance {
       return reply.code(503).header('Retry-After', '2').type('text/html; charset=utf-8').send(renderSavingDocumentPage(user));
     }
     const editorConfig = await signEditorConfig(
-      buildEditorConfig(document, { id: user.id, name: user.name }, plugin, mode, language, config),
+      buildEditorConfig(document, { id: user.id, name: user.name }, plugin, mode, language, config, mission?.policy ?? null),
       config.onlyofficeJwtSecret,
     );
     editingSessions.remember(document, user);

@@ -21,8 +21,13 @@ export interface LabelView {
 
 const RELAY = '/api/policy';
 
-// The panel works with the first policy the service declares.
-export async function fetchDefaultPolicyLabels(): Promise<LabelView[]> {
+// The labels of the policy named, or else of the first one the service
+// declares, which the panel works with outside any mission.
+export async function fetchPolicyLabels(named: string | null): Promise<LabelView[]> {
+  return labelListOf(await getJson(`${RELAY}/policies/${encodeURIComponent(named ?? (await firstPolicyName()))}/labels`));
+}
+
+async function firstPolicyName(): Promise<string> {
   const policies = await getJson(`${RELAY}/policies`);
   if (!Array.isArray(policies) || policies.length === 0) {
     throw new Error('The policy service declares no policy');
@@ -31,7 +36,7 @@ export async function fetchDefaultPolicyLabels(): Promise<LabelView[]> {
   if (typeof first !== 'object' || first === null || !('name' in first) || typeof first.name !== 'string') {
     throw new Error('Unexpected policy list');
   }
-  return labelListOf(await getJson(`${RELAY}/policies/${encodeURIComponent(first.name)}/labels`));
+  return first.name;
 }
 
 // The choices below are those of the space of the document's mission, which
