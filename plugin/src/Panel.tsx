@@ -36,7 +36,7 @@ import {
   type LabelView,
   policyService,
 } from './policy.ts';
-import { documentIdOf, reportBaseLabelChange, reportExistingContentProtection } from './portal.ts';
+import { documentIdOf, missionOf, reportBaseLabelChange, reportExistingContentProtection } from './portal.ts';
 import { PortionDeletionForm, PortionForm, type ProtectionOffer } from './PortionForm.tsx';
 import { PortionList } from './PortionList.tsx';
 import {
@@ -80,18 +80,22 @@ export function Panel({ pluginReady }: PanelProps): JSX.Element {
   // clear, asked to protect the selection, and the label the latest asked to
   // protect it under: null leaves the choice to the author.
   const [protectionRequest, setProtectionRequest] = useState<{ count: number; labelCode: string | null }>({ count: 0, labelCode: null });
-  const editorInfo = useLoadable<{ type: EditorType; documentId: string | null; userId: string | null; copyGuard: boolean }>(async () => {
+  const editorInfo = useLoadable<{ type: EditorType; documentId: string | null; userId: string | null; copyGuard: boolean; mission: string | null }>(async () => {
     const info = await pluginReady;
     return {
       type: editorTypeOf(info),
       documentId: documentIdOf(info),
       userId: typeof info.userId === 'string' ? info.userId : null,
       copyGuard: copyGuardOf(info),
+      mission: missionOf(info),
     };
   }, [pluginReady]);
   const editorType = editorInfo.status === 'loaded' ? editorInfo.value.type : null;
   const documentId = editorInfo.status === 'loaded' ? editorInfo.value.documentId : null;
   const userId = editorInfo.status === 'loaded' ? editorInfo.value.userId : null;
+  // The space of the document's mission, if any, whose labels the forms
+  // offer: none is asked for before the editor names it.
+  const place = editorInfo.status === 'loaded' ? { mission: editorInfo.value.mission } : null;
   // Until the editor says otherwise, the guard is on.
   const copyGuard = editorInfo.status !== 'loaded' || editorInfo.value.copyGuard;
   const copyRefused = useCopyGuard(copyGuard);
@@ -104,7 +108,8 @@ export function Panel({ pluginReady }: PanelProps): JSX.Element {
   const policy = labelList[0]?.policy ?? null;
   // New portions only offer the labels the person's clearance allows: an
   // author never writes what they could not read. Null until the policy is known.
-  const allowedLabels = useLoadable<LabelView[] | null>(async () => (policy === null ? null : fetchAllowedLabels(policy)), [policy]);
+  const mission = place?.mission ?? null;
+  const allowedLabels = useLoadable<LabelView[] | null>(async () => (policy === null || place === null ? null : fetchAllowedLabels(policy, mission)), [policy, place === null, mission]);
   const offeredLabels = allowedLabels.status === 'loaded' ? allowedLabels.value : null;
   // Until the author picks one, the base label is the least restrictive.
   const storedBaseLabelCode = documentState?.baseLabelCode ?? null;
@@ -119,14 +124,16 @@ export function Panel({ pluginReady }: PanelProps): JSX.Element {
     ...portions.map((portion) => portion.labelCode),
     ...(reader?.boundLabelCodes() ?? []),
   ]);
-  const edit = usePortionEdit(documentId, envelopes.status === 'loaded' ? envelopes.value : null, refresh, baseLabelCode, editorType, unreadable);
+  const edit = usePortionEdit(documentId, mission, envelopes.status === 'loaded' ? envelopes.value : null, refresh, baseLabelCode, editorType, unreadable);
   // Lowering the base label is reserved to administrators cleared for it.
   // Until the choices for the current label are known, only it is offered.
   const documentLoaded = documentState !== null;
   const baseChoices = useLoadable<{ current: string | null; choices: LabelView[] } | null>(
     async () =>
-      policy === null || !documentLoaded ? null : { current: storedBaseLabelCode, choices: await fetchBaseLabelChoices(policy, storedBaseLabelCode) },
-    [policy, documentLoaded, storedBaseLabelCode],
+      policy === null || !documentLoaded || place === null
+        ? null
+        : { current: storedBaseLabelCode, choices: await fetchBaseLabelChoices(policy, storedBaseLabelCode, mission) },
+    [policy, documentLoaded, storedBaseLabelCode, place === null, mission],
   );
   const offeredBaseLabels =
     baseChoices.status === 'loaded' && baseChoices.value !== null && baseChoices.value.current === storedBaseLabelCode

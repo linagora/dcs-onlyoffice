@@ -730,9 +730,11 @@ const EDIT_STEPS: Record<PortionEditKind, { writing: string; reporting: string }
 // that no longer lets its person read the portion's label drops it at once,
 // and releases the lock.
 // `baseLabelCode` stands in for a document that has not stored its base label
-// yet.
+// yet. A change offers the labels of the space of the document's `mission`,
+// or those outside any mission when it is null.
 export function usePortionEdit(
   documentId: string | null,
+  mission: string | null,
   envelopes: EnvelopeClient | null,
   refresh: () => Promise<DocumentState>,
   baseLabelCode: string | null,
@@ -755,7 +757,7 @@ export function usePortionEdit(
         // Only a change offers labels.
         let choices: LabelView[] = [];
         try {
-          choices = kind === 'change' ? await fetchPortionLabelChoices(request.label.policy, request.label.code) : [];
+          choices = kind === 'change' ? await fetchPortionLabelChoices(request.label.policy, request.label.code, mission) : [];
         } catch (error: unknown) {
           logProblem('Reading the labels a portion may take', error);
           return { portionId, message: messages.labelChoicesFailed(describeError(error)) };
@@ -790,7 +792,7 @@ export function usePortionEdit(
         setNotice({ portionId, message: messages.lockFailed(describeError(error)) });
       });
     },
-    [documentId, refresh],
+    [documentId, mission, refresh],
   );
 
   useEffect(() => {

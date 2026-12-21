@@ -34,25 +34,34 @@ export async function fetchDefaultPolicyLabels(): Promise<LabelView[]> {
   return labelListOf(await getJson(`${RELAY}/policies/${encodeURIComponent(first.name)}/labels`));
 }
 
+// The choices below are those of the space of the document's mission, which
+// the policy service checks is open to the person, or those outside any
+// mission when it is null (ADR 0022).
+
 // The base labels the signed-in person may give a document whose base label
 // is `current`: anyone may raise it, only an administrator cleared for it may
 // lower it.
-export async function fetchBaseLabelChoices(policy: string, current: string | null): Promise<LabelView[]> {
-  const query = current === null ? '' : `?current=${encodeURIComponent(current)}`;
-  return labelListOf(await getJson(`${RELAY}/policies/${encodeURIComponent(policy)}/labels/base-choices${query}`));
+export async function fetchBaseLabelChoices(policy: string, current: string | null, mission: string | null): Promise<LabelView[]> {
+  return labelListOf(await getJson(`${RELAY}/policies/${encodeURIComponent(policy)}/labels/base-choices${queryOf({ current, mission })}`));
 }
 
 // The labels the signed-in person may give a portion whose label is
 // `current`: those their clearance allows, raising it only, unless they are
 // an administrator cleared for it.
-export async function fetchPortionLabelChoices(policy: string, current: string): Promise<LabelView[]> {
-  return labelListOf(await getJson(`${RELAY}/policies/${encodeURIComponent(policy)}/labels/portion-choices?current=${encodeURIComponent(current)}`));
+export async function fetchPortionLabelChoices(policy: string, current: string, mission: string | null): Promise<LabelView[]> {
+  return labelListOf(await getJson(`${RELAY}/policies/${encodeURIComponent(policy)}/labels/portion-choices${queryOf({ current, mission })}`));
 }
 
 // The labels of a policy that the signed-in person's clearance allows, which
 // the policy service reads from the clearance directory.
-export async function fetchAllowedLabels(policy: string): Promise<LabelView[]> {
-  return labelListOf(await getJson(`${RELAY}/policies/${encodeURIComponent(policy)}/labels/allowed`));
+export async function fetchAllowedLabels(policy: string, mission: string | null): Promise<LabelView[]> {
+  return labelListOf(await getJson(`${RELAY}/policies/${encodeURIComponent(policy)}/labels/allowed${queryOf({ mission })}`));
+}
+
+// The query of the parameters given, empty when none is.
+function queryOf(parameters: Record<string, string | null>): string {
+  const given = Object.entries(parameters).flatMap(([name, value]) => (value === null ? [] : [`${name}=${encodeURIComponent(value)}`]));
+  return given.length === 0 ? '' : `?${given.join('&')}`;
 }
 
 function labelListOf(body: unknown): LabelView[] {
