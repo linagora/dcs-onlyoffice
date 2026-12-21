@@ -1,4 +1,4 @@
-import { test } from '@playwright/test';
+import { type Page, test } from '@playwright/test';
 import { DEMO_ACCOUNTS, signedInPage } from '../tests/support/accounts.ts';
 import { openEditorsIn } from '../tests/support/documents.ts';
 import { unmarkedText } from '../tests/support/marker.ts';
@@ -6,6 +6,12 @@ import { playDemo } from './scenario.ts';
 
 // Each person's browser, at the size of the videos.
 const SIZE = { width: 1280, height: 800 };
+
+// Stays on what the walkthrough pictures at a step: the replay would leave
+// some pages, such as a home page, before the video shows them.
+async function hold(page: Page): Promise<void> {
+  await page.waitForTimeout(1_500);
+}
 
 // The demo, replayed as docs/walkthrough.md tells it, with a video of the
 // French officer's browser and one of the allied officer's: alice.webm and
@@ -24,7 +30,7 @@ test('the demo, replayed with a video of each person', async ({ browser }, testI
     await openEditorsIn(page.context(), 'en');
   }
   try {
-    await playDemo(people, { capture: async () => {}, captureTopOfPage: async () => {}, text: unmarkedText });
+    await playDemo(people, { capture: hold, captureTopOfPage: hold, text: unmarkedText });
   } finally {
     for (const [name, page] of Object.entries(people)) {
       await page.context().close();

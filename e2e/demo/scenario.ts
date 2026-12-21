@@ -103,10 +103,10 @@ export interface DemoPeople {
 }
 
 export interface DemoOptions {
-  // Takes the screenshot of a step, for the walkthrough; nothing in the
-  // replay.
+  // Keeps what a page shows at a step: the walkthrough takes its screenshot,
+  // and the replay stays on it, for the video.
   capture: (page: Page, name: string) => Promise<void>;
-  // Takes the screenshot of the top of the editor's first page.
+  // Likewise for the top of the editor's first page.
   captureTopOfPage: (page: Page, name: string) => Promise<void>;
   // A portion's fictional text.
   text: (words: string) => MarkedText;
