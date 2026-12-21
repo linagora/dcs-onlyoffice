@@ -104,9 +104,9 @@ jobs:
     name: End-to-end tests (${{ matrix.document-server }})
     runs-on: ubuntu-24.04
     needs: checks
-    # ElixirOffice's run, the slowest, has reached an hour and a half with
-    # its uploads.
-    timeout-minutes: 120
+    # ElixirOffice's run, the slowest, has reached two hours with its uploads,
+    # and the same suite has taken a quarter longer from one run to the next.
+    timeout-minutes: 180
     strategy:
       # Each Document Server's run goes to its end, whatever the others'.
       fail-fast: false
