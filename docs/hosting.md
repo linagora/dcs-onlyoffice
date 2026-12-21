@@ -266,14 +266,15 @@ Then sign in with an account of the provider, open a demo document and check tha
 
 ## Demo replay
 
-`pnpm --filter @dcs/e2e demo` replays the demo scenario ([walkthrough](walkthrough.md)) on a hosted stack too, from a checkout of the deployed version. It signs in two personas of the provider: Alice Martin, a member of `ADMINISTRATORS_GROUP`, with the login `alice`, and Bob Walker, with the login `bob`, under these names, whose clearances the stack's seed holds as `deploy/directory/seeds/demo.json` does. It creates documents, ends Bob's clearance then gives it back, and adds to the journal: replay it on a stack whose data may go, before resetting it for a demo. It reads its settings from the environment:
+`pnpm --filter @dcs/e2e demo` replays the demo scenario ([walkthrough](walkthrough.md)) on a hosted stack too, from a checkout of the deployed version. It signs in three personas of the provider: Alice Martin, a member of `ADMINISTRATORS_GROUP`, with the login `alice`, Bob Walker, with the login `bob`, and, at its last step, Chloe Bernard, with the login `chloe`, under these names, whose clearances the stack's seed holds as `deploy/directory/seeds/demo.json` does. It creates documents, ends Bob's clearance then gives it back, imports a mission's profile, and adds to the journal: replay it on a stack whose data may go, before resetting it for a demo. It reads its settings from the environment:
 
 - `DOMAIN`: the stack's domain;
 - `REMOTE_STACK=true`, for a stack on another machine, whose host names the DNS resolves; otherwise the browsers lead them to this machine;
 - `BINDING_TRUST_ANCHORS`: the stack's, as `deploy/.env` holds them, to check the signed bindings;
+- `MISSION_AUTHORITY_KEY`, `MISSION_AUTHORITY_TRUST_ANCHORS`, `ENDORSING_AUTHORITY_KEY` and `ENDORSING_AUTHORITY_TRUST_ANCHORS`: the keys and certificates of the demo authorities of missions, as the `deploy/.env` that `init-env.sh` wrote holds them, to sign the profile of the mission the replay imports;
 - `MARKING_LANGUAGE`: the stack's, `fr` or `en`, in which the replay picks and checks the markings; `fr` when it is not set;
 - `DEMO_MAIL_DOMAIN`: the domain of the personas' addresses at the provider, when it is not `dcs.test`;
-- `DEMO_PASSWORD_ALICE` and `DEMO_PASSWORD_BOB`: their passwords at the provider, when these are not their logins;
+- `DEMO_PASSWORD_ALICE`, `DEMO_PASSWORD_BOB` and `DEMO_PASSWORD_CHLOE`: their passwords at the provider, when these are not their logins;
 - `SIGN_IN_MODULE`: for a provider whose sign-in page differs from the local IdP's, the absolute path of a module that exports `signInAtProvider(page, account)`. The replay calls it once the portal has led the browser's `page` to the provider, to sign `account.login` in with `account.password`; the portal then greets the persona by name.
 
 The replay opens its editors and portion pages in English, as `?lang=en` does, whatever `EDITOR_LANGUAGE`: its checks read their English texts.
@@ -285,3 +286,5 @@ For a demo played by hand, once the stack is reset, `pnpm --filter @dcs/e2e forg
 Its [step 23](walkthrough.md#23-a-sealed-copy) exports a sealed copy from the document list, which needs the export on: with `SEALED_COPY_EXPORT=false`, the list offers no **Export sealed copy** and the replay stops there. The step checks the label authority's signature on the copy's label with the keys that the policy service publishes through the portal, as the labelling panel does: it reads no certificate of the stack's, and a demo played by hand has nothing to prepare for it.
 
 Its [step 24](walkthrough.md#24-a-copy-in-clear) needs the copy guard on, which is the default: with `COPY_GUARD=false`, the panel refuses no copy and finds none in the body, and the replay stops there. The step reads the journal as Alice, an administrator, and a demo played by hand has nothing to prepare for it either.
+
+Its [step 25](walkthrough.md#25-a-mission-profile) imports the profile of a fictional mission, which it signs with the keys of the demo authorities of missions: on a stack that does not trust those authorities, such as one whose `MISSION_AUTHORITY_TRUST_ANCHORS` and `ENDORSING_AUTHORITY_TRUST_ANCHORS` name your own, the policy service refuses the profile and the replay stops there, as it does on a stack where a mission of another identifier, not closed, has the context value NORTHWIND 26.
