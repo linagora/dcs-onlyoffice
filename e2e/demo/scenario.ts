@@ -23,6 +23,7 @@ import {
   leaveAndWaitForSave,
   portionPageAddress,
   savedPortion,
+  scrollToPortions,
   shownPortions,
   storedDocx,
   storedFile,
@@ -174,6 +175,7 @@ async function playTextDocumentPart({ alice, bob }: DemoPeople, options: DemoOpt
     const ids = [await portionIdOf(alice, first), await portionIdOf(alice, second)] as const;
     await expect(aliceItem(ids[0]).getByTestId('portion-text')).toHaveText(first);
     await expect(aliceItem(ids[1]).getByTestId('portion-text')).toHaveText(second);
+    await scrollToPortions(alice);
     await options.capture(alice, '02-portions');
     return ids;
   });
@@ -183,6 +185,7 @@ async function playTextDocumentPart({ alice, bob }: DemoPeople, options: DemoOpt
     await dismissEditorTip(bob, 15_000);
     await expect(bobItem(firstId).getByTestId('portion-text')).toHaveText(first);
     await expect(bobItem(secondId).getByTestId('portion-text')).toHaveText(second);
+    await scrollToPortions(bob);
     await options.capture(bob, '03-co-editing');
   });
 
@@ -191,6 +194,7 @@ async function playTextDocumentPart({ alice, bob }: DemoPeople, options: DemoOpt
     const textbox = aliceItem(firstId).getByRole('textbox', { name: 'Portion text' });
     await expect(textbox).toHaveValue(first);
     await expect(bobItem(firstId).getByTestId('portion-status')).toHaveText('Being changed by Alice Martin.');
+    await scrollToPortions(bob);
     await textbox.fill(changed);
     await options.capture(bob, '04-being-changed');
     await aliceItem(firstId).getByRole('button', { name: 'Save the change' }).click();
@@ -206,6 +210,7 @@ async function playTextDocumentPart({ alice, bob }: DemoPeople, options: DemoOpt
     await expect(bobItem(firstId).getByTestId('portion-marking')).toHaveText(SPECIAL_FRANCE);
     await expect(bobItem(firstId).getByTestId('portion-notice')).toHaveText('Access denied');
     await expect(alicePanel.getByTestId('document-label-marking')).toHaveText(WITH_MORE_RESTRICTIVE_PORTIONS);
+    await scrollToPortions(bob);
     await options.capture(bob, '05-access-denied');
   });
 
@@ -352,6 +357,7 @@ async function newRestrictedDocument(page: Page): Promise<string> {
 async function expectForgedLabelRefused(alice: Page, documentId: string): Promise<void> {
   await openDocument(alice, documentId);
   await expect.poll(() => shownPortions(alice)).toEqual([{ marking: REFUSED_LABEL, text: null, notice: MISLABELLED }]);
+  await scrollToPortions(alice);
 }
 
 // Step 23, back in the text document of the first steps, which holds the
@@ -407,6 +413,7 @@ async function playSealedCopyPart({ alice, bob }: DemoPeople, options: DemoOptio
     await uploadForm(bob).getByRole('button', { name: 'Upload', exact: true }).click();
     const uploadedId = await openedDocumentId(bob);
     await expect.poll(() => shownPortions(bob)).toEqual([{ marking: SPECIAL_FRANCE, text: null, notice: 'Access denied' }]);
+    await scrollToPortions(bob);
     await options.capture(bob, '23-sealed-copy-uploaded');
     expect((await storedDocx(bob, uploadedId)).baseLabel).toBe(DIFFUSION_RESTREINTE_CODE);
   });
@@ -484,6 +491,9 @@ async function playCopyInClearPart({ alice }: DemoPeople, options: DemoOptions, 
     await typeCopyInOwnParagraph(alice, raised.text);
     await expect(warnings).toHaveCount(1);
     await expect(panel.getByTestId('copy-in-clear-message')).toHaveText(copyInClear(SPECIAL_FRANCE));
+    // Her panel stays down at the portion she tried to copy, while the
+    // warning shows at its top.
+    await warnings.scrollIntoViewIfNeeded();
     await options.capture(alice, '24-copy-in-clear');
 
     // Protect gives the paragraph the label of the portion copied, which the
@@ -544,6 +554,7 @@ async function playWorkbookPart({ alice, bob }: DemoPeople, options: DemoOptions
     await expect(aliceItem(ids[1]).getByTestId('portion-text')).toHaveText(second);
     // Away from the placeholders, which the bubble would cover.
     await selectCells(alice, 'B12');
+    await scrollToPortions(alice);
     await options.capture(alice, '13-workbook-portions');
     return ids;
   });
@@ -558,6 +569,7 @@ async function playWorkbookPart({ alice, bob }: DemoPeople, options: DemoOptions
     }
     await selectCells(bob, FIRST_CELLS);
     await expect(bubble(bob).getByTestId('bubble-text')).toHaveText(first);
+    await scrollToPortions(bob);
     await options.capture(bob, '14-workbook-co-editing');
   });
 
@@ -566,6 +578,7 @@ async function playWorkbookPart({ alice, bob }: DemoPeople, options: DemoOptions
     const textbox = aliceItem(firstId).getByRole('textbox', { name: 'Portion text' });
     await expect(textbox).toHaveValue(first);
     await expect(bobItem(firstId).getByTestId('portion-status')).toHaveText('Being changed by Alice Martin.');
+    await scrollToPortions(bob);
     const changed = options.text('Fictional stock, changed: 1,500 rations reach the forward depot on day 1.');
     await textbox.fill(changed);
     await options.capture(bob, '15-workbook-being-changed');
@@ -586,6 +599,7 @@ async function playWorkbookPart({ alice, bob }: DemoPeople, options: DemoOptions
     await expect(bubble(bob).owner()).toHaveCount(0);
     await expect(alicePanel.getByTestId('document-label-marking')).toHaveText(WITH_MORE_RESTRICTIVE_PORTIONS);
     await expect(bob.getByTestId('screen-marking')).toHaveText([WITH_MORE_RESTRICTIVE_PORTIONS, WITH_MORE_RESTRICTIVE_PORTIONS]);
+    await scrollToPortions(bob);
     await options.capture(bob, '16-workbook-access-denied');
   });
 

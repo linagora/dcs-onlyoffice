@@ -4,7 +4,7 @@ import { pageMarkingTexts } from '../tests/support/docx.ts';
 import { expect, test } from '../tests/support/fixtures.ts';
 import { bubble, pluginPanel } from '../tests/support/plugin.ts';
 import { unmarkedText } from '../tests/support/marker.ts';
-import { forceSavedDocx, insertPortion } from '../tests/support/portions.ts';
+import { forceSavedDocx, insertPortion, scrollToPortions } from '../tests/support/portions.ts';
 import { capture, captureTopOfPage, screenshotPath } from './screenshots.ts';
 
 /*
@@ -54,7 +54,7 @@ test('screenshots of the README', async ({ page, browser }) => {
   // The editor and its panel, then the top of the first page.
   await moveCursorToStart(page);
   await expect(panel.getByTestId('portion-text')).toHaveCount(2);
-  await panel.getByTestId('portion-item').last().scrollIntoViewIfNeeded();
+  await scrollToPortions(page);
   await capture(page, screenshotPath(SCREENSHOTS, 'editor'));
   await captureTopOfPage(page, screenshotPath(SCREENSHOTS, 'page-marking'));
 
@@ -71,7 +71,7 @@ test('screenshots of the README', async ({ page, browser }) => {
   const bobPanel = pluginPanel(bob);
   await expect(bobPanel.getByTestId('portion-text')).toHaveText([allied]);
   await expect(bobPanel.getByTestId('portion-notice')).toHaveText(['Access denied']);
-  await bobPanel.getByTestId('portion-item').last().scrollIntoViewIfNeeded();
+  await scrollToPortions(bob);
   await capture(bob, screenshotPath(SCREENSHOTS, 'access-denied'));
 
   // alice changes the portion released to NATO under its lock, which bob's
