@@ -9,6 +9,7 @@ import {
   addToParagraph,
   commentOnParagraph,
   insertTable,
+  openContextMenu,
   pluginFrame,
   pluginPanel,
   selectParagraphs,
@@ -103,7 +104,7 @@ test('paragraphs that hold a table, part of a portion, a comment or a note, or t
   const frame = await pluginFrame(page);
 
   // The context menu protects the paragraph that holds the cursor.
-  await editor.locator('#editor_sdk').click({ position: { x: 400, y: 300 }, button: 'right' });
+  await openContextMenu(page);
   await editor.getByText('Protect the selection', { exact: true }).click();
   await expect(confirmation.getByTestId('protection-preview')).toHaveText(/\S/);
   await confirmation.getByRole('button', { name: 'Cancel' }).click();

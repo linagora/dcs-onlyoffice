@@ -3,7 +3,7 @@ import { documentLogEntries, portalLog } from './support/deployment.ts';
 import { openDocument } from './support/documents.ts';
 import { expect, test } from './support/fixtures.ts';
 import { markedText } from './support/marker.ts';
-import { commentOnCells, mergeCells, pluginFrame, pluginPanel } from './support/plugin.ts';
+import { commentOnCells, mergeCells, openContextMenu, pluginFrame, pluginPanel } from './support/plugin.ts';
 import { forceSavedXlsx, portionPageAddress } from './support/portions.ts';
 import {
   cellValue,
@@ -121,7 +121,7 @@ test('cancelling a protection changes nothing, and cells the panel cannot protec
   await expect(panel.getByTestId('portion-item')).toHaveCount(1);
 
   // The context menu protects the cell it opened on, below the template's rows.
-  await editor.locator('#editor_sdk').click({ position: { x: 400, y: 300 }, button: 'right' });
+  await openContextMenu(page);
   await editor.getByText('Protect the selection', { exact: true }).click();
   await expect(failure).toHaveText(SELECTION_EMPTY);
 });
