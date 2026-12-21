@@ -114,6 +114,16 @@ describe('policy settings beside a SPIF', () => {
       await assert.rejects(policyServer({ spifDirectory: await folderWithIssuedSpif(settings) }), error);
     });
   }
+
+  it('does not start with a national context that is an obsolete category', async () => {
+    const folder = await folderWithIssuedSpif({ ...SETTINGS, nationalContext: { tagSet: 'Releasable To', category: 'XAA' } });
+    const spif = await readFile(EXAMPLE_SPIF, 'utf8');
+    const obsolete = spif.replace('<spif:tagCategory name="XAA" lacv="1"/>', '<spif:tagCategory name="XAA" lacv="1" obsolete="true"/>');
+    assert.notEqual(obsolete, spif);
+    await writeFile(path.join(folder, 'example.spif.xml'), obsolete);
+
+    await assert.rejects(policyServer({ spifDirectory: folder }), /example\.spif\.json: the national context Releasable To \/ XAA is an obsolete category of EXAMPLE/);
+  });
 });
 
 // The platform's extensions, which a SPIF it wrote itself may carry, with
