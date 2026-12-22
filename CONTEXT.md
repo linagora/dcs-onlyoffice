@@ -42,9 +42,21 @@ _Avoid_: level, grade
 A value of a label beside its classification: restrictive (every one must be held to read, such as SPECIAL FRANCE), permissive (holding one is enough, such as Releasable To NATO) or informative (no access rule reads it).
 _Avoid_: caveat, mention
 
+**Tag set**:
+A named group of categories of one type in a security policy, such as Releasable To.
+_Avoid_: category group, tag (for the group)
+
+**Selection limits**:
+How many values of one tag set a label must hold at least and may hold at most, as its security policy sets them for every classification; a clearance is not held to them.
+_Avoid_: cardinality; minSelection, maxSelection, singleSelection (for the concept)
+
 **Marking**:
 The human-readable rendering of a label, in the language the security policy provides.
 _Avoid_: label text, banner
+
+**Replacement phrase**:
+The phrase that a marking prints in place of the security policy's name, carried by the label's classification, by one of its categories or by the security policy itself; an empty one leaves the name out.
+_Avoid_: policy phrase, replacePolicy (for the concept)
 
 **Originator**:
 Who a label names as having set it: for a bound label, the person who had the label authority bind it, normally the author who sealed the portion; for a signed document label, the label authority, which computed it.
