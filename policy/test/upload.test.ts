@@ -11,6 +11,8 @@ import type { FastifyInstance } from 'fastify';
 import JSZip from 'jszip';
 import { bindingSigner, type PemSigner, selfSigned } from './certificates.ts';
 import { asClient, CLIENT_SECRET, policyServer } from './client.ts';
+import { minimalDocx } from './packages.ts';
+import { folderWithPactSpif } from './pact-policy.ts';
 import { verifyWithXmlsec } from './xmlsec.ts';
 
 const DEMO_SPIFS = path.join(import.meta.dirname, '..', '..', 'deploy', 'spif');
@@ -19,7 +21,6 @@ const TEMPLATE = path.join(import.meta.dirname, '..', '..', 'deploy', 'demo', 'd
 const DOCX_TYPE = 'application/vnd.openxmlformats-officedocument.wordprocessingml.document';
 const XLSX_TYPE = 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet';
 const SECRET = 'fictional-binding-signature-secret';
-const WORD_NAMESPACE = 'http://schemas.openxmlformats.org/wordprocessingml/2006/main';
 const DOCUMENT_NAMESPACE = 'urn:linagora:dcs:document:1';
 const PORTION_NAMESPACE = 'urn:linagora:dcs:portion:1';
 const SPREADSHEET_NAMESPACE = 'http://schemas.openxmlformats.org/spreadsheetml/2006/main';
@@ -38,25 +39,6 @@ const SPECIAL_FRANCE = 'DEMO-FR:2/1.1';
 // A compound file whose directory names the given streams, as UTF-16 names.
 function compoundFile(streams: string[]): Uint8Array {
   return Buffer.concat([COMPOUND_FILE_SIGNATURE, Buffer.alloc(504), ...streams.map((name) => Buffer.from(`${name}\0`, 'utf16le'))]);
-}
-
-// The smallest WordprocessingML package: a main document part, without the
-// relationships part, styles, notes or document properties that Word and
-// ONLYOFFICE add, whose body holds the given content controls' tags.
-async function minimalDocx(tags: string[] = [], customXml: string[] = []): Promise<Uint8Array> {
-  const zip = new JSZip();
-  zip.file(
-    '[Content_Types].xml',
-    '<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/></Types>',
-  );
-  zip.file(
-    '_rels/.rels',
-    '<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="word/document.xml"/></Relationships>',
-  );
-  const controls = tags.map((tag) => `<w:sdt><w:sdtPr><w:tag w:val="${tag.replaceAll('"', '&quot;')}"/></w:sdtPr><w:sdtContent><w:p><w:r><w:t>Fictional placeholder</w:t></w:r></w:p></w:sdtContent></w:sdt>`);
-  zip.file('word/document.xml', `<w:document xmlns:w="${WORD_NAMESPACE}"><w:body>${controls.join('')}<w:p><w:r><w:t>Fictional text in clear</w:t></w:r></w:p></w:body></w:document>`);
-  customXml.forEach((xml, index) => zip.file(`customXml/item${index + 1}.xml`, xml));
-  return zip.generateAsync({ type: 'uint8array' });
 }
 
 // The smallest SpreadsheetML package: a workbook part and one worksheet,
@@ -333,6 +315,28 @@ describe('uploads', () => {
 
       assert.equal(statusCode, 422);
       assert.equal(reasonOf(json), 'unknown-label');
+    });
+
+    it('refuses a base label that holds fewer values of a tag set than its minimum', async () => {
+      const pact = await policyServer({ spifDirectory: await folderWithPactSpif(), bindingSignature: await signatureSettings(), now: () => new Date('2026-12-22T08:00:00.000Z') });
+      try {
+        const preparing = async (code: string): Promise<{ statusCode: number; json: unknown }> => {
+          const response = await pact.inject({
+            method: 'POST',
+            url: `/uploads/prepare${base(code)}`,
+            headers: { 'content-type': DOCX_TYPE, authorization: `Bearer ${SECRET}` },
+            payload: Buffer.from(await minimalDocx()),
+          });
+          return { statusCode: response.statusCode, json: response.headers['content-type'] === DOCX_TYPE ? null : response.json() };
+        };
+
+        const belowMinimum = await preparing('PACT:3/1.1/2.1');
+        assert.equal(belowMinimum.statusCode, 422);
+        assert.equal(reasonOf(belowMinimum.json), 'unknown-label');
+        assert.equal((await preparing('PACT:3/1.1/2.1+2')).statusCode, 200);
+      } finally {
+        await pact.close();
+      }
     });
 
     for (const [kind, query] of [

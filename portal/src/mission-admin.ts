@@ -5,7 +5,7 @@ import { isAdministrator } from './auth/administrators.ts';
 import { requireSession } from './auth/routes.ts';
 import type { UserIdentity } from './auth/sessions.ts';
 import { type Journal, journalPerson } from './journal.ts';
-import { type MissionProfileView, type PageNotice, renderMissionsPage } from './pages.ts';
+import { type MissionProfileView, type MissionsView, type MissionWithoutProfileView, type PageNotice, renderMissionsPage } from './pages.ts';
 import type { PolicyService } from './policy-service.ts';
 
 // A profile is a few dozen kilobytes; its trust anchors make the most of it.
@@ -113,23 +113,32 @@ export function registerMissionAdmin(app: FastifyInstance, deps: MissionAdminDep
 async function sendPage(reply: FastifyReply, user: UserIdentity, deps: MissionAdminDeps, notice: PageNotice, status: number): Promise<FastifyReply> {
   const response = await deps.policyService.call('/missions/profiles', { user, routeSecret: deps.administrationSecret });
   // 503: the policy service imports no profile.
-  const shown = response.status === 503 ? null : profilesOf(response.status, await response.json());
-  return reply
-    .code(status)
-    .header('Content-Security-Policy', NO_FRAMING)
-    .type('text/html; charset=utf-8')
-    .send(renderMissionsPage(user, shown?.profiles ?? null, shown?.hidden ?? 0, notice));
+  const shown = response.status === 503 ? null : missionsOf(response.status, await response.json());
+  return reply.code(status).header('Content-Security-Policy', NO_FRAMING).type('text/html; charset=utf-8').send(renderMissionsPage(user, shown, notice));
 }
 
-function profilesOf(status: number, body: unknown): { profiles: MissionProfileView[]; hidden: number } {
-  if (status !== 200 || typeof body !== 'object' || body === null || !('profiles' in body) || !('hidden' in body)) {
+function missionsOf(status: number, body: unknown): MissionsView {
+  if (status !== 200 || typeof body !== 'object' || body === null || !('profiles' in body) || !('withoutProfile' in body) || !('hidden' in body)) {
     throw new Error(`The policy service answered ${status} for the mission profiles`);
   }
-  const { profiles, hidden } = body;
-  if (!Array.isArray(profiles) || !profiles.every(isProfileView) || typeof hidden !== 'number') {
+  const { profiles, withoutProfile, hidden } = body;
+  if (!Array.isArray(profiles) || !profiles.every(isProfileView) || !Array.isArray(withoutProfile) || !withoutProfile.every(isWithoutProfileView) || typeof hidden !== 'number') {
     throw new Error('Unexpected mission profiles');
   }
-  return { profiles, hidden };
+  return { profiles, withoutProfile, hidden };
+}
+
+function isWithoutProfileView(value: unknown): value is MissionWithoutProfileView {
+  return (
+    typeof value === 'object' &&
+    value !== null &&
+    'mission' in value &&
+    typeof value.mission === 'string' &&
+    'version' in value &&
+    typeof value.version === 'number' &&
+    'reason' in value &&
+    typeof value.reason === 'string'
+  );
 }
 
 function isProfileView(value: unknown): value is MissionProfileView {

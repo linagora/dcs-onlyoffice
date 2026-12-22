@@ -3,7 +3,17 @@ import { describe, it } from 'node:test';
 import type { BoundLabel, EnvelopeOpener, LabelBinding, OpenedEnvelope } from '../src/envelopes.ts';
 import type { LabelView, PolicyService } from '../src/policy.ts';
 import type { StoredPortion } from '../src/portions.ts';
-import { labelsAgree, type PortionReading, PortionReader, type ShownLabel, shownLabelOf } from '../src/readings.ts';
+import {
+  currentReadings,
+  type KnownLabels,
+  labelsAgree,
+  type PortionReading,
+  PortionReader,
+  type ReadingWithContent,
+  type ShownLabel,
+  shownLabelOf,
+  withReading,
+} from '../src/readings.ts';
 
 // A label of the demo policy, as the policy service describes it, with the
 // attribute values an envelope carries for it and a stand-in for its
@@ -39,7 +49,10 @@ const SPECIAL_FRANCE: DemoLabel = {
   xml: '<originatorConfidentialityLabel>SPECIAL FRANCE</originatorConfidentialityLabel>',
 };
 const DEMO_LABELS = [DIFFUSION_RESTREINTE, SPECIAL_FRANCE];
-const POLICY_LABELS = DEMO_LABELS.map((label) => label.view);
+// DEMO-FR has no classification of lacv 9.
+const NO_LABEL_CODE = 'DEMO-FR:9';
+// What the policy service said of the codes the panel asked about.
+const KNOWN_LABELS: KnownLabels = new Map<string, LabelView | null>([...DEMO_LABELS.map(({ view }): [string, LabelView] => [view.code, view]), [NO_LABEL_CODE, null]]);
 
 // A stand-in for ADatP-4774 XML that designates no label of the policy.
 const NO_LABEL_XML = '<originatorConfidentialityLabel>UNKNOWN</originatorConfidentialityLabel>';
@@ -169,7 +182,7 @@ async function shownOnceOpened(portion: StoredPortion, opening: OpenedEnvelope):
   openTdf.answer(ENVELOPE, opening);
   const reading = await reader.read(portion);
   assert.equal(reading.status === 'opened' ? reading.text : reading.status, TEXT);
-  return shownLabelOf(portion, reading, POLICY_LABELS);
+  return shownLabelOf(portion, reading, KNOWN_LABELS);
 }
 
 describe("the panel's reading of portions", () => {
@@ -178,6 +191,15 @@ describe("the panel's reading of portions", () => {
     openTdf.answer(ENVELOPE, { status: 'denied' });
 
     assert.deepEqual(await reader.read(storedPortion(SPECIAL_FRANCE)), { status: 'denied' });
+  });
+
+  it('shows the label in clear of a portion the person may not open once the policy service has given it, and its code when it designates no label', () => {
+    const portion = storedPortion(SPECIAL_FRANCE);
+    const shownWith = (labelCode: string, labels: KnownLabels): ShownLabel => shownLabelOf({ ...portion, labelCode }, { status: 'denied' }, labels);
+
+    assert.deepEqual(shownWith(portion.labelCode, new Map()), { label: null, marking: { text: '…', color: null }, warning: null });
+    assert.deepEqual(shownWith(portion.labelCode, KNOWN_LABELS), { label: SPECIAL_FRANCE.view, marking: SPECIAL_FRANCE.view.marking, warning: null });
+    assert.deepEqual(shownWith(NO_LABEL_CODE, KNOWN_LABELS), { label: null, marking: { text: NO_LABEL_CODE, color: null }, warning: null });
   });
 
   it('shows the label bound to an envelope, when it is the label in clear, without a warning', async () => {
@@ -297,7 +319,7 @@ describe("the panel's reading of portions", () => {
     const { reader, openTdf } = newReader();
     openTdf.answer(ENVELOPE, opened(SPECIAL_FRANCE, null));
 
-    assert.deepEqual(await reader.read({ ...storedPortion(SPECIAL_FRANCE), labelCode: 'DEMO-FR:9' }), { status: 'mislabelled' });
+    assert.deepEqual(await reader.read({ ...storedPortion(SPECIAL_FRANCE), labelCode: NO_LABEL_CODE }), { status: 'mislabelled' });
   });
 
   it('shows a refused portion as refused, without the label it was refused for', async () => {
@@ -305,7 +327,7 @@ describe("the panel's reading of portions", () => {
     openTdf.answer(ENVELOPE, opened(SPECIAL_FRANCE, boundBy('label-authority', DIFFUSION_RESTREINTE.xml)));
     const portion = storedPortion(DIFFUSION_RESTREINTE);
 
-    assert.deepEqual(shownLabelOf(portion, await reader.read(portion), POLICY_LABELS), {
+    assert.deepEqual(shownLabelOf(portion, await reader.read(portion), KNOWN_LABELS), {
       label: null,
       marking: { text: 'Refused label', color: null },
       warning: null,
@@ -320,7 +342,7 @@ describe("the panel's reading of portions", () => {
     const reading = await reader.read(storedPortion(SPECIAL_FRANCE));
     const lowered: StoredPortion = { ...storedPortion(SPECIAL_FRANCE), labelCode: DIFFUSION_RESTREINTE.view.code };
 
-    assert.deepEqual(shownLabelOf(lowered, reading, POLICY_LABELS), {
+    assert.deepEqual(shownLabelOf(lowered, reading, KNOWN_LABELS), {
       label: SPECIAL_FRANCE.view,
       marking: SPECIAL_FRANCE.view.marking,
       warning: "The label bound to this portion's envelope cannot be read.",
@@ -335,7 +357,7 @@ describe("the panel's reading of portions", () => {
     policyService.answering = false;
     const unchecked = await reader.read(portion);
     policyService.answering = true;
-    const checked = shownLabelOf(portion, await reader.read(portion), POLICY_LABELS);
+    const checked = shownLabelOf(portion, await reader.read(portion), KNOWN_LABELS);
 
     assert.deepEqual(
       [unchecked, checked],
@@ -450,5 +472,52 @@ describe("the panel's reading of portions", () => {
     release();
 
     assert.deepEqual([lowered.status, (await restored).status], ['mislabelled', 'mislabelled']);
+  });
+});
+
+describe('the readings that the panel shows', () => {
+  // What the panel keeps once it read a portion, OpenTDF opening the
+  // envelope that it holds, if any, as `opening` says.
+  async function keptOnceRead(portion: StoredPortion, opening: OpenedEnvelope | null = null): Promise<ReadonlyMap<string, ReadingWithContent>> {
+    const { reader, openTdf } = newReader();
+    if (opening !== null && portion.content?.encoding === 'ztdf') {
+      openTdf.answer(portion.content.envelope, opening);
+    }
+    return withReading(new Map(), portion, await reader.read(portion));
+  }
+
+  // An author raises the portion: its label in clear and its envelope change
+  // together, and the panel opens the new envelope.
+  it('shows a changed portion as being read, without the text or the label bound to its previous envelope, until its new envelope opens', async () => {
+    const kept = await keptOnceRead(storedPortion(DIFFUSION_RESTREINTE), opened(DIFFUSION_RESTREINTE, boundBy('label-authority', DIFFUSION_RESTREINTE.xml)));
+    const raised = storedPortion(SPECIAL_FRANCE, CHANGED_ENVELOPE);
+
+    const shown = currentReadings([raised], kept);
+
+    assert.equal(shown.get(raised.id), undefined);
+    assert.deepEqual(shownLabelOf(raised, shown.get(raised.id) ?? null, KNOWN_LABELS), {
+      label: SPECIAL_FRANCE.view,
+      marking: SPECIAL_FRANCE.view.marking,
+      warning: null,
+    });
+  });
+
+  it('keeps the reading of a portion whose label in clear changed without its envelope, and its warning', async () => {
+    const kept = await keptOnceRead(storedPortion(SPECIAL_FRANCE), opened(SPECIAL_FRANCE, boundBy('label-authority', SPECIAL_FRANCE.xml)));
+    const relabelled = { ...storedPortion(SPECIAL_FRANCE), labelCode: DIFFUSION_RESTREINTE.view.code };
+
+    const reading = currentReadings([relabelled], kept).get(relabelled.id) ?? null;
+
+    assert.equal(reading?.status === 'opened' ? reading.text : reading?.status, TEXT);
+    assert.equal(shownLabelOf(relabelled, reading, KNOWN_LABELS).warning, LABEL_MISMATCH);
+  });
+
+  it('shows a text written before encryption as read only while the portion holds it', async () => {
+    const written = { ...storedPortion(DIFFUSION_RESTREINTE), content: { encoding: 'base64', text: TEXT } as const };
+    const kept = await keptOnceRead(written);
+    const rewritten = { ...written, content: { encoding: 'base64', text: 'Another text' } as const };
+
+    assert.deepEqual(currentReadings([written], kept).get(written.id), { status: 'unencrypted', text: TEXT });
+    assert.equal(currentReadings([rewritten], kept).get(rewritten.id), undefined);
   });
 });

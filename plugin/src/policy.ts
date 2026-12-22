@@ -1,3 +1,5 @@
+import { field } from './json.ts';
+
 // Client of the policy service, reached through the portal's relay.
 
 export interface LabelCategory {
@@ -11,6 +13,9 @@ export interface Marking {
   color: string | null;
 }
 
+// What stands for a marking until the policy service has said which.
+export const UNKNOWN_MARKING: Marking = { text: '…', color: null };
+
 export interface LabelView {
   code: string;
   policy: string;
@@ -21,45 +26,164 @@ export interface LabelView {
 
 const RELAY = '/api/policy';
 
-// The panel works with the first policy the service declares.
-export async function fetchDefaultPolicyLabels(): Promise<LabelView[]> {
+// A policy the service declares, with its default label, under which a
+// document without a base label counts, null when the policy allows no label.
+export interface DeclaredPolicy {
+  name: string;
+  defaultLabel: LabelView | null;
+}
+
+// The policy named, or else the first one the service declares, which the
+// panel works with outside any mission.
+export async function fetchPolicy(named: string | null): Promise<DeclaredPolicy> {
   const policies = await getJson(`${RELAY}/policies`);
-  if (!Array.isArray(policies) || policies.length === 0) {
-    throw new Error('The policy service declares no policy');
-  }
-  const first: unknown = policies[0];
-  if (typeof first !== 'object' || first === null || !('name' in first) || typeof first.name !== 'string') {
+  if (!Array.isArray(policies) || !policies.every(isDeclaredPolicy)) {
     throw new Error('Unexpected policy list');
   }
-  return labelListOf(await getJson(`${RELAY}/policies/${encodeURIComponent(first.name)}/labels`));
-}
-
-// The base labels the signed-in person may give a document whose base label
-// is `current`: anyone may raise it, only an administrator cleared for it may
-// lower it.
-export async function fetchBaseLabelChoices(policy: string, current: string | null): Promise<LabelView[]> {
-  const query = current === null ? '' : `?current=${encodeURIComponent(current)}`;
-  return labelListOf(await getJson(`${RELAY}/policies/${encodeURIComponent(policy)}/labels/base-choices${query}`));
-}
-
-// The labels the signed-in person may give a portion whose label is
-// `current`: those their clearance allows, raising it only, unless they are
-// an administrator cleared for it.
-export async function fetchPortionLabelChoices(policy: string, current: string): Promise<LabelView[]> {
-  return labelListOf(await getJson(`${RELAY}/policies/${encodeURIComponent(policy)}/labels/portion-choices?current=${encodeURIComponent(current)}`));
-}
-
-// The labels of a policy that the signed-in person's clearance allows, which
-// the policy service reads from the clearance directory.
-export async function fetchAllowedLabels(policy: string): Promise<LabelView[]> {
-  return labelListOf(await getJson(`${RELAY}/policies/${encodeURIComponent(policy)}/labels/allowed`));
-}
-
-function labelListOf(body: unknown): LabelView[] {
-  if (!Array.isArray(body) || !body.every(isLabelView)) {
-    throw new Error('Unexpected label list');
+  const policy = named === null ? policies[0] : policies.find(({ name }) => name === named);
+  if (policy === undefined) {
+    throw new Error(named === null ? 'The policy service declares no policy' : `The policy service declares no policy ${named}`);
   }
-  return body;
+  return policy;
+}
+
+function isDeclaredPolicy(value: unknown): value is DeclaredPolicy {
+  return (
+    typeof value === 'object' &&
+    value !== null &&
+    'name' in value &&
+    typeof value.name === 'string' &&
+    'defaultLabel' in value &&
+    (value.defaultLabel === null || isLabelView(value.defaultLabel))
+  );
+}
+
+// The label that a code designates, null when it designates no valid label,
+// and whether the signed-in person's clearance allows it.
+export interface LabelDecision {
+  granted: boolean;
+  label: LabelView | null;
+}
+
+// One decision for each code, in their order.
+export async function fetchLabelDecisions(codes: readonly string[]): Promise<LabelDecision[]> {
+  const body = await postJson(`${RELAY}/labels/decisions`, { codes }, 'The policy service gave no decision on labels');
+  const decisions = field(body, 'decisions');
+  if (!Array.isArray(decisions) || decisions.length !== codes.length) {
+    throw new Error('Unexpected label decisions answer');
+  }
+  return decisions.map((decision: unknown) => {
+    const label = field(decision, 'label');
+    return { granted: field(decision, 'granted') === true, label: isLabelView(label) ? label : null };
+  });
+}
+
+// What a label is chosen for, step by step: the base label of a document, the
+// label of a portion, or the base label of an uploaded file, which the
+// person's clearance allows (ADR 0024), instead of `current` when there is
+// one, in the space of a mission that the policy service checks is open to
+// the person, or outside any mission when it is null (ADR 0022).
+export interface LabelQuestion {
+  policy: string;
+  mission: string | null;
+  role: 'base' | 'portion' | 'upload';
+  current: string | null;
+}
+
+export interface NamedChoices {
+  classification: string | null;
+  categories: { tagSet: string; values: string[] }[];
+}
+
+// Why a value is not possible beside the choices so far, `as-it-is` for one
+// that the label may only hold as it is. The words are those of markings.
+export type Refusal =
+  | { rule: 'obsolete' | 'as-it-is' | 'no-label' }
+  | { rule: 'not-at' | 'only-at'; classification: string }
+  | { rule: 'not-with'; values: string[] }
+  | { rule: 'at-most'; count: number };
+
+// Why the label must hold a value: another choice requires it, or the policy
+// itself when `by` is null; the label may only be raised; the mission's space
+// or the person's clearance requires it; it goes with a value that the label
+// may only hold as it is; or the tag set `by` names takes at least `count` of
+// its values.
+export type Reason = { rule: 'required' | 'kept' | 'mission' | 'clearance' | 'as-it-is'; by: string | null } | { rule: 'at-least'; by: string; count: number };
+
+export interface ClassificationChoice {
+  name: string;
+  marking: string;
+  refusal: Refusal | null;
+}
+
+export interface CategoryChoice {
+  name: string;
+  marking: string;
+  chosen: boolean;
+  // Why a chosen one may not be left out, null when it may.
+  fixed: Reason | null;
+  refusal: Refusal | null;
+}
+
+export interface TagSetChoice {
+  name: string;
+  // Whether choosing one of its values replaces the one chosen.
+  single: boolean;
+  mayBeEmpty: boolean;
+  categories: CategoryChoice[];
+}
+
+// What may still be chosen beside the choices so far, and the label they form
+// (ADR 0023). A value that the person may never give there is not in it.
+export interface LabelStep {
+  // The person's own choices that still hold, which the next step starts from.
+  choices: NamedChoices;
+  // The markings of those that no longer do.
+  dropped: string[];
+  classifications: ClassificationChoice[];
+  // None before a classification is chosen.
+  tagSets: TagSetChoice[];
+  // What the label still has to hold: one of these values, or, for a tag
+  // set's minimum, as many of them as its reason counts, those it holds
+  // included; all of that tag set when it is not null.
+  missing: (Reason & { tagSet: string | null; values: string[] })[];
+  // The label formed, null while the choices form none, and whether the
+  // person's clearance allows it.
+  label: LabelView | null;
+  readable: boolean;
+  // Whether what would lower the current label is left out, since the person
+  // may only raise it.
+  raisingOnly: boolean;
+}
+
+// The step that follows the choices or, without any, the first one.
+export async function fetchLabelStep({ policy, mission, role, current }: LabelQuestion, choices: NamedChoices | null): Promise<LabelStep> {
+  const place = mission === null ? '' : `?mission=${encodeURIComponent(mission)}`;
+  const step = await postJson(
+    `${RELAY}/policies/${encodeURIComponent(policy)}/labels/steps${place}`,
+    { role, current, choices },
+    'The policy service gave no label choices',
+  );
+  if (!isLabelStep(step)) {
+    throw new Error('Unexpected label choices answer');
+  }
+  return step;
+}
+
+function isLabelStep(value: unknown): value is LabelStep {
+  const label = field(value, 'label');
+  const tagSets = field(value, 'tagSets');
+  return (
+    Array.isArray(field(field(value, 'choices'), 'categories')) &&
+    isStringList(field(value, 'dropped')) &&
+    Array.isArray(field(value, 'classifications')) &&
+    Array.isArray(tagSets) &&
+    tagSets.every((tagSet: unknown) => Array.isArray(field(tagSet, 'categories'))) &&
+    Array.isArray(field(value, 'missing')) &&
+    (label === null || isLabelView(label)) &&
+    typeof field(value, 'readable') === 'boolean' &&
+    typeof field(value, 'raisingOnly') === 'boolean'
+  );
 }
 
 // ADatP-4774 XML of a label, created now for the calling user.

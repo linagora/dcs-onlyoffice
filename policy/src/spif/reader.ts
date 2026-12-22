@@ -1,6 +1,9 @@
+import { createHash } from 'node:crypto';
 import { readdir, readFile } from 'node:fs/promises';
 import path from 'node:path';
 import type { Element } from '@xmldom/xmldom';
+import { ancestorNamed, SIGNATURE_NAMESPACE } from '../binding-signature.ts';
+import { countedValues, isChoosable, type Label, type LabelRequest, validateLabel, valuesIn } from '../labels.ts';
 import { childrenNamed, parseXml } from '../xml.ts';
 import { categoryNamed, classificationNamed, sameName, tagSetNamed } from './lookup.ts';
 import { readPolicySettings, settingsFileOf } from './policy-settings.ts';
@@ -8,8 +11,10 @@ import type {
   CategoryGroup,
   CategoryTagSet,
   CategoryType,
+  IssuedSpif,
   MarkingPhrase,
   MarkingQualifier,
+  NationalContext,
   QualifierCode,
   RequiredCategoryRule,
   RollupIndicator,
@@ -58,11 +63,16 @@ export async function loadPolicies(directory: string): Promise<SecurityPolicy[]>
   }
   const policies: SecurityPolicy[] = [];
   for (const file of files) {
-    const issued = parseSpif(await readFile(path.join(directory, file), 'utf8'), file);
+    const fromSpif = parseSpif(await readFile(path.join(directory, file)), file);
     const settingsFile = settingsFileOf(file);
-    const policy = entries.includes(settingsFile) ? withSettings(issued, await readFile(path.join(directory, settingsFile), 'utf8'), settingsFile) : issued;
+    const policy = entries.includes(settingsFile) ? withSettings(fromSpif, await readFile(path.join(directory, settingsFile), 'utf8'), settingsFile) : fromSpif;
     if (policies.some((existing) => sameName(existing.name, policy.name))) {
       throw new SpifError(`${file}: policy ${policy.name} is already defined by another SPIF`);
+    }
+    // A mission profile designates a policy by its OID.
+    const sameOid = policies.find((existing) => existing.oid === policy.oid);
+    if (sameOid !== undefined) {
+      throw new SpifError(`${file}: policy ${policy.name} has the OID ${policy.oid}, which policy ${sameOid.name} of ${sameOid.sourceFile} has already`);
     }
     policies.push(policy);
   }
@@ -88,16 +98,67 @@ function withSettings(policy: SecurityPolicy, text: string, settingsFile: string
     if (indicator !== null && policy.rollupIndicator !== null && !sameIndicator(indicator, policy.rollupIndicator)) {
       throw new SpifError(`the settings give the rollup indicator ${described(indicator)}, where the SPIF's extensions give ${described(policy.rollupIndicator)}`);
     }
-    return {
+    // Checked again: the rollup indicator that the settings name is a value
+    // that no label may be given.
+    const configured = checkSelectionLimits({
       ...policy,
       attributeNamespace: namespace ?? policy.attributeNamespace,
       rollupIndicator: informativeRollupIndicator(policy, indicator ?? policy.rollupIndicator),
-    };
+      nationalContext: settings.nationalContext === null ? null : grantingNationalContext(policy, settings.nationalContext),
+    });
+    return settings.defaultLabel === null ? configured : { ...configured, defaultLabel: allowedDefaultLabel(configured, settings.defaultLabel) };
   });
 }
 
-export function parseSpif(xml: string, sourceFile: string): SecurityPolicy {
-  return inFile(sourceFile, () => readPolicy(parseSpifXml(xml), sourceFile));
+// The default label the settings give: a label the policy allows, without the
+// rollup indicator, which only a document label holds, nor a value of the tag
+// set of the national context, which only the documents of a mission's space
+// hold.
+function allowedDefaultLabel(policy: SecurityPolicy, given: LabelRequest): Label {
+  const validation = validateLabel(policy, given);
+  if (!validation.valid) {
+    throw new SpifError(`the default label is not a label of ${policy.name}: ${validation.errors.join('; ')}`);
+  }
+  const { rollupIndicator, nationalContext } = policy;
+  if (rollupIndicator !== null && valuesIn(validation.label, rollupIndicator.tagSet).includes(rollupIndicator.category)) {
+    throw new SpifError(`the default label holds the rollup indicator, ${described(rollupIndicator)}, which only a document label holds`);
+  }
+  const contextValues = nationalContext === null ? [] : valuesIn(validation.label, nationalContext.tagSet);
+  if (nationalContext !== null && contextValues.length > 0) {
+    throw new SpifError(
+      `the default label holds ${contextValues.join(', ')} of ${nationalContext.tagSet}, the tag set of the national context, which only a document of a mission's space holds`,
+    );
+  }
+  return validation.label;
+}
+
+// The national context the settings give, spelt as the SPIF spells it: a
+// category that grants access, as a mission's context value must be.
+function grantingNationalContext(policy: SecurityPolicy, given: NationalContext): NationalContext {
+  const tagSet = tagSetNamed(policy, given.tagSet);
+  const category = tagSet === null ? null : categoryNamed(tagSet, given.category);
+  if (tagSet === null || category === null) {
+    throw new SpifError(`the national context ${described(given)} is not a category of ${policy.name}`);
+  }
+  if (tagSet.type === 'INFORMATIVE') {
+    throw new SpifError(`the national context ${described(given)} is a category of an informative tag set of ${policy.name}`);
+  }
+  if (category.obsolete) {
+    throw new SpifError(`the national context ${described(given)} is an obsolete category of ${policy.name}`);
+  }
+  // Outside a mission's space, a label holds no value of that tag set.
+  if (tagSet.minSelection > 0) {
+    throw new SpifError(
+      `the national context ${described(given)} is a category of ${tagSet.name}, which requires at least ${countedValues(tagSet.minSelection)}: no label outside a mission's space may hold one`,
+    );
+  }
+  return { tagSet: tagSet.name, category: category.name };
+}
+
+// The policy of a SPIF, as its authority issued it, byte for byte.
+export function parseSpif(bytes: Uint8Array, sourceFile: string): SecurityPolicy {
+  const issued: IssuedSpif = { sha256: createHash('sha256').update(bytes).digest('hex'), xml: new TextDecoder().decode(bytes) };
+  return inFile(sourceFile, () => readPolicy(parseSpifXml(issued.xml), sourceFile, issued));
 }
 
 // A read of a file of the folder, whose errors name the file.
@@ -118,7 +179,7 @@ function parseSpifXml(xml: string): Element {
   return parsed.root;
 }
 
-function readPolicy(root: Element, sourceFile: string): SecurityPolicy {
+function readPolicy(root: Element, sourceFile: string, issued: IssuedSpif): SecurityPolicy {
   if (root.namespaceURI !== SPIF_NAMESPACE || root.localName !== 'SPIF') {
     throw new SpifError(`the root element must be SPIF in namespace ${SPIF_NAMESPACE}`);
   }
@@ -138,17 +199,20 @@ function readPolicy(root: Element, sourceFile: string): SecurityPolicy {
   const policy: SecurityPolicy = {
     name: requiredAttribute(policyId, 'name'),
     oid: requiredAttribute(policyId, 'id'),
-    version: root.getAttribute('version') || null,
+    version: root.getAttribute('version') || '1',
+    issued,
     rollupIndicator: readRollupIndicator(root),
+    nationalContext: null,
+    defaultLabel: null,
     attributeNamespace: readAttributeNamespace(root),
     classifications,
     tagSets,
-    policyPhrase: readPolicyPhrase(root),
+    markings: readMarkings(root),
     qualifiers: readQualifiers(root),
     sourceFile,
   };
   checkConsistency(policy);
-  return { ...policy, rollupIndicator: informativeRollupIndicator(policy, policy.rollupIndicator) };
+  return checkSelectionLimits({ ...policy, rollupIndicator: informativeRollupIndicator(policy, policy.rollupIndicator) });
 }
 
 function readClassification(element: Element): SecurityClassification {
@@ -173,13 +237,16 @@ function readTagSet(element: Element): CategoryTagSet {
   const tag = tags[0];
   const oid = requiredAttribute(element, 'id');
   const maxSelection = tag.getAttribute('maxSelection');
+  const minSelection = tag.getAttribute('minSelection');
   return {
     name,
     oid,
     codeArc: oid.slice(oid.lastIndexOf('.') + 1),
     type: categoryType(tag, name),
     singleSelection: tag.getAttribute('singleSelection') === 'true',
-    maxSelection: maxSelection === null || maxSelection === '' ? null : parseInteger(maxSelection, 'maxSelection', tag),
+    // The schema's "unbounded" sets no maximum.
+    maxSelection: maxSelection === null || maxSelection === '' || maxSelection === 'unbounded' ? null : parseInteger(maxSelection, 'maxSelection', tag),
+    minSelection: minSelection === null ? 0 : parseInteger(minSelection, 'minSelection', tag),
     categories: children(tag, 'tagCategory').map(readTagCategory),
     qualifiers: readQualifiers(tag),
   };
@@ -239,7 +306,7 @@ function readCategoryGroup(element: Element): CategoryGroup {
 
 function readMarkings(element: Element): MarkingPhrase[] {
   return children(element, 'markingData').map((marking) => ({
-    phrase: marking.getAttribute('phrase') ?? '',
+    phrase: marking.getAttribute('phrase'),
     language: languageOf(marking),
     codes: children(marking, 'code').map((code) => (code.textContent ?? '').trim()),
   }));
@@ -273,13 +340,6 @@ function languageOf(element: Element): string | null {
   return element.getAttributeNS(XML_NAMESPACE, 'lang') || null;
 }
 
-// SPIF-level markingData with the replacePolicy code replaces the policy name in
-// markings; an empty phrase removes it, as French markings do.
-function readPolicyPhrase(root: Element): string | null {
-  const replacement = readMarkings(root).find((marking) => marking.codes.includes('replacePolicy'));
-  return replacement === undefined ? null : replacement.phrase;
-}
-
 function readRollupIndicator(root: Element): RollupIndicator | null {
   const indicator = projectExtension(root, 'rollupIndicator');
   return indicator === null ? null : { tagSet: requiredAttribute(indicator, 'tagSet'), category: requiredAttribute(indicator, 'category') };
@@ -295,10 +355,13 @@ function attributeNamespaceOf(name: string): string {
   return name.toLowerCase();
 }
 
-// Project extensions sit in the SPIF's `extensions` element.
+// Project extensions sit in the SPIF's `extensions` element, outside any
+// signature there: a signature over the whole SPIF covers all of it but
+// itself.
 function projectExtension(root: Element, localName: string): Element | null {
   const extensions = optionalChild(root, 'extensions');
-  return extensions === null ? null : (Array.from(extensions.getElementsByTagNameNS(EXTENSION_NAMESPACE, localName))[0] ?? null);
+  const found = extensions === null ? [] : Array.from(extensions.getElementsByTagNameNS(EXTENSION_NAMESPACE, localName));
+  return found.find((element) => ancestorNamed(element, SIGNATURE_NAMESPACE, 'Signature') === null) ?? null;
 }
 
 // The rollup indicator, from the SPIF's extensions or the settings beside
@@ -348,6 +411,27 @@ function checkConsistency(policy: SecurityPolicy): SecurityPolicy {
           throw new SpifError(`category ${category.name} refers to unknown tag set ${group.tagSet}`);
         }
       }
+    }
+  }
+  return policy;
+}
+
+// A tag set's minimum must leave a label some way to reach it: no more than
+// its maximum, nor than the values a label may hold, neither obsolete nor the
+// rollup indicator, which only a document label holds.
+function checkSelectionLimits(policy: SecurityPolicy): SecurityPolicy {
+  for (const tagSet of policy.tagSets) {
+    const { name, minSelection, maxSelection } = tagSet;
+    const required = `tag set ${name} requires at least ${countedValues(minSelection)}`;
+    if (tagSet.singleSelection && minSelection > 1) {
+      throw new SpifError(`${required} but allows a single one`);
+    }
+    if (maxSelection !== null && minSelection > maxSelection) {
+      throw new SpifError(`${required} but allows at most ${maxSelection}`);
+    }
+    const holdable = tagSet.categories.filter((category) => isChoosable(policy, tagSet, category)).length;
+    if (minSelection > holdable) {
+      throw new SpifError(`${required} but a label may hold ${holdable} of them`);
     }
   }
   return policy;

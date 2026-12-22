@@ -53,9 +53,18 @@ test("OpenTDF resolves each person's clearance from the clearance directory", as
   expect(resolvedClearances(answer.body)).toEqual({
     alice: {
       classifications: ['DEMO-FR:DIFFUSION RESTREINTE'],
-      categories: ['DEMO-FR:Releasable To:NATO', 'DEMO-FR:Special Handling:SPECIAL FRANCE'],
+      categories: [
+        'DEMO-FR:Context:NATIONAL',
+        'DEMO-FR:Context:NORTHWIND 26',
+        'DEMO-FR:Releasable To:FRA',
+        'DEMO-FR:Releasable To:NATO',
+        'DEMO-FR:Special Handling:SPECIAL FRANCE',
+      ],
     },
-    bob: { classifications: ['DEMO-FR:DIFFUSION RESTREINTE'], categories: ['DEMO-FR:Releasable To:NATO'] },
+    bob: {
+      classifications: ['DEMO-FR:DIFFUSION RESTREINTE'],
+      categories: ['DEMO-FR:Context:NORTHWIND 26', 'DEMO-FR:Releasable To:GBR', 'DEMO-FR:Releasable To:NATO'],
+    },
     chloe: { classifications: ['DEMO-FR:NON PROTEGE'], categories: [] },
     dan: { classifications: [], categories: [] },
     erin: { classifications: [], categories: [] },

@@ -4,6 +4,7 @@ import JSZip from 'jszip';
 import { storeDocument } from './support/deployment.ts';
 import { openDocument, openNewDocument } from './support/documents.ts';
 import { expect, test } from './support/fixtures.ts';
+import { setBaseLabel } from './support/labels.ts';
 import { markedText } from './support/marker.ts';
 import { pluginPanel } from './support/plugin.ts';
 import { forceSavedXlsx, storedFile } from './support/portions.ts';
@@ -31,7 +32,7 @@ const EXCEL_LIMIT = 255;
 
 async function labelledWorkbook(page: Page, marking: string): Promise<string> {
   const documentId = await openNewDocument(page, WORKBOOK_TEMPLATE);
-  await pluginPanel(page).getByLabel('Base label').selectOption({ label: marking });
+  await setBaseLabel(page, marking);
   await expect(pluginPanel(page).getByTestId('document-label-marking')).toHaveText(marking);
   return documentId;
 }
@@ -107,7 +108,7 @@ test('a section too long to fit beside the marking within 255 characters gives w
   await storeDocument(documentId, await zip.generateAsync({ type: 'uint8array' }), '.xlsx');
   await openDocument(page, documentId);
 
-  await pluginPanel(page).getByLabel('Base label').selectOption({ label: RELEASABLE_TO_NATO });
+  await setBaseLabel(page, RELEASABLE_TO_NATO);
 
   // With the left section, even alone, the header would exceed 255
   // characters: it gives way, and the right one fits beside the marking.

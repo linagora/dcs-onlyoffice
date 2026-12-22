@@ -28,7 +28,7 @@ SECRETS="ONLYOFFICE_JWT_SECRET OIDC_CLIENT_SECRET OPENTDF_DB_PASSWORD OPENTDF_PL
 AUTHORITY_SETTINGS="BINDING_TRUST_ANCHORS BINDING_AUTHORITY_KEY"
 # Those of the demo authorities of mission profiles' two roles, when
 # deploy/.env trusts no authority of either: no service reads their keys,
-# with which the tests certify the signers of their profiles.
+# with which the tests and the demo certify the signers of their profiles.
 MISSION_AUTHORITY_SETTINGS="MISSION_AUTHORITY_TRUST_ANCHORS MISSION_AUTHORITY_KEY ENDORSING_AUTHORITY_TRUST_ANCHORS ENDORSING_AUTHORITY_KEY"
 
 # Where the keys and certificates are generated.

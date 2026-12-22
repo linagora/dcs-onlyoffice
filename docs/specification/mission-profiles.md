@@ -72,7 +72,7 @@ The `Profile` element MUST carry the attribute `Id` with the value `profile`, an
 
 ### 3.2 Policies
 
-`Policies` holds one `Policy` for each security policy the profile designates, with its `oid`, its `version`, as its SPIF's `version` attribute gives it, and `sha256`, the SHA-256 digest of the SPIF file, in lowercase hexadecimal. Exactly one carries `governing="true"`: the national policy of which the mission is a context value. The others, `governing="false"`, are the policies under which the mission's documents may be released.
+`Policies` holds one `Policy` for each security policy the profile designates, with its `oid`, its `version`, as its SPIF's `version` attribute gives it, `1` for a SPIF that gives none, as the SPIF schema's default, and `sha256`, the SHA-256 digest of the SPIF file, in lowercase hexadecimal. Exactly one carries `governing="true"`: the national policy of which the mission is a context value. The others, `governing="false"`, are the policies under which the mission's documents may be released.
 
 ### 3.3 Issuers
 

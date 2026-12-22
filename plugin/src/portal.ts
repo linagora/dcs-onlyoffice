@@ -9,6 +9,21 @@ export function documentIdOf(info: PluginInfo): string | null {
     : null;
 }
 
+// The mission whose space the document belongs to, which the host names in
+// the plugin's options; null for a document outside any mission.
+export function missionOf(info: PluginInfo): string | null {
+  const options = info.options;
+  return typeof options === 'object' && options !== null && 'mission' in options && typeof options.mission === 'string' ? options.mission : null;
+}
+
+// The policy whose labels the panel works with, which the host names in the
+// plugin's options for a document of an open mission's space: the one that
+// governs the mission; null for the first one the policy service declares.
+export function policyOf(info: PluginInfo): string | null {
+  const options = info.options;
+  return typeof options === 'object' && options !== null && 'policy' in options && typeof options.policy === 'string' ? options.policy : null;
+}
+
 // The public address of a stored portion's portion page, on the portal the
 // panel runs on, which names the document and the portion only.
 export function portionPageAddress(documentId: string, portionId: string): string {

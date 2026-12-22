@@ -3,6 +3,7 @@ import { browserFetch, openDocument, openNewDocument } from './support/documents
 import { type DocxInspection, type HeaderFooter, pageMarkingTexts, parsedTag } from './support/docx.ts';
 import { expect, test } from './support/fixtures.ts';
 import { stringField } from './support/json.ts';
+import { setBaseLabel } from './support/labels.ts';
 import { markedText } from './support/marker.ts';
 import { addCustomXmlParts, holdPanelCommands, pluginFrame, pluginPanel, restoreEditorCommands, rewordPageMarking } from './support/plugin.ts';
 import { forceSavedDocx, insertPortion, leaveAndWaitForSave } from './support/portions.ts';
@@ -55,10 +56,9 @@ test('after an insertion, the page marking opens every header and closes every f
 
 test('the page marking follows the base label', async ({ page }) => {
   const documentId = await openNewDocument(page, 'exercise-northwind.docx');
-  const panel = pluginPanel(page);
 
   for (const marking of [DIFFUSION_RESTREINTE, SPECIAL_FRANCE]) {
-    await panel.getByLabel('Base label').selectOption({ label: marking });
+    await setBaseLabel(page, marking);
     const docx = await forceSavedDocx(page, documentId, (saved) => pageMarkingTexts(saved).every((text) => text === marking));
     expect(pageMarkingTexts(docx)).toEqual(EVERY_HEADER_AND_FOOTER.map(() => marking));
   }
@@ -102,7 +102,7 @@ test('a co-author who opens the saved document changes nothing in it', async ({ 
 
 test('a page marking changed by hand is written again', async ({ page }) => {
   const documentId = await openNewDocument(page, 'exercise-northwind.docx');
-  await pluginPanel(page).getByLabel('Base label').selectOption({ label: DIFFUSION_RESTREINTE });
+  await setBaseLabel(page, DIFFUSION_RESTREINTE);
   await forceSavedDocx(page, documentId, (saved) => pageMarkingTexts(saved).every((text) => text === DIFFUSION_RESTREINTE));
   const frame = await pluginFrame(page);
 

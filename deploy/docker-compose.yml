@@ -173,9 +173,13 @@ services:
       BINDING_PREVIOUS_CERTIFICATES: ${BINDING_PREVIOUS_CERTIFICATES:-}
       # The anchors of each role of mission profiles, and the lists that give
       # the status of their certificates (ADR 0018); without the anchors of
-      # both, the service imports no profile.
+      # both, the service imports no profile. The anchors of the policy
+      # authorities verify the signatures of the SPIFs that profiles
+      # designate; without them, a profile that designates a signed SPIF is
+      # refused (ADR 0021).
       MISSION_AUTHORITY_TRUST_ANCHORS: ${MISSION_AUTHORITY_TRUST_ANCHORS:-}
       ENDORSING_AUTHORITY_TRUST_ANCHORS: ${ENDORSING_AUTHORITY_TRUST_ANCHORS:-}
+      POLICY_AUTHORITY_TRUST_ANCHORS: ${POLICY_AUTHORITY_TRUST_ANCHORS:-}
       MISSION_REVOCATION_LISTS: ${MISSION_REVOCATION_LISTS:-}
     volumes:
       - ./spif:/spif:ro
