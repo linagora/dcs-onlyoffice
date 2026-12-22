@@ -10,8 +10,8 @@
 # that requires TLS 1.2 beside it takes, in each server, the two lines
 # commented out instead, with ECDHE key exchange and AES-GCM only. Each
 # server tells browsers to come back over HTTPS alone for a year (HSTS), for
-# its own host name: the domain may hold other sites. It needs
-# this map in the http block:
+# its host name: includeSubDomains would only add the names below it, which
+# the stack does not serve. It needs this map in the http block:
 #   map $http_upgrade $connection_upgrade { default upgrade; "" close; }
 # No authentication gate may sit in front of these sites: the editor's
 # websockets and the token-authenticated OpenTDF calls would break.

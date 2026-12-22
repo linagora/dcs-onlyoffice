@@ -91,7 +91,7 @@ To switch from one Document Server to another, or back with `engine: onlyoffice`
 - The stored documents' volume, which `helm uninstall` keeps, as Kubernetes keeps the database's. The portal copies the demo documents there at each start, those the volume lacks, unless `portal.seedDemoDocuments` is `false`.
 - Three Ingresses: `portail.`, `docs.` and `tdf.` lead to the portal, the Document Server and OpenTDF.
 
-The ingress controller tells browsers to come back over HTTPS alone, with `Strict-Transport-Security` (HSTS), as the [nginx site](hosting.md#reverse-proxy) does. ingress-nginx sends it by default, but with `includeSubDomains`, which binds every host of the domain: set `hsts-include-subdomains: "false"` in its ConfigMap unless all of them serve HTTPS.
+The ingress controller is to tell browsers to come back over HTTPS alone, with `Strict-Transport-Security` (HSTS), as the [nginx site](hosting.md#reverse-proxy) does; another controller than ingress-nginx may need a setting of its own for it. ingress-nginx sends it by default, with `includeSubDomains`, which only covers the names below each host name, such as `*.portail.<domain>`, not the other sites of the domain.
 
 The portal answers `/internal/`, which only the Document Server may call, as unknown to requests that carry the forwarding headers of the ingress controller ([Reverse proxy](hosting.md#reverse-proxy)).
 
