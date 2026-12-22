@@ -133,6 +133,15 @@ The policy service loads every SPIF of `deploy/spif`, mounted as `/spif`, as iss
 
 A SPIF that carries the platform's extensions, `dcs:attributeNamespace` and `dcs:rollupIndicator` in the namespace `urn:linagora:dcs:spif:1`, loads as before; settings beside it that give another value stop the policy service at its start, naming both. Other JSON files of the folder, such as the label mapping, are no policy settings. Neither Git nor the images take the files of the folder whose name starts with `local-`: name a policy that must not be published, and its settings, that way. Run `docker compose restart policy` after changing a SPIF or its settings, then `docker compose run --rm opentdf-provisioning` to provision a new policy.
 
+Every label holds at least `minSelection` values of each tag set, at every classification, as SPIF schema 2.1 defines it. The panel says how many values of the tag set the label has to hold, at least, and which values count toward it. It chooses the values that the minimum leaves no choice about, and offers no classification at which the minimum cannot be reached. The policy service refuses any other label, at a save as at an upload.
+
+These values of `minSelection` stop the policy service at its start:
+- one that is negative or not an integer, and the message names the attribute;
+- one that exceeds the tag set's `maxSelection`, or 1 for a tag set of a single value (`singleSelection`);
+- one that exceeds the number of its values that a label may hold, neither obsolete nor the rollup indicator.
+
+Except where noted, the message names the tag set. A `maxSelection` of `unbounded` sets no maximum.
+
 A mission profile designates its policies by OID, version and the digest of their SPIF: the policy service imports a profile only when each policy it designates is loaded with that version and digest, and checks them again at each start ([ADR 0021](adr/0021-an-instance-checks-the-policies-a-profile-designates.md)). Two SPIFs of one OID stop it at its start; a SPIF that gives no version is version 1. A signed SPIF counts only when its signature verifies: one XML signature over the whole SPIF, wherever it sits in the file, which carries its certificate and uses algorithms of ADatP-4778.2 Version 2's Tables 3 and 4, whatever `ALGORITHMS` narrows, and whose certificate leads, by a certification path valid at the creation date the SPIF gives, to an anchor of `POLICY_AUTHORITY_TRUST_ANCHORS`. That setting holds the certificates of the trust anchors of the policy authorities, which issue SPIFs, as base64-encoded PEM, several one after the other, and is empty by default; `MISSION_REVOCATION_LISTS` gives the status of the certificates on those paths, and `BINDING_STATUS_MAX_AGE_HOURS` and `BINDING_STATUS_FETCH` apply. Without the anchors, a profile that designates a signed SPIF is refused, with the reason; an unsigned SPIF needs none. A setting that holds no certificate stops the policy service at its start.
 
 To load a new version of a policy that mission profiles designate:
@@ -140,6 +149,8 @@ To load a new version of a policy that mission profiles designate:
 1. Have the mission authority of each mission whose profile designates the policy issue a new version of the profile that designates the new SPIF, by its version and digest, and have it endorsed.
 2. Put the new SPIF in place of the old one, with its settings beside it, and run `docker compose restart policy`, then the provisioning job, as after any change of a SPIF; with the Helm chart, give it in `policy.spifs` and run `helm upgrade`.
 3. The missions whose newest profile designates the previous version now have no profile in force, nor are they open: the portal's **Missions** page lists them, with their version and the reason, to the administrators whose clearance allows the profile's label, and counts the others, among them any mission whose profile's label is under a policy that the instance no longer loads; at its start, the policy service logs the reason of each. Import their new profiles there.
+
+A label that a new version of a policy no longer allows, such as one that holds fewer values of a tag set than a new `minSelection`, has no transition, whether mission profiles designate the policy or not. The policy service refuses to sign a save of a document that holds one, as for any label that its policy does not allow. Nor does it start the steps of a new label from it.
 
 ## The portal's key
 

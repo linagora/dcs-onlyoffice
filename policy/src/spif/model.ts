@@ -63,6 +63,8 @@ export interface CategoryTagSet {
   type: CategoryType;
   singleSelection: boolean;
   maxSelection: number | null;
+  // The least number of its values that every label holds, 0 for none.
+  minSelection: number;
   categories: TagCategory[];
   qualifiers: MarkingQualifier[];
 }

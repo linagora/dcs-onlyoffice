@@ -8,6 +8,7 @@ import { type Person, relayHeaders } from './client.ts';
 interface Reason {
   rule: string;
   by: string | null;
+  count?: number;
 }
 
 interface Refusal {
@@ -171,8 +172,9 @@ export function missingOf(step: Step): string[] {
   return step.missing.map(({ values, ...reason }) => `${reasonText(reason)}: ${values.join(' or ')}`);
 }
 
-function reasonText({ rule, by }: Reason): string {
-  return by === null ? rule : `${rule} by ${by}`;
+function reasonText({ rule, by, count }: Reason): string {
+  const counted = count === undefined ? rule : `${rule} ${count}`;
+  return by === null ? counted : `${counted} by ${by}`;
 }
 
 function refusalText(refusal: Refusal | null): string {

@@ -1,4 +1,4 @@
-import { type LabelBounds, type LabelParts, type LabelRules, mostOf, type Requirement, type RequirementRule } from './label-rules.ts';
+import { heldAmong, type LabelBounds, type LabelParts, type LabelRules, mostOf, type Requirement, type RequirementRule } from './label-rules.ts';
 import { type Label, type LabelRequest, requireCategory, requireClassification, requireTagSet, validateLabel } from './labels.ts';
 import { categoryPhrase, classificationMarkingText } from './marking.ts';
 import { sameName } from './spif/lookup.ts';
@@ -21,11 +21,9 @@ export type Refusal =
   | { rule: 'at-most'; count: number };
 
 // Why a label must hold a value, and the marking of the choice that asks for
-// it when one does.
-export interface Reason {
-  rule: RequirementRule | 'as-it-is';
-  by: string | null;
-}
+// it when one does; or the tag set whose minimum asks for it, and how many of
+// its values the label holds at least.
+export type Reason = { rule: Exclude<RequirementRule, 'at-least'> | 'as-it-is'; by: string | null } | { rule: 'at-least'; by: string; count: number };
 
 export interface ClassificationChoice {
   name: string;
@@ -66,8 +64,9 @@ export interface LabelStep {
   classifications: ClassificationChoice[];
   // None before a classification is chosen.
   tagSets: TagSetChoice[];
-  // What the label still has to hold: one of these values, all of that tag
-  // set when it is not null.
+  // What the label still has to hold: one of these values, or, for a tag
+  // set's minimum, as many of them as its reason counts, those it holds
+  // included; all of that tag set when it is not null.
   missing: (Reason & { tagSet: string | null; values: string[] })[];
   // The label that the choices form, null while they form none.
   label: Label | null;
@@ -154,14 +153,20 @@ export function labelStep(policy: SecurityPolicy, offer: LabelOffer, asked: Chos
   const fixed = new Set([...(completion(holding(picked)) ?? NONE)].filter((category) => completion(holding(without(picked, category)), bounds, new Set([category])) === null));
   const chosen = union(picked, fixed);
 
-  const reasonOf = ({ rule, by }: Requirement): Reason => ({ rule, by: by === null ? null : 'hierarchy' in by ? classificationMarkingText(by, language) : phraseOf(by) });
+  const reasonOf = (requirement: Requirement): Reason => {
+    if (requirement.rule === 'at-least') {
+      return { rule: requirement.rule, by: requirement.by.name, count: requirement.least };
+    }
+    const { rule, by } = requirement;
+    return { rule, by: by === null ? null : 'hierarchy' in by ? classificationMarkingText(by, language) : phraseOf(by) };
+  };
   const reasonToHold = (category: TagCategory): Reason => {
     const [kept] = [...chosen].filter((one) => bounds.barred.has(one));
     if (kept !== undefined) {
       return { rule: 'as-it-is', by: phraseOf(kept) };
     }
     const others = without(chosen, category);
-    const requirement = rules.requirementsOn(holding(others), bounds).find(({ among }) => among.has(category) && ![...among].some((one) => others.has(one)));
+    const requirement = rules.requirementsOn(holding(others), bounds).find(({ among, least }) => among.has(category) && heldAmong(among, others) < least);
     return requirement === undefined ? { rule: 'required', by: null } : reasonOf(requirement);
   };
 
@@ -219,9 +224,9 @@ export function labelStep(policy: SecurityPolicy, offer: LabelOffer, asked: Chos
 
   const missing = rules
     .requirementsOn(holding(chosen), bounds)
-    .filter(({ among }) => ![...among].some((category) => chosen.has(category)))
+    .filter(({ among, least }) => heldAmong(among, chosen) < least)
     .map((requirement) => {
-      const possible = [...requirement.among].filter((category) => completion(holding(union(chosen, new Set([category])))) !== null);
+      const possible = [...requirement.among].filter((category) => chosen.has(category) || completion(holding(union(chosen, new Set([category])))) !== null);
       const tagSets = new Set(possible.map((category) => rules.tagSetOf(category).name));
       const [tagSet = null] = tagSets;
       return { ...reasonOf(requirement), tagSet: tagSets.size === 1 ? tagSet : null, values: phrasesOf(possible) };
