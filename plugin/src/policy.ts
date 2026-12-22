@@ -78,14 +78,15 @@ export async function fetchLabelDecisions(codes: readonly string[]): Promise<Lab
   });
 }
 
-// What a label is chosen for, step by step: the base label of a document or
-// the label of a portion, instead of `current` when there is one, in the space
-// of a mission that the policy service checks is open to the person, or
-// outside any mission when it is null (ADR 0022).
+// What a label is chosen for, step by step: the base label of a document, the
+// label of a portion, or the base label of an uploaded file, which the
+// person's clearance allows (ADR 0024), instead of `current` when there is
+// one, in the space of a mission that the policy service checks is open to
+// the person, or outside any mission when it is null (ADR 0022).
 export interface LabelQuestion {
   policy: string;
   mission: string | null;
-  role: 'base' | 'portion';
+  role: 'base' | 'portion' | 'upload';
   current: string | null;
 }
 

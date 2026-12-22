@@ -1,5 +1,6 @@
 import type { ComponentChildren, JSX } from 'preact';
-import { useId, useState } from 'preact/hooks';
+import { useState } from 'preact/hooks';
+import { usePageId } from './ids.ts';
 import type { LabelSteps } from './label-steps.ts';
 import { LabelMarking } from './LabelMarking.tsx';
 import { language, messages } from './messages.ts';
@@ -87,7 +88,7 @@ interface ClassificationMenuProps {
 }
 
 function ClassificationMenu({ chosen, classifications, onChoose }: ClassificationMenuProps): JSX.Element {
-  const rules = useId();
+  const rules = usePageId();
   const lines = refusalLines(classifications);
   return (
     <>
@@ -131,7 +132,7 @@ interface TagSetValuesProps {
 }
 
 function TagSetValues({ tagSet, picked, onChoose }: TagSetValuesProps): JSX.Element {
-  const id = useId();
+  const id = usePageId();
   const chosen = tagSet.categories.filter((category) => category.chosen);
   const [search, setSearch] = useState('');
   // The values chosen when the list was last searched come first: none moves
