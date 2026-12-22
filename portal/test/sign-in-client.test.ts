@@ -325,17 +325,29 @@ describe("The portal's sign-in client", () => {
     });
   });
 
-  it('finishes no sign-in after the ten minutes in which it awaits the person', (context) => {
-    context.mock.timers.enable({ apis: ['Date'] });
-    const sessions = new SessionStore(60_000);
-    for (const state of ['in-time', 'late']) {
-      sessions.savePendingSignIn({ checks: { state, nonce: 'fictional-nonce', codeVerifier: 'fictional-verifier' }, browser: 'fictional-browser', returnTo: '/' });
-    }
+  it('finishes no sign-in after the ten minutes in which it awaits the person', async (context) => {
+    const provider = await FakeProvider.forClient(CLIENT_ID);
+    provider.claims = STANDARD_CLAIMS;
+    context.mock.timers.enable({ apis: ['Date'], now: Date.now() });
 
-    context.mock.timers.tick(10 * 60 * 1000 - 1);
-    assert.notEqual(sessions.takePendingSignIn('in-time', 'fictional-browser'), null);
-    context.mock.timers.tick(1);
-    assert.equal(sessions.takePendingSignIn('late', 'fictional-browser'), null);
+    await withSignInRoutes(provider, async (app) => {
+      const inTime = await app.inject({ method: 'GET', url: '/auth/login' });
+      const late = await app.inject({ method: 'GET', url: '/auth/login' });
+      const returnOf = (login: typeof inTime): string => {
+        const callback = provider.authorize(new URL(String(login.headers.location)));
+        return `${callback.pathname}${callback.search}`;
+      };
+
+      context.mock.timers.tick(10 * 60 * 1000 - 1);
+      const answer = await app.inject({ method: 'GET', url: returnOf(inTime), cookies: cookiesOf(inTime) });
+      context.mock.timers.tick(1);
+      const lateAnswer = await app.inject({ method: 'GET', url: returnOf(late), cookies: cookiesOf(late) });
+
+      assert.equal(answer.statusCode, 303);
+      assert.equal(lateAnswer.statusCode, 400);
+      assert.match(lateAnswer.body, /Sign-in expired/);
+      assert.equal(provider.tokenRequests.length, 1, 'the portal redeems the code of the sign-in in time only');
+    });
   });
 
   it('refuses the return of a sign-in from a browser that started none', async () => {
