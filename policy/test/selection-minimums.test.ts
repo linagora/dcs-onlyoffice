@@ -130,7 +130,7 @@ describe('a label chosen step by step under a policy with selection minimums', (
 });
 
 describe('the selection limits of a SPIF that the policy service loads', () => {
-  const contradictions: { what: string; altered: (spif: string) => string; reason: RegExp }[] = [
+  const contradictions: { what: string; altered: (spif: string) => string; settings?: Record<string, unknown>; reason: RegExp }[] = [
     {
       what: 'a minimum that is no number',
       altered: (spif) => spif.replace('minSelection="1"', 'minSelection="unbounded"'),
@@ -145,6 +145,12 @@ describe('the selection limits of a SPIF that the policy service loads', () => {
       what: 'a negative minimum',
       altered: (spif) => spif.replace('minSelection="1"', 'minSelection="-1"'),
       reason: /minSelection on securityCategoryTag must be a non-negative integer, not "-1"/,
+    },
+    {
+      what: "a minimum on the tag set of the national context, of which no label outside a mission's space holds any value",
+      altered: (spif) => spif,
+      settings: { nationalContext: { tagSet: 'Context', category: 'PACT' } },
+      reason: /the national context .+ is a category of Context, which requires at least 1 value: no label outside a mission's space may hold one/,
     },
     {
       what: 'a minimum above the maximum',
@@ -172,11 +178,16 @@ describe('the selection limits of a SPIF that the policy service loads', () => {
       reason: /tag set Composition requires at least 1 value but a label may hold 0 of them/,
     },
   ];
-  for (const { what, altered, reason } of contradictions) {
+  for (const { what, altered, settings, reason } of contradictions) {
     it(`stops at its start on ${what}`, async () => {
-      await assert.rejects(pactPolicyServer(await folderWithPactSpif(altered)), reason);
+      await assert.rejects(pactPolicyServer(await folderWithPactSpif(altered, settings)), reason);
     });
   }
+
+  it('loads a national context whose tag set sets no minimum', async () => {
+    const server = await pactPolicyServer(await folderWithPactSpif((spif) => spif.replace(' minSelection="1"', ''), { nationalContext: { tagSet: 'Context', category: 'PACT' } }));
+    await server.close();
+  });
 
   it('reads a maximum of "unbounded", which the schema allows, as no maximum', async () => {
     const server = await pactPolicyServer(await folderWithPactSpif((spif) => spif.replace('maxSelection="2"', 'maxSelection="unbounded"')));

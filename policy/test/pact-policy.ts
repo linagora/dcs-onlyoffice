@@ -18,11 +18,11 @@ const PACT_SETTINGS = {
 };
 
 // A folder holding the SPIF, as issued unless altered, and the settings
-// beside it.
-export async function folderWithPactSpif(altered: (spif: string) => string = (spif) => spif): Promise<string> {
+// beside it, with those given besides.
+export async function folderWithPactSpif(altered: (spif: string) => string = (spif) => spif, settings: Record<string, unknown> = {}): Promise<string> {
   const folder = await mkdtemp(path.join(tmpdir(), 'dcs-pact-spif-'));
   await writeFile(path.join(folder, 'pact.spif.xml'), altered(await readFile(PACT_SPIF, 'utf8')));
-  await writeFile(path.join(folder, 'pact.spif.json'), JSON.stringify(PACT_SETTINGS));
+  await writeFile(path.join(folder, 'pact.spif.json'), JSON.stringify({ ...PACT_SETTINGS, ...settings }));
   return folder;
 }
 

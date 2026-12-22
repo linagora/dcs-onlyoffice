@@ -146,6 +146,12 @@ function grantingNationalContext(policy: SecurityPolicy, given: NationalContext)
   if (category.obsolete) {
     throw new SpifError(`the national context ${described(given)} is an obsolete category of ${policy.name}`);
   }
+  // Outside a mission's space, a label holds no value of that tag set.
+  if (tagSet.minSelection > 0) {
+    throw new SpifError(
+      `the national context ${described(given)} is a category of ${tagSet.name}, which requires at least ${countedValues(tagSet.minSelection)}: no label outside a mission's space may hold one`,
+    );
+  }
   return { tagSet: tagSet.name, category: category.name };
 }
 
