@@ -2,7 +2,7 @@ import { createHash, X509Certificate } from 'node:crypto';
 import { expect, type Page, test } from '@playwright/test';
 import { calculateJwkThumbprint, decodeJwt, decodeProtectedHeader } from 'jose';
 import { DEMO_ACCOUNTS, fillIdpLoginForm, signedInPage, signIn } from './support/accounts.ts';
-import { PORTAL, portalLogEntries, withPortalKeys, withSignInSettings } from './support/deployment.ts';
+import { PORTAL, portalLogEntries, withPortalKeys, withPortalSettings, withSignInSettings } from './support/deployment.ts';
 import { editorPageConfig, waitForEditorReady, watchEditorLoads } from './support/documents.ts';
 import { arrayField, field } from './support/json.ts';
 import { IDP } from './support/opentdf.ts';
@@ -132,8 +132,8 @@ test('the portal publishes the key it signs its assertions with, which its certi
 
 // The portal decrypts the ID tokens that a provider encrypts to it, with a
 // key of its token that it publishes for encryption. The local IdP takes the
-// key with the rest of the key set, and encrypts nothing
-// (docs/research/lemonldap-ng-local-idp.md): people still sign in.
+// key with the rest of the key set, and encrypts nothing unless a setting says
+// so: people still sign in.
 test('the portal publishes a key of its own that providers encrypt ID tokens to, which its certificate certifies', async ({ page }) => {
   const [key, ...others] = await publishedKeys(page, 'enc');
   const [signingKey] = await publishedKeys(page, 'sig');
@@ -176,6 +176,36 @@ test('after a change of the key it decrypts with, the portal publishes the new k
     await signIn(page, DEMO_ACCOUNTS.alice);
   });
 });
+
+// The local IdP encrypts the ID tokens to the key that the portal publishes
+// for encryption when it starts: people sign in as long as the portal holds
+// that key, here a new one, and no longer once it holds the previous one
+// alone, which shows that the ID tokens come encrypted. The portal's own tests
+// cover the algorithms.
+for (const [alg, enc] of [
+  ['ECDH-ES', 'A256GCM'],
+  ['ECDH-ES+A256KW', 'A256CBC-HS512'],
+] as const) {
+  test(`people sign in with ID tokens that the IdP, set to ${alg} and ${enc}, encrypts to the portal's key`, async ({ page, browser }) => {
+    const settings = { IDP_ID_TOKEN_ENCRYPTION_ALG: alg, IDP_ID_TOKEN_ENCRYPTION_ENC: enc, TOKEN_DECRYPTION_KEY_LABEL: 'portal-decryption-next' };
+    await withPortalKeys(settings, async () => {
+      await signIn(page, DEMO_ACCOUNTS.alice);
+
+      // The portal alone, with the key that deploy/.env names.
+      await withPortalSettings({}, async () => {
+        const since = new Date();
+        const context = await browser.newContext();
+        const refused = await context.newPage();
+        await refused.goto('/');
+        await fillIdpLoginForm(refused, DEMO_ACCOUNTS.bob);
+        await expect(refused.getByRole('heading', { name: 'Sign-in failed' })).toBeVisible();
+        const failure = portalLogEntries(since).find((entry) => field(entry, 'msg') === 'The sign-in could not be completed');
+        expect(JSON.stringify(failure)).toContain('The ID token could not be decrypted');
+        await context.close();
+      });
+    });
+  });
+}
 
 // A provider may name the claims by URI, as WS-Federation's claim types do:
 // the portal reads them under those names when its settings say so.

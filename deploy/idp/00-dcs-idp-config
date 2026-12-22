@@ -52,6 +52,38 @@ case "${DCS_OIDC_SIGNED_AUTHORIZATION_REQUEST:-false}" in
     ;;
 esac
 
+# The IdP encrypts the portal's ID tokens to the portal's key for encryption
+# when a setting names the algorithm of the key management. It encrypts with
+# the algorithm that the key names only: its copy of the key set names that one.
+ENCRYPTION_ALG=${DCS_ID_TOKEN_ENCRYPTION_ALG:-}
+ENCRYPTION_ENC=${DCS_ID_TOKEN_ENCRYPTION_ENC:-A256GCM}
+if [ -n "$ENCRYPTION_ALG" ]; then
+  case "$ENCRYPTION_ALG" in
+    ECDH-ES | ECDH-ES+A128KW | ECDH-ES+A192KW | ECDH-ES+A256KW) ;;
+    *)
+      echo "dcs: IDP_ID_TOKEN_ENCRYPTION_ALG must be ECDH-ES, ECDH-ES+A128KW, ECDH-ES+A192KW or ECDH-ES+A256KW" >&2
+      exit 1
+      ;;
+  esac
+  case "$ENCRYPTION_ENC" in
+    A128GCM | A192GCM | A256GCM | A128CBC-HS256 | A192CBC-HS384 | A256CBC-HS512) ;;
+    *)
+      echo "dcs: IDP_ID_TOKEN_ENCRYPTION_ENC must be A128GCM, A192GCM, A256GCM, A128CBC-HS256, A192CBC-HS384 or A256CBC-HS512" >&2
+      exit 1
+      ;;
+  esac
+  if [ "$METHOD" != private_key_jwt ]; then
+    echo "dcs: IDP_ID_TOKEN_ENCRYPTION_ALG needs private_key_jwt: with $METHOD, the portal has no key to encrypt to" >&2
+    exit 1
+  fi
+  # LemonLDAP::NG issues the ID tokens in clear when it finds no key.
+  if ! printf %s "$KEYS" | jq -e 'any(.keys[]; .use == "enc")' >/dev/null; then
+    echo "dcs: $KEY_SET holds no key for encryption: the IdP cannot encrypt the portal's ID tokens" >&2
+    exit 1
+  fi
+  KEYS=$(printf %s "$KEYS" | jq -c --arg alg "$ENCRYPTION_ALG" '(.keys[] | select(.use == "enc") | .alg) = $alg')
+fi
+
 rm -f "$CONF_DIR"/lmConf-*.json "$CONF_DIR/lmConf.lock"
 # The claims of the portal's client go under the names that the portal reads:
 # OpenID Connect's, or, with DCS_OIDC_CLAIM_NAMES=uri, the URIs of
@@ -61,12 +93,19 @@ sed "s/__DOMAIN__/${SSODOMAIN}/g" "$SEED" \
        --arg kid "$KID" --arg llngkey "$(cat "$CONF_DIR/llng.key")" \
        --arg method "$METHOD" --arg keys "$KEYS" --arg claims "${DCS_OIDC_CLAIM_NAMES:-standard}" \
        --argjson signed "$SIGNED_REQUEST" \
+       --arg encalg "$ENCRYPTION_ALG" --arg encenc "$ENCRYPTION_ENC" \
        '.oidcServicePrivateKeySig = $key | .oidcServicePublicKeySig = $crt
         | .oidcServiceKeyIdSig = $kid | .key = $llngkey
         | .oidcRPMetaDataOptions["dcs-maquette"].oidcRPMetaDataOptionsAuthMethod = $method
         | .oidcRPMetaDataOptions["dcs-maquette"].oidcRPMetaDataOptionsAuthRequiredForAuthorize = $signed
         | if $method == "private_key_jwt"
           then .oidcRPMetaDataOptions["dcs-maquette"].oidcRPMetaDataOptionsJwks = $keys
+          else . end
+        | if $encalg != ""
+          then .oidcRPMetaDataOptions["dcs-maquette"] += {
+                 "oidcRPMetaDataOptionsIdTokenEncKeyMgtAlg": $encalg,
+                 "oidcRPMetaDataOptionsIdTokenEncContentEncAlg": $encenc
+               }
           else . end
         | if $claims == "uri"
           then .oidcRPMetaDataExportedVars["dcs-maquette"] = {

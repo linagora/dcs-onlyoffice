@@ -390,7 +390,7 @@ services:
     restart: unless-stopped
 
   idp:
-    image: yadd/lemonldap-ng-full:2.23.4-1
+    image: yadd/lemonldap-ng-full:2.24.0-1
     profiles: [standalone]
     environment:
       SSODOMAIN: ${DOMAIN:?set DOMAIN in .env}
@@ -407,6 +407,10 @@ services:
       # The IdP requires signed authorization requests when the portal signs
       # them.
       DCS_OIDC_SIGNED_AUTHORIZATION_REQUEST: ${OIDC_SIGNED_AUTHORIZATION_REQUEST:-false}
+      # The algorithms with which the IdP encrypts the portal's ID tokens, when
+      # the first is set.
+      DCS_ID_TOKEN_ENCRYPTION_ALG: ${IDP_ID_TOKEN_ENCRYPTION_ALG:-}
+      DCS_ID_TOKEN_ENCRYPTION_ENC: ${IDP_ID_TOKEN_ENCRYPTION_ENC:-A256GCM}
       # The labels of the portal's published keys: a change of key restarts the
       # IdP, which reads their public key set at its start.
       DCS_PORTAL_KEY_LABELS: ${CLIENT_ASSERTION_KEY_LABEL:-portal-client} ${CLIENT_ASSERTION_PUBLISHED_KEY_LABELS:-} ${TOKEN_DECRYPTION_KEY_LABEL:-portal-decryption}
