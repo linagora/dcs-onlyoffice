@@ -1009,7 +1009,7 @@ categories by `Type` rather than by tag name ([utils/dominant.go][spa-dominant])
   - each value's `markingData` gives a phrase per language (`xml:lang`) and per location (`code`: page top
     or bottom, document start or end, `portionMarking`, `waterMark`, email subject, …);
   - `noNameDisplay` hides a value's name;
-  - `replacePolicy` substitutes the policy phrase;
+  - `replacePolicy` makes the phrase a replacement phrase, printed in place of the policy's name;
   - `suppressClassName` hides the classification;
   - `markingQualifier` on a tag gives the prefix, separator and suffix around the list of values (for
     example `REL TO ` and `, `);
