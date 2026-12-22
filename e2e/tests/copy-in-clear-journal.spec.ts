@@ -9,6 +9,7 @@ import { markedText } from './support/marker.ts';
 import { pluginPanel } from './support/plugin.ts';
 import { insertPortion, savedPortion } from './support/portions.ts';
 
+const DIFFUSION_RESTREINTE = 'DIFFUSION RESTREINTE';
 const SPECIAL_FRANCE = 'DIFFUSION RESTREINTE – SPÉCIAL FRANCE';
 const SPECIAL_FRANCE_CODE = 'DEMO-FR:2/1.1';
 // The label that Alice and Bob may both read.
@@ -103,6 +104,31 @@ test('removing the copy and typing it again writes a second entry', async ({ pag
   await expect.poll(() => documentLogEntries(since, COPY_FOUND, documentId)).toHaveLength(2);
   await page.waitForTimeout(TWO_REREADS_MS);
   expect(documentLogEntries(since, COPY_FOUND, documentId)).toHaveLength(2);
+});
+
+// A change seals the portion again. While its new envelope opens, the panel
+// keeps looking for the text it read, which the copy still holds: the copy,
+// which stays, is not told again.
+test('changing the text of the copied portion writes no second entry for the copy that stays', async ({ page }) => {
+  const since = new Date();
+  const documentId = await openNewDocument(page, 'exercise-northwind.docx');
+  const panel = pluginPanel(page);
+  await insertPortion(page, { marking: DIFFUSION_RESTREINTE, text: markedText(MOVEMENT_ORDER) });
+  await moveCursorToStart(page);
+  await page.keyboard.type(MOVEMENT_ORDER);
+  await expect(panel.getByTestId('copy-in-clear')).toHaveCount(1);
+  await expect.poll(() => documentLogEntries(since, COPY_FOUND, documentId)).toHaveLength(1);
+
+  const item = panel.getByTestId('portion-item');
+  await item.getByRole('button', { name: 'Change', exact: true }).click();
+  const changed = markedText(`${MOVEMENT_ORDER}, then back to the camp`);
+  await item.getByRole('textbox', { name: 'Portion text' }).fill(changed);
+  await item.getByRole('button', { name: 'Save the change' }).click();
+
+  await expect(item.getByTestId('portion-text')).toHaveText(changed);
+  await page.waitForTimeout(TWO_REREADS_MS);
+  await expect(panel.getByTestId('copy-in-clear')).toHaveCount(1);
+  expect(documentLogEntries(since, COPY_FOUND, documentId)).toHaveLength(1);
 });
 
 test('the portal refuses a report of a copy that names no portion, label and place, or two places, and writes no entry for it', async ({ page }) => {

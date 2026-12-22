@@ -190,6 +190,26 @@ export async function pluginFrame(page: Page): Promise<Frame> {
   return found;
 }
 
+// A watch on a panel for a text.
+export interface PanelWatch {
+  // Whether the panel showed the text since the watch began, even for an
+  // instant: each change to the panel is looked at as it happens.
+  shown: () => Promise<boolean>;
+}
+
+export async function watchPanelFor(page: Page, text: string): Promise<PanelWatch> {
+  const frame = await pluginFrame(page);
+  const seen = await frame.evaluateHandle((watched) => {
+    const found = { shown: false };
+    const shows = (node: Node): boolean => node.textContent?.includes(watched) === true;
+    new MutationObserver((records) => {
+      found.shown ||= records.some((record) => (record.type === 'characterData' ? shows(record.target) : [...record.addedNodes].some(shows)));
+    }).observe(document.body, { childList: true, subtree: true, characterData: true });
+    return found;
+  }, text);
+  return { shown: async () => seen.evaluate((found) => found.shown) };
+}
+
 async function pluginRuntimeStarted(frame: Frame): Promise<boolean> {
   try {
     return await frame.evaluate(() => {

@@ -7,7 +7,7 @@ import { pageMarkingTexts, parsedTag } from './support/docx.ts';
 import { expect, test } from './support/fixtures.ts';
 import { categoryChoice, chooseLabel, offeredCategories, offeredClassifications, setBaseLabel } from './support/labels.ts';
 import { markedText } from './support/marker.ts';
-import { pluginFrame, pluginPanel, relabelPortionPart } from './support/plugin.ts';
+import { pluginFrame, pluginPanel, relabelPortionPart, watchPanelFor } from './support/plugin.ts';
 import { documentWithPortion, forceSavedDocx, insertPortion, placeholderLinks, savedPortion } from './support/portions.ts';
 
 const NON_PROTEGE = 'NON PROTÉGÉ';
@@ -20,6 +20,9 @@ const WITH_MORE_RESTRICTIVE_PORTIONS = `${DIFFUSION_RESTREINTE} – CONTIENT DES
 const NON_PROTEGE_CODE = 'DEMO-FR:1';
 const DIFFUSION_RESTREINTE_CODE = 'DEMO-FR:2';
 const SPECIAL_FRANCE_CODE = 'DEMO-FR:2/1.1';
+// What a portion says when its label in clear is not the label bound to its
+// envelope: never while a changed portion's new envelope opens.
+const LABEL_MISMATCH = "The label in clear does not match the label bound to this portion's envelope, shown above.";
 
 // Starts the change of the page's only portion: its place in the panel, which
 // holds the form.
@@ -35,7 +38,10 @@ async function saveWithLabel(form: Locator, marking: string): Promise<void> {
   await form.getByRole('button', { name: 'Save the change' }).click();
 }
 
-test('the French officer raises a portion to SPÉCIAL FRANCE, which the allied officer then cannot read', async ({ page, browser }) => {
+test('the French officer raises a portion to SPÉCIAL FRANCE, which the allied officer then cannot read, and neither panel warns of a mismatch meanwhile', async ({
+  page,
+  browser,
+}) => {
   const since = new Date();
   const documentId = await openNewDocument(page, 'exercise-northwind.docx');
   const panel = pluginPanel(page);
@@ -47,11 +53,16 @@ test('the French officer raises a portion to SPÉCIAL FRANCE, which the allied o
   await openDocument(bob, documentId);
   const bobPortion = pluginPanel(bob).getByTestId('portion-item');
   await expect(bobPortion.getByTestId('portion-text')).toHaveText(text);
+  const mismatches = await Promise.all([page, bob].map(async (viewer) => watchPanelFor(viewer, LABEL_MISMATCH)));
 
   await saveWithLabel(await startChange(page), SPECIAL_FRANCE);
 
   await expect(bobPortion.getByTestId('portion-marking')).toHaveText(SPECIAL_FRANCE);
   await expect(bobPortion.getByTestId('portion-notice')).toHaveText('Access denied');
+  const alicePortion = panel.getByTestId('portion-item');
+  await expect(alicePortion.getByTestId('portion-marking')).toHaveText(SPECIAL_FRANCE);
+  await expect(alicePortion.getByTestId('portion-text')).toHaveText(text);
+  expect(await Promise.all(mismatches.map(async (mismatch) => mismatch.shown()))).toEqual([false, false]);
   await expect(panel.getByTestId('document-label-marking')).toHaveText(WITH_MORE_RESTRICTIVE_PORTIONS);
   const docx = await forceSavedDocx(page, documentId, (saved) => saved.portionParts[0]?.label === SPECIAL_FRANCE_CODE);
   expect(docx.portionParts.map((part) => part.version)).toEqual(['2']);
@@ -80,7 +91,10 @@ test('the French officer raises a portion to SPÉCIAL FRANCE, which the allied o
   await bob.context().close();
 });
 
-test('only an administrator cleared for a portion label is offered a lower one, and a lowering is logged as such', async ({ page, browser }) => {
+test('only an administrator cleared for a portion label is offered a lower one, a lowering warns of no mismatch and is logged as such', async ({
+  page,
+  browser,
+}) => {
   const since = new Date();
   const text = markedText('Fictional paragraph lowered by an administrator');
   const portion = await documentWithPortion(page, { marking: DIFFUSION_RESTREINTE, text });
@@ -99,9 +113,13 @@ test('only an administrator cleared for a portion label is offered a lower one, 
   expect(await offeredClassifications(aliceForm)).toEqual([NON_PROTEGE, DIFFUSION_RESTREINTE]);
   expect(await offeredCategories(aliceForm)).toEqual(['SPÉCIAL FRANCE', ...RELEASABLE_TO]);
   await expect(aliceForm.getByTestId('raising-only')).toHaveCount(0);
+  const mismatch = await watchPanelFor(page, LABEL_MISMATCH);
   await saveWithLabel(aliceForm, NON_PROTEGE);
 
-  await expect(pluginPanel(page).getByTestId('portion-item').getByTestId('portion-marking')).toHaveText(NON_PROTEGE);
+  const item = pluginPanel(page).getByTestId('portion-item');
+  await expect(item.getByTestId('portion-marking')).toHaveText(NON_PROTEGE);
+  await expect(item.getByTestId('portion-text')).toHaveText(text);
+  expect(await mismatch.shown()).toBe(false);
   await expect
     .poll(() => portionJournal(since, 'Portion label lowered in the panel', portion.portionId))
     .toEqual([
@@ -141,12 +159,20 @@ test('a change that may only raise a portion keeps one of the nations it is rele
   await bob.context().close();
 });
 
-test('a save that lowers a portion label outside the panel is logged with the users of its editing session', async ({ page }) => {
+// The envelope stays as it was: the panel keeps the text it read, and warns
+// that the label in clear no longer matches the label bound to the envelope.
+test('a portion label lowered outside the panel keeps its text with a mismatch warning, and its save is logged with the users of its editing session', async ({
+  page,
+}) => {
   const since = new Date();
-  const portion = await documentWithPortion(page, { marking: DIFFUSION_RESTREINTE, text: markedText('Fictional paragraph relabelled by hand') });
+  const text = markedText('Fictional paragraph relabelled by hand');
+  const portion = await documentWithPortion(page, { marking: DIFFUSION_RESTREINTE, text });
 
   await relabelPortionPart(await pluginFrame(page), portion.portionId, NON_PROTEGE_CODE);
 
+  const item = pluginPanel(page).getByTestId('portion-item');
+  await expect(item.getByTestId('portion-notice')).toHaveText(LABEL_MISMATCH);
+  await expect(item.getByTestId('portion-text')).toHaveText(text);
   await forceSavedDocx(page, portion.documentId, (saved) => saved.portionParts[0]?.label === NON_PROTEGE_CODE);
   await expect
     .poll(() => portionJournal(since, 'Portion label lowered', portion.portionId))
