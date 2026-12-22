@@ -238,7 +238,7 @@ The script writes `deploy/.env` from `deploy/.env.example` with fresh secrets on
 | OpenTDF platform | <https://tdf.dcs.localhost> |
 | Local identity provider | <https://idp.dcs.localhost> |
 
-Your browser warns about the local certificate authority the first time. To stop the stack and delete its data: `docker compose down -v`, in `deploy`.
+Your browser warns about the local certificate authority the first time. The stack's proxy therefore sends no HSTS, which would keep you from going past the warning; the [reverse proxy](docs/hosting.md#reverse-proxy) of a hosted stack sends it. To stop the stack and delete its data: `docker compose down -v`, in `deploy`.
 
 The stack runs on ONLYOFFICE Docs unless `deploy/.env` names another Document Server, as the next section shows.
 
