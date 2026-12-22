@@ -4,6 +4,7 @@ import { documentLogEntries, portalLog } from './support/deployment.ts';
 import { openDocument } from './support/documents.ts';
 import { expect, test } from './support/fixtures.ts';
 import { journalFields, journalRow } from './support/journal.ts';
+import { chooseLabel, newPortionForm } from './support/labels.ts';
 import { markedText } from './support/marker.ts';
 import { commentOnCells, pluginFrame, pluginPanel } from './support/plugin.ts';
 import { forceSavedXlsx } from './support/portions.ts';
@@ -84,7 +85,7 @@ test('the halves of a portion typed into two cells of a row raise a warning, Sho
   // to protect, in both cells.
   await warnings.getByRole('button', { name: 'Show', exact: true }).click();
   await expect.poll(() => activeCell(page)).toBe('F12');
-  await panel.getByRole('radio', { name: DIFFUSION_RESTREINTE, exact: true }).check();
+  await chooseLabel(newPortionForm(page), DIFFUSION_RESTREINTE);
   await panel.getByRole('button', { name: 'Protect the selection' }).click();
   const confirmation = panel.getByTestId('protection-confirmation');
   await expect(confirmation.getByTestId('protection-preview')).toHaveText(BOTH_CELLS);
@@ -97,7 +98,7 @@ test('the halves of a portion typed into two cells of a row raise a warning, Sho
   await warnings.getByRole('button', { name: 'Protect', exact: true }).click();
   await expect(confirmation.getByTestId('protection-preview')).toHaveText(BOTH_CELLS);
   await expect(confirmation.getByTestId('protection-label-marking')).toHaveText(SPECIAL_FRANCE);
-  await expect(confirmation.getByRole('radio')).toHaveCount(0);
+  await expect(confirmation.getByLabel('Classification')).toHaveCount(0);
   await expect(confirmation.getByTestId('protection-warning')).toHaveText(WARNING);
   await confirmation.getByRole('button', { name: 'Protect the selection' }).click();
 

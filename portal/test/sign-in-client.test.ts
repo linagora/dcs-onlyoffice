@@ -498,7 +498,7 @@ describe("The portal's sign-in client", () => {
     assert.deepEqual(client.publishedKeySet(), { keys: [] });
   });
 
-  it('signs in with an assertion that the shared secret authenticates, and never sends the secret', async () => {
+  it('signs in with an assertion of its type that the shared secret authenticates, and never sends the secret', async () => {
     const provider = await FakeProvider.forClient(CLIENT_ID);
     provider.claims = STANDARD_CLAIMS;
     const client = clientFacing(provider, { credentials: { method: 'client_secret_jwt', secret: SHARED_SECRET, signsRequests: false } });
@@ -508,7 +508,14 @@ describe("The portal's sign-in client", () => {
     assert.deepEqual(user, ALICE);
     const [request] = provider.tokenRequests;
     assert.equal(request?.parameters.get('client_assertion_type'), ASSERTION_TYPE);
-    await jwtVerify(request?.parameters.get('client_assertion') ?? '', Buffer.from(SHARED_SECRET), { algorithms: ['HS256'], issuer: CLIENT_ID, subject: CLIENT_ID, audience: provider.issuer });
+    const { protectedHeader } = await jwtVerify(request?.parameters.get('client_assertion') ?? '', Buffer.from(SHARED_SECRET), {
+      algorithms: ['HS256'],
+      typ: 'client-authentication+jwt',
+      issuer: CLIENT_ID,
+      subject: CLIENT_ID,
+      audience: provider.issuer,
+    });
+    assert.deepEqual(protectedHeader, { alg: 'HS256', typ: 'client-authentication+jwt' });
     assert.equal(request?.parameters.get('client_secret'), null);
     assert.equal(request?.headers.authorization, undefined);
   });
@@ -644,10 +651,76 @@ describe("The portal's sign-in client", () => {
     provider.claims = STANDARD_CLAIMS;
     provider.encryption = { key: encryptionKeyOf(client), alg: 'ECDH-ES+A256KW', enc: 'A256GCM', namesKey: true };
 
-    const { user, tokens } = await signIn(client, provider);
+    const { user } = await signIn(client, provider);
 
     assert.deepEqual(user, ALICE);
-    assert.equal(tokens.idToken?.split('.').length, 3, 'the session keeps the signed ID token, which the end of the session hints with');
+  });
+
+  it('hints the provider with the ID token at the end of the session', async () => {
+    const provider = await FakeProvider.forClient(CLIENT_ID);
+    const client = clientFacing(provider);
+    provider.claims = STANDARD_CLAIMS;
+
+    const { tokens } = await signIn(client, provider);
+    const { searchParams } = await client.endSessionUrl(tokens.idToken);
+
+    assert.equal(searchParams.get('id_token_hint')?.split('.').length, 3);
+  });
+
+  it('sends no ID token through the browser at the end of the session when it came encrypted', async () => {
+    const provider = await FakeProvider.forClient(CLIENT_ID);
+    const client = clientFacing(provider);
+    provider.claims = STANDARD_CLAIMS;
+    provider.encryption = { key: encryptionKeyOf(client), alg: 'ECDH-ES', enc: 'A256GCM', namesKey: true };
+
+    const { tokens } = await signIn(client, provider);
+    const { searchParams } = await client.endSessionUrl(tokens.idToken);
+
+    assert.equal(tokens.idToken, null);
+    assert.equal(searchParams.get('id_token_hint'), null);
+    assert.equal(searchParams.get('client_id'), CLIENT_ID, 'the provider still knows which client asks');
+    assert.equal(searchParams.get('post_logout_redirect_uri'), 'https://portail.fictional.test/');
+  });
+
+  it('forgets the ID token of a session once a refresh brings an encrypted one', async () => {
+    const provider = await FakeProvider.forClient(CLIENT_ID);
+    const client = clientFacing(provider);
+    provider.claims = STANDARD_CLAIMS;
+    const { tokens } = await signIn(client, provider);
+
+    provider.encryption = { key: encryptionKeyOf(client), alg: 'ECDH-ES', enc: 'A256GCM', namesKey: true };
+    const refreshed = await client.refreshTokens(tokens.refreshToken ?? '', tokens.idToken);
+
+    assert.notEqual(tokens.idToken, null);
+    assert.equal(refreshed.idToken, null);
+  });
+
+  it('keeps the ID token of a session when a refresh brings none', async () => {
+    const provider = await FakeProvider.forClient(CLIENT_ID);
+    const client = clientFacing(provider);
+    provider.claims = STANDARD_CLAIMS;
+    const { tokens } = await signIn(client, provider);
+
+    provider.issuesIdTokens = false;
+    const refreshed = await client.refreshTokens(tokens.refreshToken ?? '', tokens.idToken);
+
+    assert.notEqual(tokens.idToken, null);
+    assert.equal(refreshed.idToken, tokens.idToken);
+  });
+
+  it('still sends no ID token at the end of a session whose ID token came encrypted once a refresh brings none', async () => {
+    const provider = await FakeProvider.forClient(CLIENT_ID);
+    const client = clientFacing(provider);
+    provider.claims = STANDARD_CLAIMS;
+    provider.encryption = { key: encryptionKeyOf(client), alg: 'ECDH-ES', enc: 'A256GCM', namesKey: true };
+    const { tokens } = await signIn(client, provider);
+
+    provider.issuesIdTokens = false;
+    const refreshed = await client.refreshTokens(tokens.refreshToken ?? '', tokens.idToken);
+    const { searchParams } = await client.endSessionUrl(refreshed.idToken);
+
+    assert.equal(refreshed.idToken, null);
+    assert.equal(searchParams.get('id_token_hint'), null);
   });
 
   it('decrypts with each key management and content encryption algorithm it accepts', async () => {
@@ -672,7 +745,16 @@ describe("The portal's sign-in client", () => {
     const { tokens } = await signIn(client, provider);
     const refreshed = await client.refreshTokens(tokens.refreshToken ?? '', null);
 
-    assert.equal(refreshed.idToken?.split('.').length, 3);
+    // openid-client refuses a response whose ID token is still encrypted.
+    assert.equal(refreshed.accessToken, 'fictional-access-token');
+  });
+
+  it('refuses a key that signs its assertions as the key it decrypts with', async () => {
+    const provider = await FakeProvider.forClient(CLIENT_ID);
+
+    for (const labels of [{ decryptionKey: KEY_LABEL }, { publishedAssertionKeys: [NEXT_KEY_LABEL], decryptionKey: NEXT_KEY_LABEL }]) {
+      assert.throws(() => clientFacing(provider, { credentials: keyedCredentials(labels) }), /a key that the portal signs its client assertions with/);
+    }
   });
 
   it('checks the signature of the ID token it decrypts', async () => {

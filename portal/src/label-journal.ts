@@ -69,6 +69,17 @@ export interface DocumentUpload {
   base: string;
   read: CarriedLabel | null;
   signature: UploadReading['signature'];
+  // The mission whose space the file was uploaded into, null for none.
+  mission: string | null;
+}
+
+// A document created from a template in a mission's space, with the base
+// label the portal gave it: the least restrictive the space offers.
+export interface DocumentCreation {
+  documentId: string;
+  template: string;
+  base: string;
+  mission: string;
 }
 
 // The label changes of the journal. Any editor can change a label in the
@@ -77,9 +88,10 @@ export interface DocumentUpload {
 // protections of existing content, with the person who made them; a save
 // that lowers a label or removes a portion is recorded too, with the people
 // of its editing session, whatever made the change. Removing the base label
-// counts as lowering it. The panel also reports each copy in clear it finds,
-// with the person whose panel found it: it is a finding, not a change, kept
-// beside the changes for the people who read them.
+// counts as lowering it, and a first base label lowers the default label
+// when it is less restrictive. The panel also reports each copy in clear it
+// finds, with the person whose panel found it: it is a finding, not a
+// change, kept beside the changes for the people who read them.
 export class LabelJournal {
   #policyService: PolicyService;
   #journal: Journal;
@@ -143,11 +155,24 @@ export class LabelJournal {
           people: session,
         });
       } else if (after.portions.has(portion)) {
-        const lowerings = await Promise.all([this.#lowering(previous.part, labels.part), this.#lowering(previous.tag, labels.tag)]);
+        const lowerings = await Promise.all([this.#portionLowering(previous.part, labels.part), this.#portionLowering(previous.tag, labels.tag)]);
         const lowering = lowerings.includes(true) ? true : lowerings.includes(null) ? null : false;
         this.#recordSaved(documentId, { portion, before: previous, after: labels, sessionUsers }, session, lowering, 'Portion label');
       }
     }
+  }
+
+  recordCreationInSpace({ documentId, ...creation }: DocumentCreation, author: UserIdentity): void {
+    this.#recordAuthored('label', 'info', 'Document created in a mission space', documentId, { ...creation, user: author.id }, author);
+  }
+
+  // A save that the policy service refused to sign, since its labels take the
+  // document out of its mission's space, or into one when it is outside any
+  // mission, or whose labels it could not check, for a document of a
+  // mission's space (ADR 0022): the portal did not store it.
+  recordRefusedSave(documentId: string, mission: string | null, reason: string, session: JournalPerson[]): void {
+    const sessionUsers = session.map((person) => person.id);
+    this.#journal.record({ category: 'save', level: 'warn', message: 'Save refused for its labels', documentId, fields: { mission, reason, sessionUsers }, people: session });
   }
 
   // Every change the panel reports is recorded.
@@ -191,13 +216,19 @@ export class LabelJournal {
   async #lowering(before: string | null, after: string | null): Promise<boolean | null> {
     return isLowering(this.#policyService, before, after, this.#log);
   }
+
+  // A portion without a label had none to lower.
+  async #portionLowering(before: string | null, after: string | null): Promise<boolean | null> {
+    return before === null ? false : this.#lowering(before, after);
+  }
 }
 
 // Whether a label replaces a more restrictive one, by the rules of its
-// security policy; removing a label lowers it. Null when the policy service
-// cannot tell.
+// security policy; removing a label lowers it. The former label is null for
+// a document that had no base label, and counted as the default label. Null
+// when the policy service cannot tell.
 export async function isLowering(policyService: PolicyService, before: string | null, after: string | null, log: FastifyBaseLogger): Promise<boolean | null> {
-  if (before === null || before === after) {
+  if (before === after) {
     return false;
   }
   if (after === null) {

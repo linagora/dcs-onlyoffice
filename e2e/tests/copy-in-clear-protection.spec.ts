@@ -3,6 +3,7 @@ import { typeCopyInOwnParagraph } from './support/copy-guard.ts';
 import { documentLogEntries, portalLog } from './support/deployment.ts';
 import { openDocument, openNewDocument, waitForEditorReady } from './support/documents.ts';
 import { expect, test } from './support/fixtures.ts';
+import { chooseLabel, newPortionForm } from './support/labels.ts';
 import { markedText } from './support/marker.ts';
 import { insertTable, pluginFrame, pluginPanel } from './support/plugin.ts';
 import { forceSavedDocx, insertPortion, leaveAndWaitForSave } from './support/portions.ts';
@@ -45,16 +46,16 @@ test('Protect turns the paragraph that holds a copy in clear into a portion unde
   // The author picked another label last: Protect gives the protection the
   // label of the portion that the copy came from, which the confirmation shows
   // with no choice of another, and leaves the author's pick in the form.
-  await panel.getByRole('radio', { name: DIFFUSION_RESTREINTE, exact: true }).check();
+  const authorsPick = newPortionForm(page).getByTestId('resulting-label');
+  await chooseLabel(newPortionForm(page), DIFFUSION_RESTREINTE);
   await warnings.getByRole('button', { name: 'Protect', exact: true }).click();
   const confirmation = panel.getByTestId('protection-confirmation');
   await expect(confirmation.getByTestId('protection-preview')).toHaveText(MOVEMENT_ORDER);
   await expect(confirmation.getByTestId('protection-label-marking')).toHaveText(SPECIAL_FRANCE);
-  await expect(confirmation.getByRole('radio')).toHaveCount(0);
-  await expect(panel.getByRole('radio', { name: DIFFUSION_RESTREINTE, exact: true })).toBeChecked();
-  await expect(panel.getByRole('radio', { name: SPECIAL_FRANCE, exact: true })).not.toBeChecked();
+  await expect(confirmation.getByLabel('Classification')).toHaveCount(0);
+  await expect(authorsPick).toHaveText(DIFFUSION_RESTREINTE);
   // A lower label picked in the form meanwhile is not the protection's.
-  await panel.getByRole('radio', { name: NON_PROTEGE, exact: true }).check();
+  await chooseLabel(newPortionForm(page), NON_PROTEGE);
   await expect(confirmation.getByTestId('protection-label-marking')).toHaveText(SPECIAL_FRANCE);
   await expect(confirmation.getByTestId('protection-warning')).toHaveText(WARNING);
   await confirmation.getByRole('button', { name: 'Protect the selection' }).click();
@@ -69,7 +70,7 @@ test('Protect turns the paragraph that holds a copy in clear into a portion unde
   await page.waitForTimeout(TWO_REREADS_MS);
   await expect(warnings).toHaveCount(0);
   // The form still holds the author's own pick.
-  await expect(panel.getByRole('radio', { name: NON_PROTEGE, exact: true })).toBeChecked();
+  await expect(authorsPick).toHaveText(NON_PROTEGE);
 
   const bob = await signedInPage(browser, DEMO_ACCOUNTS.bob);
   try {
@@ -110,7 +111,7 @@ test('cancelling the confirmation changes nothing and keeps the warning, which s
   await expect(warnings).toHaveCount(1);
   // The form keeps the label of the portion inserted last: the author picks
   // another one, so that the copy's label cannot pass for the author's pick.
-  await panel.getByRole('radio', { name: DIFFUSION_RESTREINTE, exact: true }).check();
+  await chooseLabel(newPortionForm(page), DIFFUSION_RESTREINTE);
 
   await warnings.getByRole('button', { name: 'Protect', exact: true }).click();
   const confirmation = panel.getByTestId('protection-confirmation');

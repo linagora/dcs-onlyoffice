@@ -3,6 +3,7 @@ import { copyInClear } from './support/copy-guard.ts';
 import { withPortalSettings } from './support/deployment.ts';
 import { moveCursorToStart, openDocument, openNewDocument, readDocumentText } from './support/documents.ts';
 import { expect, test } from './support/fixtures.ts';
+import { setBaseLabel } from './support/labels.ts';
 import { markedText } from './support/marker.ts';
 import { insertTable, pluginFrame, pluginPanel } from './support/plugin.ts';
 import { forceSavedDocx, insertPortion } from './support/portions.ts';
@@ -72,7 +73,7 @@ test('a copy in a table of the body is found too', async ({ page }) => {
 test('only a portion more restrictive than the base label is looked for', async ({ page }) => {
   await openNewDocument(page, 'exercise-northwind.docx');
   const panel = pluginPanel(page);
-  await panel.getByLabel('Base label').selectOption({ label: DIFFUSION_RESTREINTE });
+  await setBaseLabel(page, DIFFUSION_RESTREINTE);
   await expect(panel.getByTestId('document-label-marking')).toHaveText(DIFFUSION_RESTREINTE);
   await insertPortion(page, { marking: DIFFUSION_RESTREINTE, text: markedText(SUPPLY_SCHEDULE) });
   await insertPortion(page, { marking: SPECIAL_FRANCE, text: markedText(MOVEMENT_ORDER) });

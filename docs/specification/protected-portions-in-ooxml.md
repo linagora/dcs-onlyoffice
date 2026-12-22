@@ -605,6 +605,8 @@ These are the words of the reference panel in English, which also words them in 
 
 A portion that is neither opened nor refused, that is, one that is denied, damaged, failed or not yet read, shows its label in clear, without a warning, since it has no bound label to compare it with. A refused portion shows no label, as above.
 
+*Note (informative).* A portion whose envelope changed is not yet read until its new envelope is: the label bound to the previous envelope is no label of the portion's. The reference panel shows such a portion as being decrypted, with its label in clear. It neither compares that label with the one bound to the previous envelope nor shows the previous text, which the person may no longer be allowed to read.
+
 ### 8.4 Warnings
 
 A reader MUST warn the person of each of these, in the place where it shows the label:
@@ -824,7 +826,7 @@ The label authority MUST verify the binding of a package in this order. A step t
 
 ### 10.6 Computing the document label
 
-*Note (informative).* The label authority computes the document label itself at each save, from the base label and the portion labels in clear: in a text document the labels of the tags in `word/document.xml`, headers and footers; in a workbook, the labels of the parts that have a range (Section 5.1). A document with no base label counts as the least restrictive label of the first security policy. The rule is the deployment's choice (`ROLLUP_RULE`):
+*Note (informative).* The label authority computes the document label itself at each save, from the base label and the portion labels in clear: in a text document the labels of the tags in `word/document.xml`, headers and footers; in a workbook, the labels of the parts that have a range (Section 5.1). A document with no base label counts as the default label of the first security policy, which the policy settings beside its SPIF may name, or else the least restrictive label of that policy. The rule is the deployment's choice (`ROLLUP_RULE`):
 
 - `clear-parts` (the default): the document label is the base label, with the informative category that the security policy names as its rollup indicator (in the policy settings beside its SPIF, or the SPIF extension `dcs:rollupIndicator`) added when a portion is more restrictive than the base label, because it has a higher classification, or a restrictive category that the base label lacks, or, in a permissive tag set, values where the base label has none or has a value that the portion lacks. The example of Section 10.3 is a NON PROTEGE base label with a more restrictive portion;
 - `high-water-mark`: the label of [ADatP-4774.1] section 4.4: the highest classification, the restrictive and informative categories of every label together, and the permissive categories they have in common.
@@ -957,7 +959,7 @@ A sealed copy reader opens a sealed copy for the person who brings it, and goes 
 9. **What the portal checks.** The portal refuses the upload (422) unless the document label that the binding of the file inside holds, informative categories included, is the code in `sealedCopyLabel`, whether or not the signature of that binding holds; a file whose binding holds no document label is refused too. The file inside a copy that the platform exported passes, since the label of such a copy is the one that its binding holds (Section 11.3). The portal checks nothing else about the copy: it does not receive it, and takes the form's word that a copy bound that label. The check finds a file that does not carry the label that it is said to have been sealed under, and does not prove that a copy was opened (Section 13). The protected portions of an accepted file stay in their own envelopes, which a person reads as Section 8 says.
 10. **The record.** The reference journal records the upload with the message "Document uploaded from a sealed copy", which goes on with ", its label lowered" when the base label lowers the label that the file carried, or with ", and whether it was lowered is unknown" when the policy service could not tell. The code of the bound label is in the field `sealedCopyLabel`.
 
-*Note (informative).* This section states the decision recorded for the reference implementation in its issue tracker (#232 and #235), and was checked against its code once the upload of a sealed copy was merged (#246): [`plugin/src/envelopes.ts`](../../plugin/src/envelopes.ts), [`plugin/src/sealed-copies.ts`](../../plugin/src/sealed-copies.ts), [`plugin/src/upload-page.ts`](../../plugin/src/upload-page.ts), [`portal/src/uploads.ts`](../../portal/src/uploads.ts) and [`policy/src/uploads.ts`](../../policy/src/uploads.ts).
+*Note (informative).* This section states the decision recorded for the reference implementation in its issue tracker (#232 and #235), and was checked against its code once the upload of a sealed copy was merged (#246): [`plugin/src/envelopes.ts`](../../plugin/src/envelopes.ts), [`plugin/src/sealed-copies.ts`](../../plugin/src/sealed-copies.ts), [`plugin/src/upload-page.tsx`](../../plugin/src/upload-page.tsx), [`portal/src/uploads.ts`](../../portal/src/uploads.ts) and [`policy/src/uploads.ts`](../../policy/src/uploads.ts).
 
 ## 13. Security considerations
 
@@ -1003,7 +1005,7 @@ The sealed copy of Section 11.2 was exported by a deployment of the Helm chart o
 - the document label and its binding: [`policy/src/adatp4778.ts`](../../policy/src/adatp4778.ts), [`policy/src/binding-signature.ts`](../../policy/src/binding-signature.ts), [`policy/src/package-signing.ts`](../../policy/src/package-signing.ts), [`policy/src/signature-trust.ts`](../../policy/src/signature-trust.ts), [`policy/src/rollup.ts`](../../policy/src/rollup.ts) and [`policy/src/opc.ts`](../../policy/src/opc.ts);
 - the upload of a file, which the label authority prepares and signs as a save: [`policy/src/uploads.ts`](../../policy/src/uploads.ts) and [`portal/src/uploads.ts`](../../portal/src/uploads.ts);
 - the sealed copy: [`portal/src/sealed-copies.ts`](../../portal/src/sealed-copies.ts), [`policy/src/sealed-copies.ts`](../../policy/src/sealed-copies.ts) and the export route of [`portal/src/server.ts`](../../portal/src/server.ts);
-- the opening of a sealed copy in the browser, on the upload form of the portal's home page: [`plugin/src/upload-page.ts`](../../plugin/src/upload-page.ts), [`plugin/src/open-sealed-copy.ts`](../../plugin/src/open-sealed-copy.ts), [`plugin/src/sealed-copies.ts`](../../plugin/src/sealed-copies.ts) and [`plugin/src/envelopes.ts`](../../plugin/src/envelopes.ts).
+- the opening of a sealed copy in the browser, on the upload form of the portal's home page: [`plugin/src/upload-page.tsx`](../../plugin/src/upload-page.tsx), [`plugin/src/open-sealed-copy.ts`](../../plugin/src/open-sealed-copy.ts), [`plugin/src/sealed-copies.ts`](../../plugin/src/sealed-copies.ts) and [`plugin/src/envelopes.ts`](../../plugin/src/envelopes.ts).
 
 ## Annex D. Changes
 

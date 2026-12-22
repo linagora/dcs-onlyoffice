@@ -1,15 +1,16 @@
 import assert from 'node:assert/strict';
 import { execFile } from 'node:child_process';
-import { X509Certificate } from 'node:crypto';
+import { generateKeyPairSync, X509Certificate } from 'node:crypto';
 import { mkdtemp, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { after, before, describe, it } from 'node:test';
 import { promisify } from 'node:util';
-import { type TokenSettings, tokenKeyAgreement } from '@dcs/pkcs11';
+import { closeSession, loaded, loggedIn, portalKeySet, slotOf, type TokenSettings, tokenKeyAgreement } from '@dcs/pkcs11';
 import { softHsmConfiguration, softHsmModule } from '@dcs/pkcs11/testing';
 import * as x509 from '@peculiar/x509';
 import { calculateJwkThumbprint } from 'jose';
+import pkcs11js from 'pkcs11js';
 import { fieldOf } from '../src/directory/record.ts';
 import { provisionedCertificates } from '../src/provisioning/token.ts';
 import { type Authority, authority } from './certificates.ts';
@@ -212,5 +213,68 @@ describe("The portal's token", () => {
       assert.match(String(fieldOf(error, 'stderr')), /"portal-client-signing"[^\n]*TOKEN_DECRYPTION_KEY_LABEL/);
       return true;
     });
+  });
+
+  it('refuses one label for a key that signs and a key that decrypts', async () => {
+    const settings = { CLIENT_ASSERTION_PUBLISHED_KEY_LABELS: 'portal-both-uses', TOKEN_DECRYPTION_PREVIOUS_KEY_LABELS: 'portal-both-uses' };
+
+    await assert.rejects(provisioningJob(settings), (error: unknown) => {
+      assert.match(String(fieldOf(error, 'stderr')), /"portal-both-uses" both to sign its client assertions \(CLIENT_ASSERTION_KEY_LABEL, .* and to decrypt ID tokens \(TOKEN_DECRYPTION_KEY_LABEL, /);
+      return true;
+    });
+  });
+
+  // Keeps one key pair in the token under each of those labels, which the
+  // token lets both sign and derive, as a hardware token may hold one.
+  function keepOneKeyUnder(token: TokenSettings, labels: string[]): void {
+    const { d = '', x = '', y = '' } = generateKeyPairSync('ec', { namedCurve: 'P-256' }).privateKey.export({ format: 'jwk' });
+    const curve = { type: pkcs11js.CKA_EC_PARAMS, value: Buffer.from('06082a8648ce3d030107', 'hex') };
+    const point = Buffer.concat([Buffer.from([0x04, 0x41, 0x04]), Buffer.from(x, 'base64url'), Buffer.from(y, 'base64url')]);
+    const pkcs11 = loaded(token.module);
+    const slot = slotOf(pkcs11, token.tokenLabel);
+    assert.ok(slot !== null, 'the job readied the token');
+    const session = loggedIn(pkcs11, slot, token.pin, pkcs11js.CKF_RW_SESSION);
+    try {
+      for (const label of labels) {
+        const common = [
+          { type: pkcs11js.CKA_KEY_TYPE, value: pkcs11js.CKK_EC },
+          { type: pkcs11js.CKA_TOKEN, value: true },
+          { type: pkcs11js.CKA_LABEL, value: label },
+          { type: pkcs11js.CKA_ID, value: Buffer.from(label) },
+          curve,
+        ];
+        pkcs11.C_CreateObject(session, [{ type: pkcs11js.CKA_CLASS, value: pkcs11js.CKO_PUBLIC_KEY }, ...common, { type: pkcs11js.CKA_VERIFY, value: true }, { type: pkcs11js.CKA_EC_POINT, value: point }]);
+        pkcs11.C_CreateObject(session, [
+          { type: pkcs11js.CKA_CLASS, value: pkcs11js.CKO_PRIVATE_KEY },
+          ...common,
+          { type: pkcs11js.CKA_PRIVATE, value: true },
+          { type: pkcs11js.CKA_SIGN, value: true },
+          { type: pkcs11js.CKA_DERIVE, value: true },
+          { type: pkcs11js.CKA_VALUE, value: Buffer.from(d, 'base64url') },
+        ]);
+      }
+    } finally {
+      closeSession(pkcs11, session);
+    }
+  }
+
+  it('refuses one key under two labels, one to sign and one to decrypt, whether or not it writes the key set', async () => {
+    await provisioningJob();
+    // SoftHSM lists the tokens of its folder when this process opens it.
+    process.env.SOFTHSM2_CONF = configuration;
+    const token: TokenSettings = { module: softHsmModule(), tokenLabel: TOKEN_LABEL, pin: PIN, holder: 'portal' };
+    keepOneKeyUnder(token, ['portal-shared-signing', 'portal-shared-decryption']);
+    const settings = { CLIENT_ASSERTION_PUBLISHED_KEY_LABELS: 'portal-shared-signing', TOKEN_DECRYPTION_KEY_LABEL: 'portal-shared-decryption' };
+    const refusal = /under "portal-shared-decryption", a key that the portal signs its client assertions with/;
+
+    for (const file of [keySetFile, '']) {
+      await assert.rejects(provisioningJob({ ...settings, PUBLIC_KEY_SET: file }), (error: unknown) => {
+        assert.match(String(fieldOf(error, 'stderr')), refusal);
+        return true;
+      });
+    }
+    // The portal builds its key set alike when it starts.
+    const labels = { assertionKey: DEFAULT_KEY_LABEL, publishedAssertionKeys: ['portal-shared-signing'], decryptionKey: 'portal-shared-decryption', previousDecryptionKeys: [] };
+    assert.throws(() => portalKeySet(token, labels), refusal);
   });
 });

@@ -1,6 +1,7 @@
-import { type Label, type LabelCategory, type LabelRequest, validateLabel } from './labels.ts';
-import type { CategoryTagSet, SecurityPolicy } from './spif/model.ts';
-import { classificationNamed, sameName } from './spif/lookup.ts';
+import { type LabelBounds, NO_BOUNDS, type Requirement } from './label-rules.ts';
+import { type Label, type LabelCategory, type LabelRequest, requireClassification, validateLabel, valuesIn } from './labels.ts';
+import type { SecurityPolicy, TagCategory } from './spif/model.ts';
+import { classificationNamed } from './spif/lookup.ts';
 import { settingsFileOf } from './spif/policy-settings.ts';
 
 export type RollupRule = 'clear-parts' | 'high-water-mark';
@@ -22,6 +23,23 @@ export function requireRollupIndicators(policies: readonly SecurityPolicy[], rul
   const lacking = policies.find((policy) => policy.rollupIndicator === null);
   if (lacking !== undefined) {
     throw new Error(noRollupIndicator(lacking));
+  }
+}
+
+// The high-water-mark rule intersects permissive categories: the document
+// label of a mission space's document with a portion in the national context
+// would hold no context value, and its sealed copies would open to readers
+// outside the mission (ADR 0022). Under that rule, a policy that declares a
+// national context stops the service at its start.
+export function requireClearPartsForNationalContexts(policies: readonly SecurityPolicy[], rule: RollupRule): void {
+  if (rule !== 'high-water-mark') {
+    return;
+  }
+  const declaring = policies.find((policy) => policy.nationalContext !== null);
+  if (declaring !== undefined) {
+    throw new Error(
+      `${declaring.name} declares a national context in ${settingsFileOf(declaring.sourceFile)}, which needs the clear-parts rule: under high-water-mark, the document label of a mission space's document with a portion in the national context would hold no context value`,
+    );
   }
 }
 
@@ -80,7 +98,7 @@ export function highWaterMark(policy: SecurityPolicy, labels: Label[]): Label {
     .reduce((highest, current) => (current.hierarchy > highest.hierarchy ? current : highest));
   const categories: LabelCategory[] = [];
   for (const tagSet of policy.tagSets) {
-    const perLabel = labels.map((label) => valuesOf(label, tagSet));
+    const perLabel = labels.map((label) => valuesIn(label, tagSet.name));
     const selected =
       tagSet.type === 'PERMISSIVE'
         ? perLabel.reduce((common, values) => common.filter((value) => values.includes(value)))
@@ -116,8 +134,8 @@ export function isMoreRestrictive(policy: SecurityPolicy, portion: Label, base: 
     return true;
   }
   return policy.tagSets.some((tagSet) => {
-    const portionValues = valuesOf(portion, tagSet);
-    const baseValues = valuesOf(base, tagSet);
+    const portionValues = valuesIn(portion, tagSet.name);
+    const baseValues = valuesIn(base, tagSet.name);
     switch (tagSet.type) {
       case 'RESTRICTIVE':
         return portionValues.some((value) => !baseValues.includes(value));
@@ -129,8 +147,29 @@ export function isMoreRestrictive(policy: SecurityPolicy, portion: Label, base: 
   });
 }
 
-function valuesOf(label: Label, tagSet: CategoryTagSet): string[] {
-  return label.categories.find((category) => sameName(category.tagSet, tagSet.name))?.values ?? [];
+// The same comparison as the bounds of the labels that do not lower the
+// current one, for a label chosen step by step: they keep its restrictive
+// values, and among its permissive values one at least, and no other. Null
+// when no label lowers it.
+export function raisingBounds(policy: SecurityPolicy, current: Label): LabelBounds | null {
+  const { hierarchy: lowest } = requireClassification(policy, current.classification);
+  const barred = new Set<TagCategory>();
+  const requirements: Requirement[] = [];
+  for (const tagSet of policy.tagSets) {
+    const values = valuesIn(current, tagSet.name);
+    const kept = tagSet.categories.filter((category) => values.includes(category.name));
+    if (tagSet.type === 'RESTRICTIVE') {
+      requirements.push(...kept.map((category): Requirement => ({ rule: 'kept', by: null, among: new Set([category]), least: 1, most: 1 })));
+    }
+    if (tagSet.type === 'PERMISSIVE' && kept.length > 0) {
+      requirements.push({ rule: 'kept', by: null, among: new Set(kept), least: 1, most: Infinity });
+      for (const category of tagSet.categories.filter((candidate) => !kept.includes(candidate))) {
+        barred.add(category);
+      }
+    }
+  }
+  const isLowest = policy.classifications.every((classification) => classification.obsolete || classification.hierarchy >= lowest);
+  return isLowest && requirements.length === 0 ? null : { ...NO_BOUNDS, lowest, barred, requirements };
 }
 
 function toRequest(label: Label): LabelRequest {

@@ -4,6 +4,7 @@ import { portalLog, portionJournal } from './support/deployment.ts';
 import { openDocument, openNewDocument } from './support/documents.ts';
 import { pageMarkingTexts } from './support/docx.ts';
 import { expect, test } from './support/fixtures.ts';
+import { setBaseLabel } from './support/labels.ts';
 import { markedText } from './support/marker.ts';
 import { pluginFrame, pluginPanel, removePortion } from './support/plugin.ts';
 import { documentWithPortion, forceSavedDocx, insertPortion, savedPortion } from './support/portions.ts';
@@ -26,7 +27,7 @@ test('deleting the only SPÉCIAL FRANCE portion removes it from the file and low
   const since = new Date();
   const documentId = await openNewDocument(page, 'exercise-northwind.docx');
   const panel = pluginPanel(page);
-  await panel.getByLabel('Base label').selectOption({ label: DIFFUSION_RESTREINTE });
+  await setBaseLabel(page, DIFFUSION_RESTREINTE);
   const text = markedText('Fictional paragraph deleted from the panel');
   await insertPortion(page, { marking: SPECIAL_FRANCE, text });
   const portion = await savedPortion(page, documentId);

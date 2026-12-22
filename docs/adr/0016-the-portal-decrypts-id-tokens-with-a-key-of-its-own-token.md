@@ -18,5 +18,6 @@ A change of key publishes the new key alone, and the portal still decrypts with 
 - The secret of each ID token is read out of the token, which must let a derived secret be read: a token whose policy forbids it cannot decrypt for the portal.
 - The portal decrypts only when it signs in with its key: with a shared secret, it holds no token, and refuses an encrypted ID token.
 - The portal refuses at its start a key to decrypt with on another curve than P-256, the curve of the keys that the job generates, on which its decryption is tested.
+- The logout sends the provider no ID token that came encrypted: RP-initiated logout carries its hint in a URL, through the browser, where the claims would be left in clear. The portal's logout then names its client and where to send the person back only, and the provider may ask the person to confirm it: until they do, the provider's session goes on.
 - The portal does not ask for UserInfo, whose encrypted answers therefore do not concern it.
 - The stack's local IdP, LemonLDAP::NG, encrypts ID tokens to the portal from version 2.24.0 on, when a setting says so: the end-to-end tests sign in with them, and the portal's own tests show the decryption with a fictional provider, algorithm by algorithm.

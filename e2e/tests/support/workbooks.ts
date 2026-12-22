@@ -1,5 +1,6 @@
 import { expect, type Locator, type Page } from '@playwright/test';
 import { openNewDocument } from './documents.ts';
+import { chooseLabel, newPortionForm, setBaseLabel } from './labels.ts';
 import { editorFrame, pluginPanel } from './plugin.ts';
 import type { NewPortion } from './portions.ts';
 import type { HeaderFooterName } from './xlsx.ts';
@@ -37,7 +38,7 @@ export async function finishSideMenuSetUp(page: Page): Promise<void> {
 // page's editor; its id.
 export async function restrictedWorkbook(page: Page): Promise<string> {
   const documentId = await openNewDocument(page, WORKBOOK_TEMPLATE);
-  await pluginPanel(page).getByLabel('Base label').selectOption({ label: DIFFUSION_RESTREINTE });
+  await setBaseLabel(page, DIFFUSION_RESTREINTE);
   await expect(pluginPanel(page).getByTestId('document-label-marking')).toHaveText(DIFFUSION_RESTREINTE);
   return documentId;
 }
@@ -56,7 +57,7 @@ export const SUPPLY_ROWS = {
 export async function openProtectionConfirmation(page: Page, marking: string, reference: string): Promise<Locator> {
   const panel = pluginPanel(page);
   await selectCells(page, reference);
-  await panel.getByRole('radio', { name: marking, exact: true }).check();
+  await chooseLabel(newPortionForm(page), marking);
   await panel.getByRole('button', { name: 'Protect the selection' }).click();
   const confirmation = panel.getByTestId('protection-confirmation');
   await expect(confirmation).toBeVisible();
@@ -252,9 +253,8 @@ export async function undoInWorkbook(page: Page): Promise<void> {
 
 // Fills the panel's form and selects the cells, ready to insert.
 export async function fillWorkbookPortionForm(page: Page, portion: NewPortion, cells: string): Promise<void> {
-  const panel = pluginPanel(page);
-  await panel.getByRole('radio', { name: portion.marking, exact: true }).check();
-  await panel.getByRole('textbox', { name: 'Portion text' }).fill(portion.text);
+  await chooseLabel(newPortionForm(page), portion.marking);
+  await pluginPanel(page).getByRole('textbox', { name: 'Portion text' }).fill(portion.text);
   await selectCells(page, cells);
 }
 

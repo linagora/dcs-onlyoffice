@@ -9,8 +9,10 @@ import { expect, test } from './support/fixtures.ts';
 test('refuses the Document Server the labels of a person it names, and answers whoever holds the client secret', () => {
   // The person as the portal's relay names them.
   const named = { 'X-User-Issuer': encodeURIComponent(deploymentSetting('OIDC_ISSUER')), 'X-User-Id': 'alice', 'X-User-Email': encodeURIComponent(ALICE) };
-  const allowedLabels = '/policies/DEMO-FR/labels/allowed';
+  // The labels a portion of hers may take, built step by step.
+  const portionLabels = '/policies/DEMO-FR/labels/steps';
+  const question = { role: 'portion', current: null, choices: null };
 
-  expect(policyStatusFromDocumentServer(allowedLabels, named)).toBe(401);
-  expect(policyStatusFromDocumentServer(allowedLabels, { ...named, Authorization: `Bearer ${deploymentSetting('POLICY_CLIENT_SECRET')}` })).toBe(200);
+  expect(policyStatusFromDocumentServer(portionLabels, named, question)).toBe(401);
+  expect(policyStatusFromDocumentServer(portionLabels, { ...named, Authorization: `Bearer ${deploymentSetting('POLICY_CLIENT_SECRET')}` }, question)).toBe(200);
 });
