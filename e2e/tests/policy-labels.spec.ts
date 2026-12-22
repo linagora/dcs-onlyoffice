@@ -1,4 +1,5 @@
 import { DEMO_ACCOUNTS, type DemoAccount } from './support/accounts.ts';
+import { RELEASABLE_TO as NATIONS } from './support/demo-labels.ts';
 import { openDocument } from './support/documents.ts';
 import { expect, test } from './support/fixtures.ts';
 import { baseLabelButton, baseLabelForm, chooseLabel, newPortionForm, offeredCategories, offeredClassifications } from './support/labels.ts';
@@ -6,7 +7,6 @@ import { baseLabelButton, baseLabelForm, chooseLabel, newPortionForm, offeredCat
 const NON_PROTEGE = 'NON PROTÉGÉ';
 const DIFFUSION_RESTREINTE = 'DIFFUSION RESTREINTE';
 const SPECIAL_FRANCE = 'DIFFUSION RESTREINTE – SPÉCIAL FRANCE';
-const NATIONS = ['OTAN', 'FRA', 'GBR', 'DEU', 'ITA'];
 
 // What the panel offers each person for a new portion, up to their highest
 // classification: an author never writes what they could not read. A nation

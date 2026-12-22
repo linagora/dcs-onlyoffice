@@ -1,5 +1,6 @@
 import type { Locator, Page } from '@playwright/test';
 import { DEMO_ACCOUNTS, signedInPage } from './support/accounts.ts';
+import { RELEASABLE_TO } from './support/demo-labels.ts';
 import { portalLog, portionJournal } from './support/deployment.ts';
 import { openDocument, openNewDocument } from './support/documents.ts';
 import { pageMarkingTexts, parsedTag } from './support/docx.ts';
@@ -89,14 +90,14 @@ test('only an administrator cleared for a portion label is offered a lower one, 
   // PROTÉGÉ nor SPÉCIAL FRANCE. Alice, an administrator, may lower it too.
   const bobForm = await startChange(bob);
   expect(await offeredClassifications(bobForm)).toEqual([DIFFUSION_RESTREINTE]);
-  expect(await offeredCategories(bobForm)).toEqual(['OTAN', 'FRA', 'GBR', 'DEU', 'ITA']);
+  expect(await offeredCategories(bobForm)).toEqual(RELEASABLE_TO);
   await expect(bobForm.getByTestId('raising-only')).toHaveText('You may only raise this label: what would lower it is not shown.');
   await bobForm.getByRole('button', { name: 'Cancel' }).click();
   await bob.context().close();
 
   const aliceForm = await startChange(page);
   expect(await offeredClassifications(aliceForm)).toEqual([NON_PROTEGE, DIFFUSION_RESTREINTE]);
-  expect(await offeredCategories(aliceForm)).toEqual(['SPÉCIAL FRANCE', 'OTAN', 'FRA', 'GBR', 'DEU', 'ITA']);
+  expect(await offeredCategories(aliceForm)).toEqual(['SPÉCIAL FRANCE', ...RELEASABLE_TO]);
   await expect(aliceForm.getByTestId('raising-only')).toHaveCount(0);
   await saveWithLabel(aliceForm, NON_PROTEGE);
 

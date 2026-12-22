@@ -42,7 +42,7 @@ import {
   storedFile,
 } from '../tests/support/portions.ts';
 import { demoAuthorityCertificate, verifyBindingSignature } from '../tests/support/signature.ts';
-import { fillUploadForm, sealedCopyFile, uploadForm } from '../tests/support/uploads.ts';
+import { fillUploadForm, sealedCopyFile, uploadButton } from '../tests/support/uploads.ts';
 import {
   cellValue,
   closePrintPreview,
@@ -284,11 +284,14 @@ async function playTextDocumentPart({ alice, bob }: DemoPeople, options: DemoOpt
   });
 
   await test.step('10. She uploads a Word file labelled in Microsoft 365, which gets the matching label', async () => {
+    // The form shows the label that the portal reads in the file as soon as
+    // she chooses it.
     const file = { name: 'Fictional report labelled in Microsoft 365.docx', mimeType: DOCX_TYPE, buffer: await readFile(LABELLED_WORD_FILE) };
-    await fillUploadForm(alice, file, 'carried');
-    await uploadForm(alice).getByRole('button', { name: 'Upload' }).scrollIntoViewIfNeeded();
+    const form = await fillUploadForm(alice, file, 'carried');
+    await expect(form.getByTestId('carried-label')).toHaveText(RELEASABLE_TO_NATO);
+    await uploadButton(form).scrollIntoViewIfNeeded();
     await options.capture(alice, '10-upload');
-    await uploadForm(alice).getByRole('button', { name: 'Upload' }).click();
+    await uploadButton(form).click();
     await openedDocumentId(alice);
     await expect(alicePanel.getByTestId('base-label-marking')).toHaveText(RELEASABLE_TO_NATO);
     await expect(alicePanel.getByTestId('document-label-marking')).toHaveText(RELEASABLE_TO_NATO);
@@ -428,12 +431,14 @@ async function playSealedCopyPart({ alice, bob }: DemoPeople, options: DemoOptio
     await options.capture(alice, '23-sealed-copy-label');
 
     // The copy goes to the allied officer, who chooses it on the upload form,
-    // keeping the label the file carries. His browser opens it with the key
-    // that his clearance gets from OpenTDF, and the portal receives the file
-    // inside.
-    await fillUploadForm(bob, sealedCopyFile(copy, fileName), 'carried');
+    // keeping the label the file carries. His browser opens it at once, with
+    // the key that his clearance gets from OpenTDF, and the portal reads the
+    // base label of the file inside, which the form shows; at the upload, it
+    // receives that file.
+    const form = await fillUploadForm(bob, sealedCopyFile(copy, fileName), 'carried');
+    await expect(form.getByTestId('carried-label')).toHaveText(DIFFUSION_RESTREINTE);
     await options.capture(bob, '23-sealed-copy-upload');
-    await uploadForm(bob).getByRole('button', { name: 'Upload', exact: true }).click();
+    await uploadButton(form).click();
     const uploadedId = await openedDocumentId(bob);
     await expect.poll(() => shownPortions(bob)).toEqual([{ marking: SPECIAL_FRANCE, text: null, notice: 'Access denied' }]);
     await scrollToPortions(bob);

@@ -120,7 +120,7 @@ function settings(version: number, validity: Validity, demoFrDigest: string): un
       context: MISSION_CONTEXT,
       release: MISSION_RELEASE,
     },
-    policies: [{ oid: '2.25.166231019600111174217682845337071458325', version: '2', sha256: demoFrDigest, governing: true }],
+    policies: [{ oid: '2.25.166231019600111174217682845337071458325', version: '3', sha256: demoFrDigest, governing: true }],
     issuers: [{ issuer: 'https://idp.fictional.test', claims: { name: 'name', email: 'email', username: 'preferred_username', groups: 'groups' } }],
     securityOfficers: [{ issuer: 'https://idp.fictional.test', subject: 'officer-0001' }],
     participants: PARTICIPANTS.map(({ id, name, kasKey }) => ({

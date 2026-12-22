@@ -20,6 +20,6 @@ A document without a base label counted as the least restrictive label, the firs
 
 - The panel asks the policy service after each choice, and again every few seconds while a form is open. The policy service reads the person's clearance each time, so a change of clearance shows without a choice.
 - The panel names the tag sets as the SPIF does, in one language, while the values have their markings in the deployment's.
-- The portal's upload form still offers the labels in a list, which the policy service cannot give for a policy of more than twelve categories: it takes the steps in a ticket of its own, and the routes that list labels stay until then.
+- The portal's upload form still offered the labels in a list, which the policy service cannot give for a policy of more than twelve categories: it builds its label step by step too, and the routes that listed the labels a person may give are gone (ADR 0024).
 - A new document of a mission's space gets the least restrictive base label of the space without a list, so that a mission may rely on a large policy.
 - In a mission's space, a new portion has no value chosen in advance between the mission's context value and the national context: its author says which of the two reads it.

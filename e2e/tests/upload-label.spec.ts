@@ -6,12 +6,23 @@ import { documentLogEntries, portalLog } from './support/deployment.ts';
 import { editorPageConfig, openDocument, openedDocumentId, openEditorsIn, openNewDocument } from './support/documents.ts';
 import { BINDING_NAMESPACE, DOCX_TYPE, LABEL_NAMESPACE, sensitivityLabelProperties } from './support/docx.ts';
 import { expect, test } from './support/fixtures.ts';
-import { setBaseLabel } from './support/labels.ts';
+import { offeredClassifications, setBaseLabel } from './support/labels.ts';
 import { markedText } from './support/marker.ts';
 import { pluginPanel } from './support/plugin.ts';
 import { forceSavedDocx, forceSavedXlsx, insertPortion, shownPortions, storedDocx, storedFile } from './support/portions.ts';
 import { demoAuthorityCertificate, signedByAnotherTool, verifyBindingSignature } from './support/signature.ts';
-import { upload, type UploadedFile, withCustomXmlPart, withLabelMetadata, wordLabelElement, wordLabelProperties } from './support/uploads.ts';
+import {
+  chooseUploadedFile,
+  forgedUpload,
+  refusalOnChoice,
+  upload,
+  uploadButton,
+  type UploadedFile,
+  withCustomXmlPart,
+  withLabelMetadata,
+  wordLabelElement,
+  wordLabelProperties,
+} from './support/uploads.ts';
 import { insertWorkbookPortion } from './support/workbooks.ts';
 import { inspectXlsx, XLSX_TYPE } from './support/xlsx.ts';
 
@@ -269,7 +280,19 @@ test('a Word file with a sensitivity label of the mapped tenant gets the label t
     .toEqual([uploadEntry({ base: CODES.nato, read: { code: CODES.nato, source: 'sensitivity-label' }, signature: 'absent', lowering: false })]);
 });
 
-test('a file that carries a label may be raised', async ({ page }) => {
+test('a file that carries a label shows it as soon as it is chosen, and may be raised', async ({ page }) => {
+  const form = await chooseUploadedFile(page, await labelledByAnotherTool());
+  await expect(form.getByTestId('carried-label')).toHaveText(DIFFUSION_RESTREINTE);
+  await expect(uploadButton(form)).toBeEnabled();
+
+  // The steps start from the label the file carries, which the person may
+  // go back to.
+  await form.getByRole('button', { name: 'Change the base label' }).click();
+  await expect(form.getByTestId('resulting-label')).toHaveText(DIFFUSION_RESTREINTE);
+  await form.getByRole('button', { name: "Keep the file's label" }).click();
+  await expect(form.getByTestId('carried-label')).toHaveText(DIFFUSION_RESTREINTE);
+  await expect(uploadButton(form)).toBeEnabled();
+
   expect(await upload(page, await labelledByAnotherTool(), { marking: SPECIAL_FRANCE })).toBe(303);
 
   const documentId = await openedDocumentId(page);
@@ -291,15 +314,16 @@ test('a cleared administrator may lower the label a file carries, which the jour
 test('a file without a label needs one', async ({ page }) => {
   const unlabelled = { name: 'Fictional unlabelled notes.docx', mimeType: DOCX_TYPE, buffer: await readFile(TEMPLATE) };
 
-  expect(await upload(page, unlabelled, 'carried')).toBe(400);
+  const form = await chooseUploadedFile(page, unlabelled);
+  await expect(form.getByTestId('no-carried-label')).toHaveText('The file carries no label: choose its base label.');
+  await expect(uploadButton(form)).toBeDisabled();
 
+  expect(await forgedUpload(page, unlabelled, '')).toBe(400);
   await expect(page.getByText('The file carries no label: choose its base label.')).toBeVisible();
 });
 
-test('a label of another security policy is refused', async ({ page }) => {
-  expect(await upload(page, await labelledByAnotherTool('OTHER-FR', 'urn:oid:2.25.1'), 'carried')).toBe(422);
-
-  await expect(page.getByText("The file's label belongs to another security policy.")).toBeVisible();
+test('a label of another security policy is refused as soon as the file is chosen', async ({ page }) => {
+  expect(await refusalOnChoice(page, await labelledByAnotherTool('OTHER-FR', 'urn:oid:2.25.1'))).toBe("The file's label belongs to another security policy.");
 });
 
 test('a file changed after its binding was signed is accepted, and signed afresh', async ({ page }) => {
@@ -328,8 +352,13 @@ test.describe('an author who is no administrator', () => {
   test.use({ account: DEMO_ACCOUNTS.bob });
 
   test('may not lower the label a file carries', async ({ page }) => {
-    expect(await upload(page, await labelledByAnotherTool(), { marking: NON_PROTEGE })).toBe(403);
+    const form = await chooseUploadedFile(page, await labelledByAnotherTool());
+    await form.getByRole('button', { name: 'Change the base label' }).click();
 
+    await expect(form.getByTestId('raising-only')).toBeVisible();
+    expect(await offeredClassifications(form)).toEqual([DIFFUSION_RESTREINTE]);
+
+    expect(await forgedUpload(page, await labelledByAnotherTool(), CODES.nonProtege)).toBe(403);
     await expect(page.getByText("Only an administrator whose clearance allows the file's label may lower it.")).toBeVisible();
   });
 });
@@ -338,8 +367,9 @@ test.describe('someone cleared for NON PROTÉGÉ only', () => {
   test.use({ account: DEMO_ACCOUNTS.chloe });
 
   test('may not upload a file whose label is beyond their clearance', async ({ page }) => {
-    expect(await upload(page, await labelledByAnotherTool(), 'carried')).toBe(403);
+    expect(await refusalOnChoice(page, await labelledByAnotherTool())).toBe("The file's label is beyond your clearance.");
 
+    expect(await forgedUpload(page, await labelledByAnotherTool(), '')).toBe(403);
     await expect(page.getByText("The file's label is beyond your clearance.")).toBeVisible();
   });
 });

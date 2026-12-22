@@ -1,5 +1,6 @@
 import type { Locator, Page } from '@playwright/test';
 import { DEMO_ACCOUNTS, signedInPage } from './support/accounts.ts';
+import { RELEASABLE_TO } from './support/demo-labels.ts';
 import { browserFetch, openDocument, openNewDocument } from './support/documents.ts';
 import { expect, test } from './support/fixtures.ts';
 import { baseLabelButton, baseLabelForm, offeredCategories, offeredClassifications, setBaseLabel } from './support/labels.ts';
@@ -81,7 +82,7 @@ test('lowering the base label is offered only to administrators cleared for it',
   await openDocument(bob, documentId);
   const bobForm = await startedForm(bob);
   expect(await offeredClassifications(bobForm)).toEqual([DIFFUSION_RESTREINTE]);
-  expect(await offeredCategories(bobForm)).toEqual(['SPÉCIAL FRANCE', 'OTAN', 'FRA', 'GBR', 'DEU', 'ITA']);
+  expect(await offeredCategories(bobForm)).toEqual(['SPÉCIAL FRANCE', ...RELEASABLE_TO]);
   await expect(bobForm.getByTestId('raising-only')).toBeVisible();
   await bob.context().close();
 });

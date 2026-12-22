@@ -6,6 +6,7 @@ import path from 'node:path';
 import { after, before, describe, it } from 'node:test';
 import type { FastifyInstance } from 'fastify';
 import { asClient, EXAMPLE_POLICIES, policyServer } from './client.ts';
+import { listableDemoSpifs } from './demo-policy.ts';
 
 interface LabelView {
   code: string;
@@ -53,10 +54,11 @@ function markingsOf(labels: LabelView[], codes: string[]): (string | undefined)[
   return codes.map((code) => labels.find((label) => label.code === code)?.marking.text);
 }
 
-// The demo policy, in its version 2 (ADR 0022): NON PROTEGE takes any set of
-// the three Context values, and DIFFUSION RESTREINTE any set of them with
-// SPECIAL FRANCE, or with any set of the five nations it may be released to:
-// 8 + 8 + 8 × 32 labels.
+// The demo policy as its version 2 had it (ADR 0022), without the six nations
+// that version 3 added (ADR 0024), beyond which its labels cannot be listed:
+// NON PROTEGE takes any set of the three Context values, and DIFFUSION
+// RESTREINTE any set of them with SPECIAL FRANCE, or with any set of the five
+// nations it may be released to: 8 + 8 + 8 × 32 labels.
 const DEMO_LABEL_COUNT = 272;
 // The labels of version 1, whose codes version 2 keeps.
 const FIRST_VERSION_CODES = ['DEMO-FR:1', 'DEMO-FR:2', 'DEMO-FR:2/1.1', 'DEMO-FR:2/2.1'];
@@ -81,8 +83,8 @@ function xmlOf(body: unknown): string {
 const ROUTES: { method: 'GET' | 'POST'; url: string }[] = [
   { method: 'GET', url: '/policies' },
   { method: 'GET', url: '/policies/DEMO-FR/labels' },
-  { method: 'GET', url: '/policies/DEMO-FR/labels/allowed' },
-  { method: 'GET', url: '/policies/DEMO-FR/labels/base-choices' },
+  { method: 'POST', url: '/policies/DEMO-FR/labels/steps' },
+  { method: 'POST', url: '/policies/DEMO-FR/labels/offered' },
   { method: 'GET', url: '/policies/DEMO-FR/clearance-choices' },
   { method: 'GET', url: '/policies/DEMO-FR/opentdf' },
   { method: 'POST', url: '/policies/DEMO-FR/access-decision' },
@@ -129,11 +131,16 @@ describe('the callers of the policy service', () => {
 
 describe('policy API with the demo SPIF', () => {
   let server: FastifyInstance;
+  // The demo policy without the nations of its version 3, whose labels can be
+  // listed.
+  let listable: FastifyInstance;
   before(async () => {
     server = await policyServer({ spifDirectory: DEMO_SPIFS, markingLanguage: 'fr' });
+    listable = await policyServer({ spifDirectory: await listableDemoSpifs(), markingLanguage: 'fr' });
   });
   after(async () => {
     await server.close();
+    await listable.close();
   });
 
   it('lists the demo policy, with its default label', async () => {
@@ -149,7 +156,7 @@ describe('policy API with the demo SPIF', () => {
   });
 
   it('lists the labels the demo policy allows, fewest categories first, with their French markings', async () => {
-    const labels = await listLabels(server, 'DEMO-FR');
+    const labels = await listLabels(listable, 'DEMO-FR');
 
     assert.equal(labels.length, DEMO_LABEL_COUNT);
     assert.deepEqual(
@@ -179,7 +186,7 @@ describe('policy API with the demo SPIF', () => {
   });
 
   it('keeps the Releasable To prefix in a language the demo policy lacks', async () => {
-    const labels = await listLabels(server, 'DEMO-FR', 'de');
+    const labels = await listLabels(listable, 'DEMO-FR', 'de');
     assert.deepEqual(markingsOf(labels, [...FIRST_VERSION_CODES, 'DEMO-FR:2/4.2/2.2+3']), [
       'NON PROTEGE',
       'DIFFUSION RESTREINTE',
@@ -190,7 +197,7 @@ describe('policy API with the demo SPIF', () => {
   });
 
   it('gives every label a stable short code and the colour of its classification', async () => {
-    const labels = await listLabels(server, 'DEMO-FR');
+    const labels = await listLabels(listable, 'DEMO-FR');
     const colourOf = (code: string): string | null | undefined => labels.find((label) => label.code === code)?.marking.color;
     assert.deepEqual(
       [...FIRST_VERSION_CODES, ...SECOND_VERSION_CODES].map((code) => [code, colourOf(code)]),
@@ -208,7 +215,7 @@ describe('policy API with the demo SPIF', () => {
   });
 
   it('describes a label with its classification and typed categories', async () => {
-    const labels = await listLabels(server, 'DEMO-FR');
+    const labels = await listLabels(listable, 'DEMO-FR');
     const specialFrance = labels.find((label) => label.code === 'DEMO-FR:2/1.1');
     assert.deepEqual(specialFrance?.classification, 'DIFFUSION RESTREINTE');
     assert.deepEqual(specialFrance?.categories, [
@@ -265,9 +272,11 @@ describe('policy API with the demo SPIF', () => {
 });
 
 describe('policy API with the demo SPIF in English', () => {
+  // The demo policy without the nations of its version 3, whose labels can be
+  // listed.
   let server: FastifyInstance;
   before(async () => {
-    server = await policyServer({ spifDirectory: DEMO_SPIFS, markingLanguage: 'en' });
+    server = await policyServer({ spifDirectory: await listableDemoSpifs(), markingLanguage: 'en' });
   });
   after(async () => {
     await server.close();
@@ -690,8 +699,13 @@ describe('document label rollup with the demo SPIF', () => {
   });
 
   it('never offers the rollup indicator as a label an author can pick', async () => {
-    const labels = await listLabels(clearParts, 'DEMO-FR');
-    assert.equal(labels.some((label) => label.code.includes('/3.')), false);
+    const listable = await policyServer({ spifDirectory: await listableDemoSpifs(), markingLanguage: 'fr', now: FIXED_NOW });
+    try {
+      const labels = await listLabels(listable, 'DEMO-FR');
+      assert.equal(labels.some((label) => label.code.includes('/3.')), false);
+    } finally {
+      await listable.close();
+    }
   });
 });
 

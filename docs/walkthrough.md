@@ -66,7 +66,7 @@ Bob opens the document again. Alice, an administrator, opens **Clearances** from
 
 ## 10. An upload
 
-On the home page, Alice uploads a Word file that a Microsoft 365 tenant labelled, [`deploy/demo/uploads/fictional-report-labelled-in-microsoft-365.docx`](../deploy/demo/uploads/fictional-report-labelled-in-microsoft-365.docx), keeping **The label the file carries** as its base label. The file's sensitivity label belongs to the fictional tenant of the example label mapping (`deploy/spif/demo-fr.label-mapping.json`), which pairs it with DIFFUSION RESTREINTE – DIFFUSION OTAN: the document opens with that base label. A file labelled in a real tenant needs a label mapping of that tenant's own, as [docs/hosting.md](hosting.md) describes.
+On the home page, Alice chooses a Word file that a Microsoft 365 tenant labelled, [`deploy/demo/uploads/fictional-report-labelled-in-microsoft-365.docx`](../deploy/demo/uploads/fictional-report-labelled-in-microsoft-365.docx), in the upload form, which reads the file's label at once and shows it before any choice. The file's sensitivity label belongs to the fictional tenant of the example label mapping (`deploy/spif/demo-fr.label-mapping.json`), which pairs it with DIFFUSION RESTREINTE – DIFFUSION OTAN: Alice keeps that label, which **Change the base label** would let her raise step by step, as in the panel ([ADR 0024](adr/0024-an-upload-builds-its-label-step-by-step.md)), and the document opens with that base label. A file labelled in a real tenant needs a label mapping of that tenant's own, as [docs/hosting.md](hosting.md) describes.
 
 ![The upload form, with the file and the label the file carries](screenshots/walkthrough/10-upload.png)
 
@@ -150,7 +150,7 @@ Back in the text document of the first steps, which holds the paragraph raised t
 
 ![The replay's page of what the copy's manifest holds: the document label, its XML, the attribute values and the signed binding](screenshots/walkthrough/23-sealed-copy-label.png)
 
-Bob then chooses the copy in the upload form of his home page, keeping **The label the file carries** as its base label. His browser opens the copy with the key that OpenTDF releases to him, since his clearance allows the attribute values of the copy's label, and checks the label authority's signature too; the form then sends the file inside, as for any upload, and the document opens for him. His panel shows one portion, the paragraph raised to SPÉCIAL FRANCE, with "Access denied": it stays in its own envelope, shut to him, as in step 5, and step 6 left no other portion for him to read. Nothing needs preparing for a demo played by hand: the export and the upload are the portal's own pages.
+Bob then chooses the copy in the upload form of his home page. His browser opens the copy at once, with the key that OpenTDF releases to him, since his clearance allows the attribute values of the copy's label, and checks the label authority's signature too; the form shows the base label of the file inside, DIFFUSION RESTREINTE, which Bob keeps, then sends that file, as for any upload, and the document opens for him. His panel shows one portion, the paragraph raised to SPÉCIAL FRANCE, with "Access denied": it stays in its own envelope, shut to him, as in step 5, and step 6 left no other portion for him to read. Nothing needs preparing for a demo played by hand: the export and the upload are the portal's own pages.
 
 ![Bob's upload form, with the sealed copy and the label the file carries](screenshots/walkthrough/23-sealed-copy-upload.png)
 

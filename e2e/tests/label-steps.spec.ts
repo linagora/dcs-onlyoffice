@@ -36,7 +36,8 @@ test("a portion's label is built step by step, and what the policy forbids besid
 
   await classification.selectOption({ label: NON_PROTEGE });
   await expect(resultingLabel).toHaveText(NON_PROTEGE);
-  await expect(rules).toHaveText(['Not allowed at NON PROTÉGÉ: SPÉCIAL FRANCE.', 'Not allowed at NON PROTÉGÉ: OTAN, FRA, GBR, DEU, ITA.']);
+  // A rule names six values at most.
+  await expect(rules).toHaveText(['Not allowed at NON PROTÉGÉ: SPÉCIAL FRANCE.', 'Not allowed at NON PROTÉGÉ: OTAN, FRA, GBR, DEU, ITA, ESP and 5 more.']);
   await expect(categoryChoice(form, 'SPÉCIAL FRANCE')).toBeDisabled();
   await expect(categoryChoice(form, 'SPÉCIAL FRANCE')).toHaveAccessibleDescription('Not allowed at NON PROTÉGÉ: SPÉCIAL FRANCE.');
 
@@ -45,7 +46,7 @@ test("a portion's label is built step by step, and what the policy forbids besid
   await expect(rules).toHaveCount(0);
   await categoryChoice(form, 'SPÉCIAL FRANCE').check();
   await expect(resultingLabel).toHaveText(SPECIAL_FRANCE);
-  await expect(rules).toHaveText('Not allowed with SPÉCIAL FRANCE: OTAN, FRA, GBR, DEU, ITA.');
+  await expect(rules).toHaveText('Not allowed with SPÉCIAL FRANCE: OTAN, FRA, GBR, DEU, ITA, ESP and 5 more.');
   await expect(categoryChoice(form, 'OTAN')).toBeDisabled();
 
   // Another classification leaves out what it forbids, and says so.

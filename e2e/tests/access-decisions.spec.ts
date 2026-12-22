@@ -1,6 +1,6 @@
 import type { Page } from '@playwright/test';
 import { DEMO_ACCOUNTS, type DemoAccount, signInEach } from './support/accounts.ts';
-import { ALICE_OUTSIDE_MISSIONS, BOB_OUTSIDE_MISSIONS, codesOf } from './support/demo-labels.ts';
+import { ALICE_OUTSIDE_MISSIONS, BOB_OUTSIDE_MISSIONS, codesOf, OUTSIDE_MISSION_CODES } from './support/demo-labels.ts';
 import { expect, test } from './support/fixtures.ts';
 import { arrayField, field } from './support/json.ts';
 import { callPlatform, requestAccessToken } from './support/opentdf.ts';
@@ -91,12 +91,11 @@ async function callPolicy(page: Page, path: string, body: unknown = null): Promi
   return answer.body;
 }
 
-// Every valid label: those offered to authors, and the same as document labels.
-async function labelCodes(page: Page): Promise<string[]> {
-  const answer = await callPolicy(page, '/policies/DEMO-FR/labels');
-  const offered = (Array.isArray(answer) ? answer : []).map((label: unknown) => String(field(label, 'code')));
-  return [...offered, ...offered.map((code) => `${code}${ROLLUP_INDICATOR}`)];
-}
+// The labels decided on, too many to decide on every one: those outside any
+// mission's space that the demo policy's version 2 listed, a few releases to
+// the nations its version 3 added, and labels in a Context value; each as an
+// author gives it, and as a document label, with the rollup indicator.
+const LABEL_CODES = withRollup([...OUTSIDE_MISSION_CODES, ...IN_CONTEXT]);
 
 async function attributesOf(page: Page, code: string): Promise<string[]> {
   return arrayField(await callPolicy(page, '/policies/DEMO-FR/labels/attributes', { code }), 'attributes').map(String);
@@ -127,12 +126,11 @@ async function readableForPolicy(page: Page, clearance: Clearance | null, codes:
   return readable.sort();
 }
 
-test("OpenTDF's decision is the security policy's access decision for every account and label", async ({ page, browser }) => {
+test("OpenTDF's decision is the security policy's access decision for every account, on labels of every kind", async ({ page, browser }) => {
   // OpenTDF finds a clearance by the subject that a sign-in attaches it to.
   await signInEach(browser, CLEARANCES.map(({ account }) => account));
-  const codes = await labelCodes(page);
   const attributes = new Map<string, string[]>();
-  for (const code of codes) {
+  for (const code of LABEL_CODES) {
     attributes.set(code, await attributesOf(page, code));
   }
   const opentdf: Record<string, string[]> = {};
@@ -140,7 +138,7 @@ test("OpenTDF's decision is the security policy's access decision for every acco
 
   for (const { account, clearance } of CLEARANCES) {
     opentdf[account.login] = await readableForOpentdf(page, account, attributes);
-    policy[account.login] = await readableForPolicy(page, clearance, codes);
+    policy[account.login] = await readableForPolicy(page, clearance, LABEL_CODES);
   }
 
   expect(opentdf).toEqual(policy);

@@ -49,7 +49,7 @@ import { registerPluginRoutes } from './plugin-routes.ts';
 import { registerPolicyRelay } from './policy-relay.ts';
 import { PolicyService } from './policy-service.ts';
 import { SealedCopies } from './sealed-copies.ts';
-import { labelsForUpload, registerUploads, UPLOAD_LIMIT_MEGABYTES } from './uploads.ts';
+import { registerUploads, UPLOAD_LIMIT_MEGABYTES } from './uploads.ts';
 
 interface DocumentParams {
   id: string;
@@ -166,17 +166,13 @@ export function buildServer(config: PortalConfig): FastifyInstance {
 
   app.get('/', async (request, reply) => {
     const session = requireSession(request);
-    const [documents, templates, uploadLabels, missions] = await Promise.all([
+    const [documents, templates, missions] = await Promise.all([
       listDocuments(config.documentsDirectory),
       listTemplates(config.templatesDirectory),
-      labelsForUpload(policyService, session.user, request.log),
       openMissionsOf(policyService, session.user, request.log),
     ]);
     storedLabels.retain(new Set(documents.map((document) => document.id)));
-    const [decisions, spaces] = await Promise.all([
-      documentAccess.decide(session.user, documents),
-      missionSpacesOf(missions, async (mission) => labelsForUpload(policyService, session.user, request.log, null, mission)),
-    ]);
+    const decisions = await documentAccess.decide(session.user, documents);
     const listed = documents.map((document, index) => ({ document, decision: decisions[index] ?? { open: false, reason: 'unavailable' } as const }));
     return reply
       .type('text/html; charset=utf-8')
@@ -185,8 +181,8 @@ export function buildServer(config: PortalConfig): FastifyInstance {
           session.user,
           listed,
           templates,
-          { labels: uploadLabels, limitMegabytes: UPLOAD_LIMIT_MEGABYTES, opentdfUrl: config.opentdfPublicUrl },
-          spaces,
+          { limitMegabytes: UPLOAD_LIMIT_MEGABYTES, opentdfUrl: config.opentdfPublicUrl },
+          missionSpacesOf(missions),
           { sealedCopyExport: config.sealedCopyExport },
         ),
       );

@@ -135,6 +135,14 @@ const STYLE = `
   .upload-status { margin: 0; }
   .upload-status[data-state="refused"] { color: #b42318; }
   .upload-status[data-state="warning"] { color: #b44d12; }
+  .upload-label { display: grid; gap: 0.4rem; justify-items: start; min-width: 20rem; }
+  .upload-label fieldset { min-width: 0; border: none; margin: 0; padding: 0; }
+  .upload-label legend, .upload-label .caption, .upload-label .field > span { display: block; font-weight: 600; margin: 0.4rem 0 0.2rem; padding: 0; }
+  .upload-label .hint { margin: 0 0 0.4rem; color: #616e7c; }
+  .upload-label .marking { display: flex; align-items: center; gap: 0.4rem; margin: 0; font-weight: 600; }
+  .upload-label .error { color: #b42318; margin: 0; }
+  .upload-label .warning { margin: 0; padding: 0.4rem 0.6rem; border-left: 3px solid #e8590c; background: #fff4e6; color: #7a2e00; }
+  .upload-label .form-actions { display: flex; gap: 0.6rem; }
   .notice { padding: 0.5rem 0.8rem; border-radius: 4px; background: #e3f9e5; }
   .notice.error { background: #ffe3e3; }
   .label-swatch { display: inline-block; width: 0.8rem; height: 0.8rem; margin-right: 0.4rem; border-radius: 2px; vertical-align: middle; }
@@ -159,17 +167,9 @@ const JOURNAL_CATEGORY_NAMES: Readonly<Record<JournalCategory, string>> = {
   mission: 'Mission profile',
 };
 
-// A label a person may give an uploaded document.
-export interface UploadLabel {
-  code: string;
-  marking: Marking;
-}
-
-// What the upload form offers: the labels the person's clearance allows,
-// null when the policy service cannot tell, the largest file it takes, and the
-// OpenTDF platform that the page's script asks for the key of a sealed copy.
+// What the upload form takes: the largest file, and the OpenTDF platform that
+// the page's script asks for the key of a sealed copy.
 export interface UploadForm {
-  labels: UploadLabel[] | null;
   limitMegabytes: number;
   opentdfUrl: string;
 }
@@ -181,12 +181,10 @@ export interface ListedDocument {
 }
 
 // The space of an open mission whose context value the person's clearance
-// holds (ADR 0022), with the labels its upload form offers, null when the
-// policy service cannot tell.
+// holds (ADR 0022).
 export interface MissionSpace {
   id: string;
   name: string;
-  uploadLabels: UploadLabel[] | null;
 }
 
 // What the list offers beside what the upload form does.
@@ -231,14 +229,11 @@ export function renderDocumentListPage(
       index + 1,
       documents.filter(({ document }) => document.mission === space.id),
       templates,
-      { ...upload, labels: space.uploadLabels },
+      upload,
       options,
     ),
   );
   const missionsShown = spaceSections.length > 0 || noLongerOpen.length > 0;
-  const uploadScript = [upload.labels, ...(spaces ?? []).map((space) => space.uploadLabels)].some((labels) => labels !== null && labels.length > 0)
-    ? '\n<script type="module" src="/plugin/upload.js"></script>'
-    : '';
   const spacesPart =
     spaces === null
       ? '<p class="spaces-unavailable">The mission spaces cannot be shown: the policy service cannot tell which missions are open to you. Try again later.</p>'
@@ -259,7 +254,8 @@ export function renderDocumentListPage(
   ${renderUploadForm(upload, null)}
   </section>
   ${noLongerOpen.length === 0 ? '' : renderNoLongerOpen(noLongerOpen, options)}
-</main>${uploadScript}`,
+</main>
+<script type="module" src="/plugin/upload.js"></script>`,
   );
 }
 
@@ -343,30 +339,19 @@ const UPLOAD_ACCEPT = [
   '.tdf',
 ].join(',');
 
-// A DOCX or an XLSX, or a sealed copy of one, and its base label: the label
-// the file carries, or one among those the person's clearance allows, in the
-// mission's space, the `index`th of the page, or outside any mission when it
-// is null. The page's script opens a sealed copy in the person's browser, and
-// sends the form the file inside it; the page loads it once, for every form.
+// A DOCX or an XLSX, or a sealed copy of one, into the mission's space, the
+// `index`th of the page, or outside any mission when it is null. The page's
+// script, which the page loads once for every form, has the label the chosen
+// file carries read at once, and builds another step by step (ADR 0024); it
+// opens a sealed copy in the person's browser, and sends the form the file
+// inside it.
 function renderUploadForm(upload: UploadForm, mission: { id: string; index: number } | null): string {
-  if (upload.labels === null) {
-    return '<p>Uploads are unavailable: the policy service cannot tell which labels your clearance allows. Try again later.</p>';
-  }
-  if (upload.labels.length === 0) {
-    return '<p>Your clearance allows no label to give an uploaded document.</p>';
-  }
-  const options = [
-    '<option value="">The label the file carries</option>',
-    ...upload.labels.map((label) => `<option value="${escapeHtml(label.code)}">${escapeHtml(label.marking.text)}</option>`),
-  ].join('');
   const hint = mission === null ? 'upload-copy-hint' : `upload-copy-hint-${mission.index}`;
   const missionField = mission === null ? '' : `\n  <input type="hidden" name="mission" value="${escapeHtml(mission.id)}">`;
   return `<form class="upload" method="post" action="/documents/upload" enctype="multipart/form-data" data-opentdf="${escapeHtml(upload.opentdfUrl)}" data-limit-megabytes="${upload.limitMegabytes}">${missionField}
   <label>${FORMAT_NAMES} file, up to ${upload.limitMegabytes} MB <input type="file" name="file" accept="${UPLOAD_ACCEPT}" aria-describedby="${hint}" required></label>
   <span id="${hint}" class="upload-hint">A sealed copy (.tdf) works too: your browser opens it with the platform's key service, which checks your clearance, and uploads the file inside.</span>
-  <label>Base label <select name="base">${options}</select></label>
-  <button type="submit">Upload</button>
-  <p class="upload-status" data-testid="upload-status" role="status"></p>
+  <div class="upload-label"></div>
 </form>`;
 }
 

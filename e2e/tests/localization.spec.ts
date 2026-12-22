@@ -43,7 +43,7 @@ test('with the editor in French, the panel, the Insert tab button and new portio
   const form = newPortionForm(page);
   await expect(form.getByTestId('resulting-label')).toHaveText('Pas encore d’étiquette');
   await chooseLabel(form, SPECIAL_FRANCE);
-  await expect(form.getByTestId('label-rule')).toHaveText('Impossible avec SPÉCIAL FRANCE : OTAN, FRA, GBR, DEU, ITA.');
+  await expect(form.getByTestId('label-rule')).toHaveText('Impossible avec SPÉCIAL FRANCE : OTAN, FRA, GBR, DEU, ITA, ESP et 5 autres.');
   await panel.getByRole('textbox', { name: 'Texte de la portion' }).fill(markedText(PORTION_WORDS));
   await panel.getByRole('button', { name: 'Insérer la portion protégée' }).click();
   await expect(panel.getByTestId('portion-item')).toHaveCount(1);

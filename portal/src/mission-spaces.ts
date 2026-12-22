@@ -3,7 +3,7 @@ import type { UserIdentity } from './auth/sessions.ts';
 import type { BindingSignatures } from './binding-signature.ts';
 import { fileNameOf, newDocumentId, readTemplate, type StoredDocument, storeNewDocument } from './documents.ts';
 import type { LabelJournal } from './label-journal.ts';
-import type { MissionSpace, UploadLabel } from './pages.ts';
+import type { MissionSpace } from './pages.ts';
 import type { PolicyService } from './policy-service.ts';
 
 // A mission's space (ADR 0022): each open mission whose context value a
@@ -66,30 +66,10 @@ export async function missionOpenTo(
   return missions === null ? { ok: false } : { ok: true, mission: missions.find((mission) => mission.id === id) ?? null };
 }
 
-// The spaces of a person's open missions, each with the labels its upload
-// form offers; null when the policy service cannot tell which missions are
-// open to them.
-export async function missionSpacesOf(
-  missions: readonly OpenMission[] | null,
-  uploadLabelsOf: (mission: OpenMission) => Promise<UploadLabel[] | null>,
-): Promise<MissionSpace[] | null> {
-  return missions === null
-    ? null
-    : await Promise.all(missions.map(async (mission) => ({ id: mission.id, name: mission.name, uploadLabels: await uploadLabelsOf(mission) })));
-}
-
-// The codes of the base labels that a mission's space offers the person, the
-// least restrictive first.
-export async function spaceBaseCodesOf(policyService: PolicyService, mission: OpenMission, user: UserIdentity): Promise<string[]> {
-  const labels = await policyService.json(`/policies/${encodeURIComponent(mission.policy)}/labels/base-choices?mission=${encodeURIComponent(mission.id)}`, {
-    user,
-    timeoutMs: CHOICES_TIMEOUT_MS,
-  });
-  if (!Array.isArray(labels)) {
-    throw new Error('Unexpected label list');
-  }
-  // SAFETY: Array.isArray found an array; its elements are read as unknown.
-  return (labels as unknown[]).map(codeOfLabel);
+// The spaces of a person's open missions; null when the policy service cannot
+// tell which missions are open to them.
+export function missionSpacesOf(missions: readonly OpenMission[] | null): MissionSpace[] | null {
+  return missions === null ? null : missions.map(({ id, name }) => ({ id, name }));
 }
 
 function codeOfLabel(label: unknown): string {
