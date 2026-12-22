@@ -605,6 +605,8 @@ These are the words of the reference panel in English, which also words them in 
 
 A portion that is neither opened nor refused, that is, one that is denied, damaged, failed or not yet read, shows its label in clear, without a warning, since it has no bound label to compare it with. A refused portion shows no label, as above.
 
+*Note (informative).* A portion whose envelope changed is not yet read until its new envelope is: the label bound to the previous envelope is no label of the portion's. The reference panel shows such a portion as being decrypted, with its label in clear. It neither compares that label with the one bound to the previous envelope nor shows the previous text, which the person may no longer be allowed to read.
+
 ### 8.4 Warnings
 
 A reader MUST warn the person of each of these, in the place where it shows the label:
