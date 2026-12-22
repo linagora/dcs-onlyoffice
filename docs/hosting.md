@@ -133,6 +133,20 @@ The policy service loads every SPIF of `deploy/spif`, mounted as `/spif`, as iss
 
 A SPIF that carries the platform's extensions, `dcs:attributeNamespace` and `dcs:rollupIndicator` in the namespace `urn:linagora:dcs:spif:1`, loads as before; settings beside it that give another value stop the policy service at its start, naming both. Other JSON files of the folder, such as the label mapping, are no policy settings. Neither Git nor the images take the files of the folder whose name starts with `local-`: name a policy that must not be published, and its settings, that way. Run `docker compose restart policy` after changing a SPIF or its settings, then `docker compose run --rm opentdf-provisioning` to provision a new policy.
 
+Of a SPIF's rules, the policy service holds every label to these:
+- obsolete classifications and categories;
+- `singleSelection`, `maxSelection` and `minSelection`;
+- the classes that a category excludes or requires;
+- the categories that a classification or a category requires, and those that a category excludes.
+
+Its markings take:
+- each classification's and category's phrase in the marking's language;
+- `noNameDisplay`, `noMarkingDisplay`, and a classification's `suppressClassName`;
+- the prefix, separator and suffix of each tag set, and the SPIF's separator;
+- the replacement phrases below.
+
+One marking serves every location that the marking codes name. A category's `suppressClassName` is not applied (#367).
+
 Every label holds at least `minSelection` values of each tag set, at every classification, as SPIF schema 2.1 defines it. The panel says how many values of the tag set the label has to hold, at least, and which values count toward it. It chooses the values that the minimum leaves no choice about, and offers no classification at which the minimum cannot be reached. The policy service refuses any other label, at a save as at an upload.
 
 These values of `minSelection` stop the policy service at its start:
