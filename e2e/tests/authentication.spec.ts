@@ -1,4 +1,4 @@
-import { createHash, X509Certificate } from 'node:crypto';
+import { createHash, randomUUID, X509Certificate } from 'node:crypto';
 import { expect, type Page, test } from '@playwright/test';
 import { calculateJwkThumbprint, decodeJwt, decodeProtectedHeader } from 'jose';
 import { DEMO_ACCOUNTS, fillIdpLoginForm, signedInPage, signIn } from './support/accounts.ts';
@@ -68,13 +68,21 @@ test('the IdP refuses an authorization request without its state or its nonce', 
   expect(await answerTo(page, { ...others, state: state ?? '' })).toBe('error');
 });
 
+// The JWS with those claims of its payload changed on the way, and its
+// signature as it was.
+function changedOnTheWay(jws: string, claims: Record<string, string>): string {
+  const [header = '', , signature = ''] = jws.split('.');
+  return `${header}.${Buffer.from(JSON.stringify({ ...decodeJwt(jws), ...claims })).toString('base64url')}.${signature}`;
+}
+
 // The browser carries the authorization request: in a JWS, its parameters
-// cannot change on the way. The local IdP then refuses them unsigned.
+// cannot change on the way. The local IdP then refuses them unsigned, and
+// refuses a JWS whose signature no longer matches its payload.
 for (const [method, algorithm] of [
   ['private_key_jwt', 'ES256'],
   ['client_secret_jwt', 'HS256'],
 ] as const) {
-  test(`people sign in with the signed authorization requests of a portal that uses ${method}, which the IdP refuses unsigned`, async ({ page }) => {
+  test(`people sign in with the signed authorization requests of a portal that uses ${method}, which the IdP refuses changed or unsigned`, async ({ page }) => {
     await withSignInSettings({ OIDC_TOKEN_ENDPOINT_AUTH_METHOD: method, OIDC_SIGNED_AUTHORIZATION_REQUEST: 'true' }, async () => {
       await signIn(page, DEMO_ACCOUNTS.alice);
 
@@ -82,6 +90,11 @@ for (const [method, algorithm] of [
       expect(Object.keys(query).toSorted()).toEqual(['client_id', 'response_type', 'scope']);
       expect(decodeProtectedHeader(request).alg).toBe(algorithm);
       const { redirect_uri, state, nonce, code_challenge, code_challenge_method } = decodeJwt(request);
+      // Changed on the way, the request gets no code. It goes first, under a
+      // jti of its own, so that no refusal of a request already seen can stand
+      // in for the check of its signature.
+      const changed = changedOnTheWay(request, { state: 'changed-on-the-way', jti: randomUUID() });
+      expect(await answerTo(page, { ...query, request: changed })).not.toBe('code');
       expect(await answerTo(page, { ...query, request })).toBe('code');
       const unsigned = Object.entries({ ...query, redirect_uri, state, nonce, code_challenge, code_challenge_method });
       expect(await answerTo(page, Object.fromEntries(unsigned.map(([name, value]) => [name, String(value)])))).toBe('error');
