@@ -87,8 +87,9 @@ test('the administration page words its choices as the markings do, and keeps th
   const chloe = entryForm(page, CHLOE);
 
   await expect(chloe.getByLabel('Highest classification').getByRole('option')).toHaveText([NON_PROTEGE, DIFFUSION_RESTREINTE]);
-  // SPÉCIAL FRANCE, the three values of Context and the five of Releasable To.
-  await expect(chloe.getByRole('checkbox')).toHaveCount(9);
+  // SPÉCIAL FRANCE, the three values of Context and the eleven of Releasable
+  // To.
+  await expect(chloe.getByRole('checkbox')).toHaveCount(15);
   await expect(chloe.getByRole('checkbox', { name: 'SPÉCIAL FRANCE', exact: true })).toHaveAttribute('value', 'Special Handling:SPECIAL FRANCE');
   await expect(chloe.getByRole('checkbox', { name: 'NORTHWIND 26', exact: true })).toHaveAttribute('value', 'Context:NORTHWIND 26');
   await expect(chloe.getByRole('checkbox', { name: 'DIFFUSION OTAN', exact: true })).toHaveAttribute('value', 'Releasable To:NATO');

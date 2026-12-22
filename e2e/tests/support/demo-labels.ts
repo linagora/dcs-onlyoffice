@@ -1,14 +1,20 @@
-// The labels of the demo policy outside any mission's space, which hold no
-// Context value (deploy/spif/demo-fr.spif.xml, version 2, and ADR 0022), by
-// code and French marking, in the order the policy service lists them: NON
-// PROTÉGÉ, DIFFUSION RESTREINTE alone, with SPÉCIAL FRANCE, then released to
-// each set of nations, fewest first. Releasable To is arc 2 of the policy,
-// its nations OTAN, FRA, GBR, DEU and ITA lacvs 1 to 5.
+// Labels of the demo policy outside any mission's space, which hold no
+// Context value (deploy/spif/demo-fr.spif.xml and ADR 0022), by code and
+// French marking: those of its version 2, which listed them, in the order of
+// that list, NON PROTÉGÉ, DIFFUSION RESTREINTE alone, with SPÉCIAL FRANCE,
+// then released to each set of the nations OTAN, FRA, GBR, DEU and ITA,
+// fewest first; then a few releases to the nations that version 3 added,
+// with which its labels are too many to list. Releasable To is arc 2 of the
+// policy, its values OTAN and the nations FRA to USA lacvs 1 to 11.
 
 export interface DemoLabel {
   code: string;
   marking: string;
 }
+
+// The values of Releasable To, as the panel shows them, in the order of the
+// policy.
+export const RELEASABLE_TO = ['OTAN', 'FRA', 'GBR', 'DEU', 'ITA', 'ESP', 'POL', 'NLD', 'BEL', 'CAN', 'USA'];
 
 const OUTSIDE_MISSIONS: readonly DemoLabel[] = [
   { code: 'DEMO-FR:1', marking: 'NON PROTÉGÉ' },
@@ -45,10 +51,15 @@ const OUTSIDE_MISSIONS: readonly DemoLabel[] = [
   { code: 'DEMO-FR:2/2.1+3+4+5', marking: 'DIFFUSION RESTREINTE – DIFFUSION OTAN, GBR, DEU, ITA' },
   { code: 'DEMO-FR:2/2.2+3+4+5', marking: 'DIFFUSION RESTREINTE – DIFFUSION FRA, GBR, DEU, ITA' },
   { code: 'DEMO-FR:2/2.1+2+3+4+5', marking: 'DIFFUSION RESTREINTE – DIFFUSION OTAN, FRA, GBR, DEU, ITA' },
+  { code: 'DEMO-FR:2/2.6', marking: 'DIFFUSION RESTREINTE – DIFFUSION ESP' },
+  { code: 'DEMO-FR:2/2.11', marking: 'DIFFUSION RESTREINTE – DIFFUSION USA' },
+  { code: 'DEMO-FR:2/2.1+11', marking: 'DIFFUSION RESTREINTE – DIFFUSION OTAN, USA' },
+  { code: 'DEMO-FR:2/2.2+6', marking: 'DIFFUSION RESTREINTE – DIFFUSION FRA, ESP' },
+  { code: 'DEMO-FR:2/2.3+7+8+9+10', marking: 'DIFFUSION RESTREINTE – DIFFUSION GBR, POL, NLD, BEL, CAN' },
 ];
 
 // Alice's clearance, on DIFFUSION RESTREINTE with SPÉCIAL FRANCE, NATO and
-// FRA, allows them all but those released to GBR, DEU or ITA only.
+// FRA, allows them all but those released to none of NATO and FRA.
 export const ALICE_OUTSIDE_MISSIONS = without(OUTSIDE_MISSIONS, [
   'DEMO-FR:2/2.3',
   'DEMO-FR:2/2.4',
@@ -57,10 +68,13 @@ export const ALICE_OUTSIDE_MISSIONS = without(OUTSIDE_MISSIONS, [
   'DEMO-FR:2/2.3+5',
   'DEMO-FR:2/2.4+5',
   'DEMO-FR:2/2.3+4+5',
+  'DEMO-FR:2/2.6',
+  'DEMO-FR:2/2.11',
+  'DEMO-FR:2/2.3+7+8+9+10',
 ]);
 
 // Bob's, on DIFFUSION RESTREINTE with NATO and GBR, allows them all but
-// SPÉCIAL FRANCE and those released to FRA, DEU or ITA only.
+// SPÉCIAL FRANCE and those released to none of NATO and GBR.
 export const BOB_OUTSIDE_MISSIONS = without(OUTSIDE_MISSIONS, [
   'DEMO-FR:2/1.1',
   'DEMO-FR:2/2.2',
@@ -70,7 +84,13 @@ export const BOB_OUTSIDE_MISSIONS = without(OUTSIDE_MISSIONS, [
   'DEMO-FR:2/2.2+5',
   'DEMO-FR:2/2.4+5',
   'DEMO-FR:2/2.2+4+5',
+  'DEMO-FR:2/2.6',
+  'DEMO-FR:2/2.11',
+  'DEMO-FR:2/2.2+6',
 ]);
+
+// Their codes, whoever reads them.
+export const OUTSIDE_MISSION_CODES: readonly string[] = codesOf(OUTSIDE_MISSIONS);
 
 export function codesOf(labels: readonly DemoLabel[]): string[] {
   return labels.map((label) => label.code);

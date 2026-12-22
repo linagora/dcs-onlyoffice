@@ -12,7 +12,7 @@ import { markedText } from './support/marker.ts';
 import { ENDED_VALIDITY, importNorthwindMission, NORTHWIND_MISSION, NORTHWIND_MISSION_NAME } from './support/mission-profiles.ts';
 import { addToParagraph, pluginFrame, pluginPanel, replaceCustomXmlParts } from './support/plugin.ts';
 import { forceSavedDocx, insertPortion, portionPagePath, shownPortions, storedDocx } from './support/portions.ts';
-import { upload, type UploadedFile, uploadForm, withCustomXmlPart } from './support/uploads.ts';
+import { chooseFile, chooseUploadedFile, forgedUpload, refusalOnChoice, upload, type UploadedFile, uploadForm, withCustomXmlPart } from './support/uploads.ts';
 
 // The space of the mission that the tests share with the demo (ADR 0022),
 // whose profile takes NORTHWIND 26, of the Context tag set of DEMO-FR, as
@@ -33,17 +33,6 @@ const CODES = {
   national: 'DEMO-FR:2/4.1',
   southernCross: 'DEMO-FR:2/4.3',
 } as const;
-// The base labels of the space, each in the mission's context and released
-// to the nations of its profile at most, least restrictive first.
-const SPACE_BASE_LABELS = [
-  'NON PROTÉGÉ – NORTHWIND 26',
-  MISSION,
-  'DIFFUSION RESTREINTE – SPÉCIAL FRANCE – NORTHWIND 26',
-  'DIFFUSION RESTREINTE – NORTHWIND 26 – DIFFUSION FRA',
-  'DIFFUSION RESTREINTE – NORTHWIND 26 – DIFFUSION GBR',
-  MISSION_RELEASED,
-];
-
 // The platform's document part with the base label and the label of the
 // code given, as someone writing in the file past the panel could.
 function documentPart(code: string): string {
@@ -175,28 +164,35 @@ test("a document created in a mission's space holds the mission's context, and e
 });
 
 test("an upload into a mission's space keeps to the mission's context, and one outside any mission holds none", async ({ page }) => {
-  await page.goto('/');
-  await expect(uploadForm(page, NORTHWIND_MISSION).getByLabel('Base label').locator('option')).toHaveText([
-    'The label the file carries',
-    ...SPACE_BASE_LABELS.filter((marking) => marking !== 'DIFFUSION RESTREINTE – NORTHWIND 26 – DIFFUSION GBR'),
-  ]);
+  // The base label of a file that carries none holds the mission's context
+  // value, which the space chooses, and is released to the nations of its
+  // profile at most.
+  const unlabelled = { name: 'Fictional unlabelled report.docx', mimeType: DOCX_TYPE, buffer: await readFile(TEMPLATE) };
+  const spaceForm = await chooseUploadedFile(page, unlabelled, NORTHWIND_MISSION);
+  await spaceForm.getByLabel('Classification').selectOption({ label: DIFFUSION_RESTREINTE });
+  await expect(spaceForm.getByTestId('resulting-label')).toHaveText(MISSION);
+  expect(await offeredCategories(spaceForm)).toEqual(['SPÉCIAL FRANCE', 'NORTHWIND 26', 'FRA', 'GBR']);
+  await expect(categoryChoice(spaceForm, 'NORTHWIND 26')).toBeChecked();
+  await expect(categoryChoice(spaceForm, 'NORTHWIND 26')).toBeDisabled();
 
-  expect(await upload(page, await labelledWith(page, CODES.southernCross), 'carried', NORTHWIND_MISSION)).toBe(422);
-  await expect(page.getByRole('main')).toContainText("The base label must hold the mission's context value, NORTHWIND 26, and no other value of Context.");
-
-  expect(await upload(page, await labelledWith(page, CODES.mission), 'carried')).toBe(422);
-  await expect(page.getByRole('main')).toContainText("The base label holds NORTHWIND 26 of Context, which only a document of a mission's space holds.");
+  // A file whose label is not the space's is refused as soon as it is
+  // chosen.
+  const notTheMission = "The base label must hold the mission's context value, NORTHWIND 26, and no other value of Context.";
+  expect(await refusalOnChoice(page, await labelledWith(page, CODES.southernCross), NORTHWIND_MISSION)).toContain(notTheMission);
+  expect(await refusalOnChoice(page, await labelledWith(page, CODES.mission))).toContain("The base label holds NORTHWIND 26 of Context, which only a document of a mission's space holds.");
 
   // A file that Microsoft 365 labelled carries a label outside any mission.
   const labelledInMicrosoft365 = { name: 'Fictional report labelled in Microsoft 365.docx', mimeType: DOCX_TYPE, buffer: await readFile(LABELLED_IN_MICROSOFT_365) };
-  expect(await upload(page, labelledInMicrosoft365, 'carried', NORTHWIND_MISSION)).toBe(422);
-  await expect(page.getByRole('main')).toContainText("The base label must hold the mission's context value, NORTHWIND 26, and no other value of Context.");
+  expect(await refusalOnChoice(page, labelledInMicrosoft365, NORTHWIND_MISSION)).toContain(notTheMission);
+
+  // The portal refuses it at the upload all the same.
+  expect(await forgedUpload(page, labelledInMicrosoft365, '', NORTHWIND_MISSION)).toBe(422);
+  await expect(page.getByRole('main')).toContainText(notTheMission);
 
   // Outside any mission, a label in the national context is no mission's.
   expect(await upload(page, await labelledWith(page, CODES.national), 'carried')).toBe(303);
   await expect(pluginPanel(page).getByTestId('base-label-marking')).toHaveText(NATIONAL);
 
-  const unlabelled = { name: 'Fictional unlabelled report.docx', mimeType: DOCX_TYPE, buffer: await readFile(TEMPLATE) };
   const since = new Date();
   expect(await upload(page, unlabelled, { marking: MISSION }, NORTHWIND_MISSION)).toBe(303);
   const documentId = await openedDocumentId(page);
@@ -205,6 +201,23 @@ test("an upload into a mission's space keeps to the mission's context, and one o
   await expect
     .poll(() => documentLogEntries(since, 'Document uploaded', documentId))
     .toEqual([expect.objectContaining({ base: CODES.mission, mission: NORTHWIND_MISSION, user: 'alice' })]);
+});
+
+// Each upload form of the home page builds its label apart from the others:
+// the identifiers that tie a field to what describes it are unique in the
+// page, for assistive technologies to find the right one.
+test("the upload forms of a mission's space and outside any mission each build a label with identifiers of their own", async ({ page }) => {
+  const unlabelled = { name: 'Fictional unlabelled report.docx', mimeType: DOCX_TYPE, buffer: await readFile(TEMPLATE) };
+  await page.goto('/');
+  for (const mission of [NORTHWIND_MISSION, null]) {
+    const form = uploadForm(page, mission);
+    await chooseFile(form, unlabelled);
+    await form.getByLabel('Classification').selectOption({ label: DIFFUSION_RESTREINTE });
+    await expect(categoryChoice(form, 'FRA')).toBeVisible();
+  }
+
+  const ids = await page.locator('[id]').evaluateAll((elements) => elements.map((element) => element.id));
+  expect(ids.filter((id, index) => ids.indexOf(id) !== index)).toEqual([]);
 });
 
 test("a save whose base label leaves the mission's context is refused and journaled, and the stored file keeps its label", async ({ page }) => {

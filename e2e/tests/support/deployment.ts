@@ -413,11 +413,15 @@ export async function withPendingClearance(email: string, name: string, classifi
 }
 
 // The status of a call to the policy service at `path` that the Document
-// Server's container makes, with those headers, as a compromised Document
-// Server would; 0 when no answer came.
-export function policyStatusFromDocumentServer(path: string, headers: Record<string, string>): number {
+// Server's container makes, with those headers, and the JSON body given, if
+// any, which makes it a POST, as a compromised Document Server would; 0 when
+// no answer came.
+export function policyStatusFromDocumentServer(path: string, headers: Record<string, string>, body: unknown = null): number {
   const options = Object.entries(headers).flatMap(([name, value]) => ['--header', `${name}: ${value}`]);
-  return Number(compose('exec', '-T', 'onlyoffice', 'curl', '--silent', '--output', '/dev/null', '--write-out', '%{http_code}', ...options, `http://policy:3001${path}`).trim());
+  const sent = body === null ? [] : ['--header', 'Content-Type: application/json', '--data', JSON.stringify(body)];
+  return Number(
+    compose('exec', '-T', 'onlyoffice', 'curl', '--silent', '--output', '/dev/null', '--write-out', '%{http_code}', ...options, ...sent, `http://policy:3001${path}`).trim(),
+  );
 }
 
 // psql's output of `sql`, run on the stack's database as its owner.
