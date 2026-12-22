@@ -8,8 +8,9 @@ import { browserFetch, editorDisconnection, openDocument, openNewDocument } from
 import { DOCX_TYPE } from './support/docx.ts';
 import { expect, test } from './support/fixtures.ts';
 import { journalFields, journalRow } from './support/journal.ts';
+import { setBaseLabel } from './support/labels.ts';
 import { markedText } from './support/marker.ts';
-import { pluginFrame, pluginPanel, removePortion } from './support/plugin.ts';
+import { pluginFrame, removePortion } from './support/plugin.ts';
 import { documentWithPortion, forceSavedDocx, storedFile } from './support/portions.ts';
 import { uploadedDocumentId } from './support/uploads.ts';
 
@@ -47,7 +48,7 @@ function unusedFirstDay(): string {
 
 test('an administrator reads in the journal a base label changed in the panel, with the name and email address of who changed it', async ({ page, browser }) => {
   const documentId = await openNewDocument(page, 'exercise-northwind.docx');
-  await pluginPanel(page).getByLabel('Base label').selectOption({ label: DIFFUSION_RESTREINTE });
+  await setBaseLabel(page, DIFFUSION_RESTREINTE);
   const administrator = await signedInPage(browser, DEMO_ACCOUNTS.alice);
 
   await administrator.getByRole('link', { name: 'Journal', exact: true }).click();
@@ -82,7 +83,7 @@ test('an editing session that a raised base label ended goes into the journal, w
   const bob = await signedInPage(browser, DEMO_ACCOUNTS.bob);
   await openDocument(bob, documentId);
 
-  await pluginPanel(page).getByLabel('Base label').selectOption({ label: SPECIAL_FRANCE });
+  await setBaseLabel(page, SPECIAL_FRANCE);
   await expect(editorDisconnection(bob)).toBeVisible();
   await bob.context().close();
   const administrator = await signedInPage(browser, DEMO_ACCOUNTS.alice);
@@ -96,7 +97,7 @@ test('an editing session that a raised base label ended goes into the journal, w
 
 test('a stored file that no longer matches its signature goes into the journal as an alert, with who downloaded it', async ({ page }) => {
   const documentId = await openNewDocument(page, 'exercise-northwind.docx');
-  await pluginPanel(page).getByLabel('Base label').selectOption({ label: DIFFUSION_RESTREINTE });
+  await setBaseLabel(page, DIFFUSION_RESTREINTE);
   await forceSavedDocx(page, documentId, (saved) => saved.bindings[0]?.signed === true);
   const zip = await JSZip.loadAsync(await storedFile(page, documentId));
   zip.file('docProps/app.xml', `${(await zip.file('docProps/app.xml')?.async('string')) ?? ''}<!-- changed outside the portal -->`);

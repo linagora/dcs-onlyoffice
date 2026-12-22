@@ -15,7 +15,7 @@ export default defineConfig({
       // scripts of the portal's portion pages and of its upload form. The
       // portal renders those pages itself and cannot know the build's hashes:
       // their scripts keep a fixed name.
-      input: { index: 'index.html', bubble: 'bubble.html', portion: 'src/portion-page.tsx', upload: 'src/upload-page.ts' },
+      input: { index: 'index.html', bubble: 'bubble.html', portion: 'src/portion-page.tsx', upload: 'src/upload-page.tsx' },
       output: {
         entryFileNames: (chunk) => (chunk.name === 'portion' || chunk.name === 'upload' ? '[name].js' : 'assets/[name]-[hash].js'),
       },

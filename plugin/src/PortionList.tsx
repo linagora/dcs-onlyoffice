@@ -1,16 +1,17 @@
 import type { JSX } from 'preact';
 import { GUARDED_TEXT } from './copy-guard.ts';
 import type { PortionEditKind, PortionEditRequest } from './hooks.ts';
+import { LabelMarking } from './LabelMarking.tsx';
 import { messages } from './messages.ts';
-import type { LabelView, Marking } from './policy.ts';
+import type { Marking } from './policy.ts';
 import type { StoredPortion } from './portions.ts';
-import { labelsAgree, type PortionReading, shownLabelOf } from './readings.ts';
+import { type KnownLabels, labelsAgree, type PortionReading, shownLabelOf } from './readings.ts';
 
 export interface PortionListProps {
   portions: StoredPortion[];
   // By portion id; a portion not read yet is being decrypted.
   readings: ReadonlyMap<string, PortionReading>;
-  labels: LabelView[];
+  labels: KnownLabels;
   activePortionId: string | null;
   onSelect: (portion: StoredPortion) => void;
   // What to say next to a portion, by portion id: who is changing it, or why
@@ -114,8 +115,7 @@ export function PortionList({
 export function PortionMarking({ marking }: { marking: Marking }): JSX.Element {
   return (
     <span class="portion-marking">
-      <span class="label-swatch" style={{ backgroundColor: marking.color ?? 'transparent' }} />
-      <span data-testid="portion-marking">{marking.text}</span>
+      <LabelMarking marking={marking} testId="portion-marking" />
     </span>
   );
 }

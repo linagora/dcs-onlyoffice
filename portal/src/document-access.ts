@@ -60,7 +60,7 @@ export class DocumentAccessCheck {
 
   // The marking of the document label the stored file names, which the page
   // around a workbook's editor shows until the panel tells it the label it
-  // computes; a file that names none counts as the least restrictive label.
+  // computes; a file that names none counts as the policy's default label.
   // Null when the file or the policy service cannot tell.
   async documentLabelMarkingOf(user: UserIdentity, document: StoredDocument): Promise<Marking | null> {
     const labels = await this.#storedLabelsOf(document);

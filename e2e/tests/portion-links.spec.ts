@@ -2,6 +2,7 @@ import { DEMO_ACCOUNTS, signedInPage } from './support/accounts.ts';
 import { openDocument, openNewDocument } from './support/documents.ts';
 import { type ContentControlLink, type DocxInspection, portionIdOfTag } from './support/docx.ts';
 import { expect, test } from './support/fixtures.ts';
+import { setBaseLabel } from './support/labels.ts';
 import { markedText } from './support/marker.ts';
 import { insertEnvelope, labelXmlOf, pluginFrame, pluginPanel, unlinkCells } from './support/plugin.ts';
 import {
@@ -70,7 +71,7 @@ test('a placeholder keeps its link when its stored document is opened again and 
   await leaveAndWaitForSave([page], documentId, 1);
   await openDocument(page, documentId);
 
-  await pluginPanel(page).getByLabel('Base label').selectOption({ label: DIFFUSION_RESTREINTE });
+  await setBaseLabel(page, DIFFUSION_RESTREINTE);
 
   const docx = await forceSavedDocx(page, documentId, (saved) => saved.baseLabel === DIFFUSION_RESTREINTE_CODE);
   const portionId = docx.portionParts[0]?.id ?? '';
@@ -84,7 +85,7 @@ test("a workbook's placeholder keeps its link when the stored workbook is opened
   await leaveAndWaitForSave([page], documentId, 1);
   await openDocument(page, documentId);
 
-  await pluginPanel(page).getByLabel('Base label').selectOption({ label: DIFFUSION_RESTREINTE });
+  await setBaseLabel(page, DIFFUSION_RESTREINTE);
 
   const xlsx = await forceSavedXlsx(page, documentId, (saved) => saved.baseLabel === DIFFUSION_RESTREINTE_CODE);
   expect(xlsx.worksheets[0]?.links).toEqual([{ reference: EMPTY_CELLS, target: portionPageAddress({ documentId, portionId }) }]);

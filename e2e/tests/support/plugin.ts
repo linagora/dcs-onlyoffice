@@ -127,6 +127,15 @@ export async function clickPluginToolbarButton(page: Page): Promise<void> {
   await inTab.or(inFoldedGroup).click();
 }
 
+// Opens the editor's context menu at a point of the document, once the panel
+// offers new portions: the panel adds its entries to the editor's menus only
+// when it knows the labels it may offer, and the editor asks it for them as
+// the menu opens, not afterwards.
+export async function openContextMenu(page: Page): Promise<void> {
+  await expect(pluginPanel(page).getByRole('button', { name: 'Insert protected portion' })).toBeVisible();
+  await page.frameLocator('iframe[name="frameEditor"]').locator('#editor_sdk').click({ position: { x: 400, y: 300 }, button: 'right' });
+}
+
 // The portion the panel highlights, whose placeholder holds the cursor or
 // the selection.
 export function highlightedPortion(page: Page): Locator {
@@ -179,6 +188,26 @@ export async function pluginFrame(page: Page): Promise<Frame> {
     throw new Error('The labelling plugin never started in its iframe');
   }
   return found;
+}
+
+// A watch on a panel for a text.
+export interface PanelWatch {
+  // Whether the panel showed the text since the watch began, even for an
+  // instant: each change to the panel is looked at as it happens.
+  shown: () => Promise<boolean>;
+}
+
+export async function watchPanelFor(page: Page, text: string): Promise<PanelWatch> {
+  const frame = await pluginFrame(page);
+  const seen = await frame.evaluateHandle((watched) => {
+    const found = { shown: false };
+    const shows = (node: Node): boolean => node.textContent?.includes(watched) === true;
+    new MutationObserver((records) => {
+      found.shown ||= records.some((record) => (record.type === 'characterData' ? shows(record.target) : [...record.addedNodes].some(shows)));
+    }).observe(document.body, { childList: true, subtree: true, characterData: true });
+    return found;
+  }, text);
+  return { shown: async () => seen.evaluate((found) => found.shown) };
 }
 
 async function pluginRuntimeStarted(frame: Frame): Promise<boolean> {

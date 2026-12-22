@@ -3,6 +3,7 @@ import JSZip from 'jszip';
 import { PORTAL } from './deployment.ts';
 import { browserFetch, openNewDocument, requestForceSave } from './documents.ts';
 import { type ContentControlLink, type DocxInspection, inspectDocx, type PackageInspection } from './docx.ts';
+import { chooseLabel, newPortionForm } from './labels.ts';
 import type { MarkedText } from './marker.ts';
 import { pluginPanel } from './plugin.ts';
 import { inspectXlsx, type XlsxInspection } from './xlsx.ts';
@@ -15,10 +16,9 @@ export interface NewPortion {
 // Places the cursor in the document and fills the panel's form, ready to
 // insert.
 export async function fillPortionForm(page: Page, portion: NewPortion): Promise<void> {
-  const panel = pluginPanel(page);
   await page.frameLocator('iframe[name="frameEditor"]').locator('#editor_sdk').click({ position: { x: 400, y: 300 } });
-  await panel.getByRole('radio', { name: portion.marking, exact: true }).check();
-  await panel.getByRole('textbox', { name: 'Portion text' }).fill(portion.text);
+  await chooseLabel(newPortionForm(page), portion.marking);
+  await pluginPanel(page).getByRole('textbox', { name: 'Portion text' }).fill(portion.text);
 }
 
 export async function insertPortion(page: Page, portion: NewPortion): Promise<void> {
@@ -27,6 +27,12 @@ export async function insertPortion(page: Page, portion: NewPortion): Promise<vo
   await fillPortionForm(page, portion);
   await panel.getByRole('button', { name: 'Insert protected portion' }).click();
   await expect(panel.getByTestId('portion-item')).toHaveCount(before + 1);
+}
+
+// Scrolls a person's panel down to its portions, as they would: the forms
+// above fill it, and neither a screenshot nor a video would show the portions.
+export async function scrollToPortions(page: Page): Promise<void> {
+  await pluginPanel(page).getByTestId('portion-item').last().scrollIntoViewIfNeeded();
 }
 
 export interface ShownPortion {

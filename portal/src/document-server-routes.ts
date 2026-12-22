@@ -168,11 +168,24 @@ async function storeCallbackFile(
     (bytes) => ({ ok: true as const, bytes }),
     (error: unknown) => ({ ok: false as const, error }),
   );
-  const { content, signatureValue } = await services.signatures.signed(
+  const signing = await services.signatures.signed(
     await withoutSignature(new Uint8Array(await response.arrayBuffer())),
     document,
     stored.ok ? stored.bytes : null,
   );
+  // The Document Server names only the last editor of a save: the people
+  // who held a configuration for the session may have made the change too.
+  const sessionUsers = [...new Set([...callback.users, ...editingSessions.holdersOf(callback.key)])];
+  // A save whose labels take the document out of its mission's space, or
+  // into one outside any mission, is not stored (ADR 0022), nor one of a
+  // mission's space whose labels the policy service could not check: the
+  // Document Server keeps the change, and the editor says that it was not
+  // saved.
+  if (!signing.ok) {
+    services.labelJournal.recordRefusedSave(documentId, document.mission, signing.refused, editingSessions.people('session', sessionUsers));
+    return 'failed';
+  }
+  const { content, signatureValue } = signing.file;
   // Reading the labels must not cost the save: unreadable ones skip the log.
   const [before, after] = await Promise.all([
     readLabels(log, documentId, async () => {
@@ -183,9 +196,6 @@ async function storeCallbackFile(
     }),
     readLabels(log, documentId, async () => fileLabelsOf(content)),
   ]);
-  // The Document Server names only the last editor of a save: the people
-  // who held a configuration for the session may have made the change too.
-  const sessionUsers = [...new Set([...callback.users, ...editingSessions.holdersOf(callback.key)])];
   // The document already moved to a new key when its session was ended.
   const saved = await saveDocumentContent(config.documentsDirectory, documentId, content, lastOfEnded ? 'forced' : kind, signatureValue);
   if (saved === null) {
