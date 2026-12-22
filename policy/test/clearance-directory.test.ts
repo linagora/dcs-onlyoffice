@@ -13,6 +13,7 @@ import { buildPolicyServer } from '../src/server.ts';
 import { MemoryClearanceStore } from './clearance-store.ts';
 import { asClient, DEMO_ISSUER, type Person, policyServer, relayHeaders } from './client.ts';
 import { demoClearanceDirectory } from './demo-directory.ts';
+import { listableDemoSpifs } from './demo-policy.ts';
 import { offeredCodes } from './label-step.ts';
 
 const run = promisify(execFile);
@@ -29,10 +30,10 @@ const DAN = { id: 'dan', name: 'Dan Moreau', email: 'dan.moreau@dcs.test' };
 const ERIN = { id: 'erin', name: 'Erin Petit', email: 'erin.petit@dcs.test' };
 
 // The labels of the demo policy outside any mission's space, which hold no
-// Context value (ADR 0022), in the policy's order: NON PROTEGE, then
-// DIFFUSION RESTREINTE alone, with SPECIAL FRANCE, and released to each set
-// of the nations of Releasable To, NATO (2.1), FRA (2.2), GBR (2.3), DEU
-// (2.4) and ITA (2.5), fewest first.
+// Context value (ADR 0022), in the policy's order, without the nations its
+// version 3 added: NON PROTEGE, then DIFFUSION RESTREINTE alone, with SPECIAL
+// FRANCE, and released to each set of the nations of Releasable To, NATO
+// (2.1), FRA (2.2), GBR (2.3), DEU (2.4) and ITA (2.5), fewest first.
 const OUTSIDE_MISSIONS = [
   'DEMO-FR:1',
   'DEMO-FR:2',
@@ -258,7 +259,7 @@ describe('labels a clearance allows', () => {
   let server: FastifyInstance;
   before(async () => {
     server = await policyServer({
-      spifDirectory: DEMO_SPIFS,
+      spifDirectory: await listableDemoSpifs(),
       clearanceDirectory: await demoClearanceDirectory(),
       now: (): Date => new Date('2026-09-26T12:00:00Z'),
     });
@@ -309,7 +310,7 @@ describe('people of two identity issuers', () => {
       { ...SHARED, name: SOUTHERNER.name, issuer: SOUTH, subject: SOUTHERNER.id, classification: 'NON PROTEGE', categories: [] },
     ]);
     server = await policyServer({
-      spifDirectory: DEMO_SPIFS,
+      spifDirectory: await listableDemoSpifs(),
       clearanceDirectory: { store: new MemoryClearanceStore(), seedFolder: folder, issuer: DEMO_ISSUER },
       now: (): Date => new Date('2026-09-26T12:00:00Z'),
     });
@@ -336,7 +337,7 @@ describe('labels a caller may give a document or a portion', () => {
   let server: FastifyInstance;
   before(async () => {
     server = await policyServer({
-      spifDirectory: DEMO_SPIFS,
+      spifDirectory: await listableDemoSpifs(),
       clearanceDirectory: await demoClearanceDirectory(),
       now: (): Date => new Date('2026-09-26T12:00:00Z'),
     });
@@ -448,7 +449,7 @@ describe('administrators of the group a deployment names', () => {
   let server: FastifyInstance;
   before(async () => {
     server = await policyServer({
-      spifDirectory: DEMO_SPIFS,
+      spifDirectory: await listableDemoSpifs(),
       clearanceDirectory: await demoClearanceDirectory(),
       administratorsGroup: 'platform-admins',
       now: (): Date => new Date('2026-09-26T12:00:00Z'),
@@ -496,7 +497,7 @@ describe('pending clearances', () => {
       { ...period, issuer: NORTH, email: DAN.email, name: 'Dan of the North', nationality: 'FRA', policy: 'DEMO-FR', classification: 'NON PROTEGE', categories: [] },
     ]);
     const server = await policyServer({
-      spifDirectory: DEMO_SPIFS,
+      spifDirectory: await listableDemoSpifs(),
       clearanceDirectory: { store: new MemoryClearanceStore(), seedFolder: folder, issuer: DEMO_ISSUER },
       directoryAdministrationSecret: SECRET,
       now: (): Date => new Date('2026-09-26T12:00:00Z'),
@@ -684,6 +685,12 @@ describe('clearance directory administration', () => {
         { name: 'Releasable To:GBR', marking: 'RELEASABLE TO GBR' },
         { name: 'Releasable To:DEU', marking: 'RELEASABLE TO DEU' },
         { name: 'Releasable To:ITA', marking: 'RELEASABLE TO ITA' },
+        { name: 'Releasable To:ESP', marking: 'RELEASABLE TO ESP' },
+        { name: 'Releasable To:POL', marking: 'RELEASABLE TO POL' },
+        { name: 'Releasable To:NLD', marking: 'RELEASABLE TO NLD' },
+        { name: 'Releasable To:BEL', marking: 'RELEASABLE TO BEL' },
+        { name: 'Releasable To:CAN', marking: 'RELEASABLE TO CAN' },
+        { name: 'Releasable To:USA', marking: 'RELEASABLE TO USA' },
       ],
     });
   });
@@ -707,6 +714,12 @@ describe('clearance directory administration', () => {
         { name: 'Releasable To:GBR', marking: 'DIFFUSION GBR' },
         { name: 'Releasable To:DEU', marking: 'DIFFUSION DEU' },
         { name: 'Releasable To:ITA', marking: 'DIFFUSION ITA' },
+        { name: 'Releasable To:ESP', marking: 'DIFFUSION ESP' },
+        { name: 'Releasable To:POL', marking: 'DIFFUSION POL' },
+        { name: 'Releasable To:NLD', marking: 'DIFFUSION NLD' },
+        { name: 'Releasable To:BEL', marking: 'DIFFUSION BEL' },
+        { name: 'Releasable To:CAN', marking: 'DIFFUSION CAN' },
+        { name: 'Releasable To:USA', marking: 'DIFFUSION USA' },
       ],
     });
   });

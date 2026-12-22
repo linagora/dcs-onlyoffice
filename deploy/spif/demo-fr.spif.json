@@ -2,5 +2,6 @@
   "policy": { "name": "DEMO-FR", "oid": "2.25.166231019600111174217682845337071458325" },
   "attributeNamespace": "demo-fr.dcs.linagora.com",
   "rollupIndicator": { "tagSet": "Composition", "category": "MORE RESTRICTIVE PORTIONS" },
-  "nationalContext": { "tagSet": "Context", "category": "NATIONAL" }
+  "nationalContext": { "tagSet": "Context", "category": "NATIONAL" },
+  "defaultLabel": { "classification": "NON PROTEGE" }
 }

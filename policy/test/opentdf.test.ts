@@ -15,7 +15,10 @@ const DEMO_SETTINGS = {
   policy: { name: 'DEMO-FR', oid: '2.25.166231019600111174217682845337071458325' },
   attributeNamespace: 'demo-fr.dcs.linagora.com',
   rollupIndicator: { tagSet: 'Composition', category: 'MORE RESTRICTIVE PORTIONS' },
+  defaultLabel: { classification: 'NON PROTEGE' },
 };
+// The nations of Releasable To, after NATO.
+const NATIONS = ['FRA', 'GBR', 'DEU', 'ITA', 'ESP', 'POL', 'NLD', 'BEL', 'CAN', 'USA'];
 
 // A folder holding SPIFs, the demo's changed as a test needs, each with the
 // settings beside it.
@@ -72,7 +75,7 @@ describe('OpenTDF state of the demo policy', () => {
         { name: 'classification', rule: 'HIERARCHY', values: ['diffusion-restreinte', 'non-protege'] },
         { name: 'special-handling', rule: 'ALL_OF', values: ['special-france'] },
         { name: 'context', rule: 'ANY_OF', values: ['national', 'northwind-26', 'southern-cross-27'] },
-        { name: 'releasable-to', rule: 'ANY_OF', values: ['nato', 'fra', 'gbr', 'deu', 'ita'] },
+        { name: 'releasable-to', rule: 'ANY_OF', values: ['nato', 'fra', 'gbr', 'deu', 'ita', 'esp', 'pol', 'nld', 'bel', 'can', 'usa'] },
       ],
       subjectMappings: [
         {
@@ -94,10 +97,11 @@ describe('OpenTDF state of the demo policy', () => {
         { valueFqn: `${DEMO_ATTRIBUTES}/context/value/northwind-26`, selector: '.categories[]', claimValue: 'DEMO-FR:Context:NORTHWIND 26' },
         { valueFqn: `${DEMO_ATTRIBUTES}/context/value/southern-cross-27`, selector: '.categories[]', claimValue: 'DEMO-FR:Context:SOUTHERN CROSS 27' },
         { valueFqn: `${DEMO_ATTRIBUTES}/releasable-to/value/nato`, selector: '.categories[]', claimValue: 'DEMO-FR:Releasable To:NATO' },
-        { valueFqn: `${DEMO_ATTRIBUTES}/releasable-to/value/fra`, selector: '.categories[]', claimValue: 'DEMO-FR:Releasable To:FRA' },
-        { valueFqn: `${DEMO_ATTRIBUTES}/releasable-to/value/gbr`, selector: '.categories[]', claimValue: 'DEMO-FR:Releasable To:GBR' },
-        { valueFqn: `${DEMO_ATTRIBUTES}/releasable-to/value/deu`, selector: '.categories[]', claimValue: 'DEMO-FR:Releasable To:DEU' },
-        { valueFqn: `${DEMO_ATTRIBUTES}/releasable-to/value/ita`, selector: '.categories[]', claimValue: 'DEMO-FR:Releasable To:ITA' },
+        ...NATIONS.map((nation) => ({
+          valueFqn: `${DEMO_ATTRIBUTES}/releasable-to/value/${nation.toLowerCase()}`,
+          selector: '.categories[]',
+          claimValue: `DEMO-FR:Releasable To:${nation}`,
+        })),
       ],
     });
   });

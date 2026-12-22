@@ -1,9 +1,9 @@
 import assert from 'node:assert/strict';
-import path from 'node:path';
 import { after, before, describe, it } from 'node:test';
 import type { FastifyInstance } from 'fastify';
 import { policyServer, relayHeaders } from './client.ts';
 import { demoClearanceDirectory } from './demo-directory.ts';
+import { listableDemoSpifs } from './demo-policy.ts';
 import { type Asked, type Choices, offeredLabels, stepOf } from './label-step.ts';
 import { ALICE, BOB, folderWithLargeSpif, largePolicyServer, LARGE_SETTINGS, withThreeNations } from './large-policy.ts';
 import { imported, missionFixtures, type MissionFixtures } from './missions.ts';
@@ -12,8 +12,7 @@ import { imported, missionFixtures, type MissionFixtures } from './missions.ts';
 // of its labels does, once the rules on whole labels have kept those offered
 // for the same question: from any part of a listed label, the values that
 // another listed label holds beside it, and the same labels once complete.
-
-const DEMO_SPIFS = path.join(import.meta.dirname, '..', '..', 'deploy', 'spif');
+// The demo policy is listed without the nations its version 3 added.
 
 interface Listed {
   code: string;
@@ -78,7 +77,7 @@ describe('the steps of a label under a policy whose labels can be listed', () =>
   let nation: FastifyInstance;
 
   before(async () => {
-    demo = await policyServer({ spifDirectory: DEMO_SPIFS, clearanceDirectory: await demoClearanceDirectory() });
+    demo = await policyServer({ spifDirectory: await listableDemoSpifs(), clearanceDirectory: await demoClearanceDirectory() });
     three = await largePolicyServer(await folderWithLargeSpif({ ...LARGE_SETTINGS, defaultLabel: undefined }, withThreeNations));
     fixtures = await missionFixtures([
       { person: ALICE, categories: ['Context:NATIONAL', 'Context:NORTHWIND 26', 'Releasable To:XFR'] },
