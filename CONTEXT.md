@@ -27,7 +27,7 @@ The category of the tag set of the missions' context values, named in the policy
 _Avoid_: national mission, national caveat (for the category)
 
 **Default label**:
-The label under which a document without a base label counts: the one the policy settings name, or else the least restrictive label of a policy small enough for its labels to be listed; a larger policy must name one.
+The label under which a document without a base label counts, and an uploaded file that carries no label: the one the policy settings name, or else the least restrictive label of a policy small enough for its labels to be listed; a larger policy must name one.
 _Avoid_: implicit label, fallback label
 
 **Label**:
@@ -163,7 +163,7 @@ _Avoid_: invalid signature, foreign signature, unsupported (alone)
 The label an author gives to the document's unprotected content. It decides who may open the document; anyone may raise it, but only an administrator whose clearance allows it may lower it. A document without one counts as the default label.
 
 **Upload**:
-A DOCX or an XLSX brought into the portal from outside, as the file itself or as the file inside a sealed copy, which the uploader's browser opens. Its base label is the label the file carries, as a bound document label or as a sensitivity label that the label mapping knows, or else one the person uploading it chooses.
+A DOCX or an XLSX brought into the portal from outside, as the file itself or as the file inside a sealed copy, which the uploader's browser opens. Its base label is the label the file carries, as a bound document label or as a sensitivity label that the label mapping knows, which the upload form reads as soon as the file is chosen, or else one the person uploading it builds step by step; a file that carries none counts as the default label.
 _Avoid_: import, deposit
 
 **Restricted document**:
