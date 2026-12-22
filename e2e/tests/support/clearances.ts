@@ -19,14 +19,14 @@ const MAIL_DOMAIN = process.env.DEMO_MAIL_DOMAIN || 'dcs.test';
 export const ALICE = `alice.martin@${MAIL_DOMAIN}`;
 export const ALICE_TERMS: Terms = {
   classification: 'DIFFUSION RESTREINTE',
-  categories: ['Special Handling:SPECIAL FRANCE', 'Releasable To:NATO'],
+  categories: ['Special Handling:SPECIAL FRANCE', 'Context:NATIONAL', 'Context:NORTHWIND 26', 'Releasable To:NATO', 'Releasable To:FRA'],
   validFrom: '2026-01-01',
   validThrough: '2035-12-31',
 };
 export const BOB = `bob.walker@${MAIL_DOMAIN}`;
 export const BOB_TERMS: Terms = {
   classification: 'DIFFUSION RESTREINTE',
-  categories: ['Releasable To:NATO'],
+  categories: ['Context:NORTHWIND 26', 'Releasable To:NATO', 'Releasable To:GBR'],
   validFrom: '2026-01-01',
   validThrough: '2035-12-31',
 };

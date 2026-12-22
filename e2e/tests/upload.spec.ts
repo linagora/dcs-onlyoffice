@@ -4,10 +4,11 @@ import { documentLogEntries, portalLog } from './support/deployment.ts';
 import { docxText, openedDocumentId } from './support/documents.ts';
 import { DOCX_TYPE, sensitivityLabelProperties } from './support/docx.ts';
 import { expect, test } from './support/fixtures.ts';
+import { chooseLabel } from './support/labels.ts';
 import { pluginPanel } from './support/plugin.ts';
 import { storedDocx, storedFile } from './support/portions.ts';
 import { demoAuthorityCertificate, verifyBindingSignature } from './support/signature.ts';
-import { upload, type UploadedFile } from './support/uploads.ts';
+import { chooseUploadedFile, forgedUpload, refusalOnChoice, upload, uploadButton, type UploadedFile } from './support/uploads.ts';
 
 // A DOCX that the panel never labelled: the portal's template, as it stands
 // in the repository.
@@ -20,6 +21,10 @@ const DIFFUSION_RESTREINTE = 'DIFFUSION RESTREINTE';
 // and the sensitivity label the example label mapping pairs with it.
 const DIFFUSION_RESTREINTE_CODE = 'DEMO-FR:2';
 const DIFFUSION_RESTREINTE_LABEL = '10000000-0000-4000-8000-000000000002';
+// Released to NATO (2.1) and to the USA (2.11), the last nation of the demo
+// SPIF's Releasable To.
+const RELEASABLE_TO_NATO_AND_USA = 'DIFFUSION RESTREINTE – DIFFUSION OTAN, USA';
+const RELEASABLE_TO_NATO_AND_USA_CODE = 'DEMO-FR:2/2.1+11';
 // The first bytes of an OLE compound file ([MS-CFB] §2.2), the container of
 // an encrypted Office document ([MS-OFFCRYPTO] §1.3.3.4).
 const COMPOUND_FILE_SIGNATURE = Buffer.from([0xd0, 0xcf, 0x11, 0xe0, 0xa1, 0xb1, 0x1a, 0xe1]);
@@ -40,7 +45,7 @@ test('the French officer uploads an unlabelled DOCX, which opens in the editor w
   const documentId = await openedDocumentId(page);
   expect(documentId).toMatch(/^compte-rendu-de-mission-ete-[0-9a-f]{8}$/);
   await expect(page).toHaveTitle(UPLOADED_NAME);
-  await expect(pluginPanel(page).getByLabel('Base label')).toHaveValue(DIFFUSION_RESTREINTE_CODE);
+  await expect(pluginPanel(page).getByTestId('base-label-marking')).toHaveText(DIFFUSION_RESTREINTE);
   await expect(pluginPanel(page).getByTestId('document-label-marking')).toHaveText(DIFFUSION_RESTREINTE);
 
   // The stored file holds the base label part and a binding of the document
@@ -62,8 +67,9 @@ test('the French officer uploads an unlabelled DOCX, which opens in the editor w
   await downloadLink.click();
   expect((await download).suggestedFilename()).toBe(UPLOADED_NAME);
 
-  // The journal records the upload: the document, the person and the base
-  // label, without any of the document's text.
+  // The journal records the upload: the document, the person, the base label
+  // and no mission, since the file went into no mission's space, without any
+  // of the document's text.
   await expect.poll(() => documentLogEntries(since, 'Document uploaded', documentId)).toEqual([
     {
       level: 30,
@@ -74,6 +80,7 @@ test('the French officer uploads an unlabelled DOCX, which opens in the editor w
       base: DIFFUSION_RESTREINTE_CODE,
       read: null,
       signature: 'absent',
+      mission: null,
       user: 'alice',
       lowering: false,
       people: [{ role: 'author', id: 'alice', name: 'Alice Martin', email: 'alice.martin@dcs.test' }],
@@ -85,18 +92,37 @@ test('the French officer uploads an unlabelled DOCX, which opens in the editor w
   expect(portalLog(since)).not.toContain(sentence);
 });
 
-test('a file that Microsoft Purview encrypted is refused, and says what to do', async ({ page }) => {
-  expect(await upload(page, purviewEncryptedFile(), { marking: DIFFUSION_RESTREINTE })).toBe(422);
+// The demo policy releases to NATO and ten nations, too many values to show
+// at once: the form shows them in a box with a field to search them.
+test('the base label of an unlabelled file is built step by step, from nothing chosen, among the releases of the demo policy', async ({ page }) => {
+  const report = { name: 'Fictional release report.docx', mimeType: DOCX_TYPE, buffer: await readFile(UNLABELLED_DOCX) };
+  const form = await chooseUploadedFile(page, report);
 
-  await expect(page.getByRole('heading', { name: 'Upload refused' })).toBeVisible();
-  await expect(page.getByText('Microsoft Purview encrypted the file: remove its protection first')).toBeVisible();
+  await expect(form.getByTestId('no-carried-label')).toHaveText('The file carries no label: choose its base label.');
+  await expect(form.getByLabel('Classification')).toHaveValue('');
+  await expect(uploadButton(form)).toBeDisabled();
+  await chooseLabel(form, RELEASABLE_TO_NATO_AND_USA);
+  await expect(form.getByRole('searchbox', { name: 'Search in Releasable To' })).toBeVisible();
+  const answer = page.waitForResponse((candidate) => new URL(candidate.url()).pathname === '/documents/upload');
+  await uploadButton(form).click();
+
+  expect((await answer).status()).toBe(303);
+  const documentId = await openedDocumentId(page);
+  await expect(pluginPanel(page).getByTestId('base-label-marking')).toHaveText(RELEASABLE_TO_NATO_AND_USA);
+  expect((await storedDocx(page, documentId)).baseLabel).toBe(RELEASABLE_TO_NATO_AND_USA_CODE);
 });
 
-test('a file that is neither a DOCX nor an XLSX is refused', async ({ page }) => {
+test('a file that Microsoft Purview encrypted is refused as soon as it is chosen, and says what to do', async ({ page }) => {
+  expect(await refusalOnChoice(page, purviewEncryptedFile())).toContain('Microsoft Purview encrypted the file: remove its protection first');
+});
+
+test('a file that is neither a DOCX nor an XLSX is refused as soon as it is chosen, and by the portal at the upload', async ({ page }) => {
   const notes = { name: 'Fictional notes.docx', mimeType: DOCX_TYPE, buffer: Buffer.from('Fictional notes, not a document') };
 
-  expect(await upload(page, notes, { marking: DIFFUSION_RESTREINTE })).toBe(422);
+  expect(await refusalOnChoice(page, notes)).toContain('The file is no DOCX or XLSX package');
 
+  expect(await forgedUpload(page, notes, DIFFUSION_RESTREINTE_CODE)).toBe(422);
+  await expect(page.getByRole('heading', { name: 'Upload refused' })).toBeVisible();
   await expect(page.getByText('The file is no DOCX or XLSX package')).toBeVisible();
 });
 
@@ -104,9 +130,10 @@ test.describe('someone cleared for NON PROTÉGÉ only', () => {
   test.use({ account: DEMO_ACCOUNTS.chloe });
 
   test('is offered only the labels their clearance allows', async ({ page }) => {
-    await page.goto('/');
+    const report = { name: 'Fictional mission report.docx', mimeType: DOCX_TYPE, buffer: await readFile(UNLABELLED_DOCX) };
+    const form = await chooseUploadedFile(page, report);
 
-    await expect(page.getByLabel('Base label').locator('option')).toHaveText(['The label the file carries', 'NON PROTÉGÉ']);
+    await expect(form.getByLabel('Classification').locator('option')).toHaveText(['Choose a classification', 'NON PROTÉGÉ']);
   });
 
   // DIFFUSION RESTREINTE, beyond the clearance, and NON PROTÉGÉ with the
@@ -116,9 +143,21 @@ test.describe('someone cleared for NON PROTÉGÉ only', () => {
     test(`is refused the base label ${code}, which the form does not offer`, async ({ page }) => {
       const report = { name: 'Fictional mission report.docx', mimeType: DOCX_TYPE, buffer: await readFile(UNLABELLED_DOCX) };
 
-      expect(await upload(page, report, { code })).toBe(403);
+      expect(await forgedUpload(page, report, code)).toBe(403);
 
       await expect(page.getByText('The base label is not among those your clearance allows.')).toBeVisible();
     });
   }
+});
+
+test.describe('someone without a clearance', () => {
+  test.use({ account: DEMO_ACCOUNTS.dan });
+
+  test('is told that their clearance allows no label, and uploads nothing', async ({ page }) => {
+    const report = { name: 'Fictional mission report.docx', mimeType: DOCX_TYPE, buffer: await readFile(UNLABELLED_DOCX) };
+    const form = await chooseUploadedFile(page, report);
+
+    await expect(form.getByTestId('no-label-allowed')).toHaveText('Your clearance allows no label to give an uploaded document.');
+    await expect(uploadButton(form)).toBeDisabled();
+  });
 });

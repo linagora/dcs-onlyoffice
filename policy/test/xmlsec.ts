@@ -76,9 +76,35 @@ export async function verifyWithXmlsec(
 // references name mapped to their pack:/// addresses, and the Id, ID or id
 // attribute of a MetadataBinding taken for its identifier.
 export async function signedWithXmlsec(docx: Uint8Array, template: string, key: { privateKey: string; certificate: string }): Promise<string> {
-  const directory = await mkdtemp(path.join(tmpdir(), 'binding-signing-'));
+  const zip = await JSZip.loadAsync(docx);
+  const signed = await xmlsecSigned(template, key, 'binding', async (directory) => [
+    ...ID_ATTRIBUTES,
+    '--enabled-reference-uris',
+    'empty,same-doc,remote',
+    ...(await mappedParts(zip, packReferencesOf(new DOMParser().parseFromString(template, 'text/xml')), directory)),
+  ]);
+  return signed.toString('utf8');
+}
+
+// Signs a SPIF with xmlsec1, as a policy authority would: the SPIF holds a
+// signature template, wherever its authority puts it, which xmlsec1 fills
+// with the key given and writes its certificate in, if the template has an
+// empty X509Data.
+export function signedSpifWithXmlsec(template: string, key: { privateKey: string; certificate: string }): Promise<Uint8Array> {
+  return xmlsecSigned(template, key, 'SPIF', async () => ['--id-attr:Id', 'http://www.xmlspif.org/spif:securityClassifications']);
+}
+
+// Signs a template with xmlsec1 and the key given, with the options that
+// `optionsIn` gives from the folder where the template stands; `what` the
+// template is names it in the error when xmlsec1 fails.
+async function xmlsecSigned(
+  template: string,
+  key: { privateKey: string; certificate: string },
+  what: string,
+  optionsIn: (directory: string) => Promise<string[]>,
+): Promise<Buffer> {
+  const directory = await mkdtemp(path.join(tmpdir(), 'xmlsec-signing-'));
   try {
-    const maps = await mappedParts(await JSZip.loadAsync(docx), packReferencesOf(new DOMParser().parseFromString(template, 'text/xml')), directory);
     await writeFile(path.join(directory, 'template.xml'), template);
     await writeFile(path.join(directory, 'key.pem'), key.privateKey);
     await writeFile(path.join(directory, 'certificate.pem'), key.certificate);
@@ -92,10 +118,7 @@ export async function signedWithXmlsec(docx: Uint8Array, template: string, key: 
         ...laxKeySearch,
         '--privkey-pem',
         `${path.join(directory, 'key.pem')},${path.join(directory, 'certificate.pem')}`,
-        ...ID_ATTRIBUTES,
-        '--enabled-reference-uris',
-        'empty,same-doc,remote',
-        ...maps,
+        ...(await optionsIn(directory)),
         '--output',
         path.join(directory, 'signed.xml'),
         path.join(directory, 'template.xml'),
@@ -103,9 +126,9 @@ export async function signedWithXmlsec(docx: Uint8Array, template: string, key: 
       { encoding: 'utf8' },
     );
     if (result.status !== 0) {
-      throw new Error(`xmlsec1 did not sign the binding: ${result.stderr}`);
+      throw new Error(`xmlsec1 did not sign the ${what}: ${result.stderr}`);
     }
-    return await readFile(path.join(directory, 'signed.xml'), 'utf8');
+    return await readFile(path.join(directory, 'signed.xml'));
   } finally {
     await rm(directory, { recursive: true, force: true });
   }

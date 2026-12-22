@@ -16,6 +16,7 @@ import type { PortalConfig } from './config.ts';
 import { Journal } from './journal.ts';
 import { registerJournalAdmin } from './journal-admin.ts';
 import { registerMissionAdmin } from './mission-admin.ts';
+import { createDocumentInSpace, missionOpenTo, missionSpacesOf, openMissionsOf } from './mission-spaces.ts';
 import { type CopyPlace, LabelJournal, type PortionState } from './label-journal.ts';
 import { type DocumentDecision, DocumentAccessCheck } from './document-access.ts';
 import { StoredLabels, storedPortionPartOf } from './document-labels.ts';
@@ -42,12 +43,13 @@ import {
   renderPortionPage,
   renderRestrictedDocumentPage,
   renderSavingDocumentPage,
+  sendMessagePage,
 } from './pages.ts';
 import { registerPluginRoutes } from './plugin-routes.ts';
 import { registerPolicyRelay } from './policy-relay.ts';
 import { PolicyService } from './policy-service.ts';
 import { SealedCopies } from './sealed-copies.ts';
-import { labelsForUpload, registerUploads, UPLOAD_LIMIT_MEGABYTES } from './uploads.ts';
+import { registerUploads, UPLOAD_LIMIT_MEGABYTES } from './uploads.ts';
 
 interface DocumentParams {
   id: string;
@@ -164,10 +166,10 @@ export function buildServer(config: PortalConfig): FastifyInstance {
 
   app.get('/', async (request, reply) => {
     const session = requireSession(request);
-    const [documents, templates, uploadLabels] = await Promise.all([
+    const [documents, templates, missions] = await Promise.all([
       listDocuments(config.documentsDirectory),
       listTemplates(config.templatesDirectory),
-      labelsForUpload(policyService, session.user, request.log),
+      openMissionsOf(policyService, session.user, request.log),
     ]);
     storedLabels.retain(new Set(documents.map((document) => document.id)));
     const decisions = await documentAccess.decide(session.user, documents);
@@ -179,7 +181,8 @@ export function buildServer(config: PortalConfig): FastifyInstance {
           session.user,
           listed,
           templates,
-          { labels: uploadLabels, limitMegabytes: UPLOAD_LIMIT_MEGABYTES, opentdfUrl: config.opentdfPublicUrl },
+          { limitMegabytes: UPLOAD_LIMIT_MEGABYTES, opentdfUrl: config.opentdfPublicUrl },
+          missionSpacesOf(missions),
           { sealedCopyExport: config.sealedCopyExport },
         ),
       );
@@ -203,13 +206,42 @@ export function buildServer(config: PortalConfig): FastifyInstance {
   registerJournalAdmin(app, journal);
   registerOpentdfRelay(app, { opentdfInternalUrl: config.opentdfInternalUrl, accessTokens: new AccessTokens(oidc, sessions) });
 
+  // A new document from a template, outside any mission, or in the space of
+  // a mission open to the person, where it gets a base label (ADR 0022).
   app.post('/documents', async (request, reply) => {
-    const templateId = request.body instanceof URLSearchParams ? (request.body.get('template') ?? '') : '';
-    const document = await createDocumentFromTemplate(config.documentsDirectory, config.templatesDirectory, templateId);
-    if (document === null) {
+    const form = request.body instanceof URLSearchParams ? request.body : new URLSearchParams();
+    const templateId = form.get('template') ?? '';
+    const missionId = form.get('mission');
+    if (missionId === null) {
+      const document = await createDocumentFromTemplate(config.documentsDirectory, config.templatesDirectory, templateId);
+      if (document === null) {
+        return reply.code(400).send({ error: 'Unknown template' });
+      }
+      return reply.redirect(`/documents/${document.id}/edit`, 303);
+    }
+    const { user } = requireSession(request);
+    const open = await missionOpenTo(policyService, user, request.log, missionId);
+    if (!open.ok) {
+      return sendMessagePage(reply, 503, 'Document not created', 'The policy service cannot tell which missions are open to you. Try again later.');
+    }
+    const { mission } = open;
+    if (mission === null) {
+      return sendMessagePage(reply, 403, 'Document not created', `The mission ${missionId} is not open to you.`);
+    }
+    const created = await createDocumentInSpace(
+      { policyService, signatures: bindingSignatures, labelJournal, documentsDirectory: config.documentsDirectory, templatesDirectory: config.templatesDirectory },
+      templateId,
+      mission,
+      user,
+      request.log,
+    );
+    if (created === null) {
       return reply.code(400).send({ error: 'Unknown template' });
     }
-    return reply.redirect(`/documents/${document.id}/edit`, 303);
+    if (!created.ok) {
+      return sendMessagePage(reply, created.status, 'Document not created', created.message);
+    }
+    return reply.redirect(`/documents/${created.document.id}/edit`, 303);
   });
   registerUploads(app, {
     policyService,
@@ -233,13 +265,22 @@ export function buildServer(config: PortalConfig): FastifyInstance {
     if (!decision.open) {
       return refuse(reply, user, decision);
     }
+    // A document of a mission that is no longer open opens to be read only,
+    // without an editing session (ADR 0022), as when the policy service
+    // cannot tell. The panel works with the policy that governs an open
+    // mission.
+    const open = document.mission === null ? null : await missionOpenTo(policyService, user, request.log, document.mission);
+    const mission = open !== null && open.ok ? open.mission : null;
+    if (mode === 'edit' && open !== null && mission === null) {
+      return reply.redirect(`/documents/${document.id}/view${request.query.lang === undefined ? '' : `?lang=${encodeURIComponent(language)}`}`, 303);
+    }
     // A session the portal ended may still send its last save: a newer
     // session would start without it.
     if (editingSessions.isRetiring(document.id)) {
       return reply.code(503).header('Retry-After', '2').type('text/html; charset=utf-8').send(renderSavingDocumentPage(user));
     }
     const editorConfig = await signEditorConfig(
-      buildEditorConfig(document, { id: user.id, name: user.name }, plugin, mode, language, config),
+      buildEditorConfig(document, { id: user.id, name: user.name }, plugin, mode, language, config, mission?.policy ?? null),
       config.onlyofficeJwtSecret,
     );
     editingSessions.remember(document, user);

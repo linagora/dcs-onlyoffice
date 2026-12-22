@@ -6,6 +6,7 @@ import { documentLogEntries, storeDocument } from './support/deployment.ts';
 import { browserFetch, editorPageConfig, openDocument, openNewDocument, waitForEditorReady } from './support/documents.ts';
 import { sensitivityLabelProperties } from './support/docx.ts';
 import { expect, test } from './support/fixtures.ts';
+import { baseLabelButton, setBaseLabel } from './support/labels.ts';
 import { commentOnCells, pluginFrame, pluginPanel } from './support/plugin.ts';
 import { forceSavedXlsx, storedFile } from './support/portions.ts';
 import { changedSinceSigning, demoAuthorityCertificate, verifyBindingSignature } from './support/signature.ts';
@@ -27,7 +28,7 @@ const DIFFUSION_RESTREINTE_LABEL = '10000000-0000-4000-8000-000000000002';
 // binding.
 async function labelledWorkbook(page: Page): Promise<string> {
   const documentId = await openNewDocument(page, WORKBOOK_TEMPLATE);
-  await pluginPanel(page).getByLabel('Base label').selectOption({ label: DIFFUSION_RESTREINTE });
+  await setBaseLabel(page, DIFFUSION_RESTREINTE);
   await expect(pluginPanel(page).getByTestId('document-label-marking')).toHaveText(DIFFUSION_RESTREINTE);
   await forceSavedXlsx(page, documentId, (saved) => saved.baseLabel === DIFFUSION_RESTREINTE_CODE && saved.bindings[0]?.signed === true);
   return documentId;
@@ -112,30 +113,30 @@ test('a workbook labelled in the panel gets a journal entry, and is stored with 
 // loads.
 test('an author who opens a workbook again finds the panel shown once the workbook has loaded', async ({ page }) => {
   const documentId = await openNewDocument(page, WORKBOOK_TEMPLATE);
-  await expect(pluginPanel(page).getByLabel('Base label')).toBeVisible();
+  await expect(baseLabelButton(page)).toBeVisible();
 
   await openDocument(page, documentId);
   await waitForWorkbookLoaded(page);
 
-  await expect(pluginPanel(page).getByLabel('Base label')).toBeVisible();
+  await expect(baseLabelButton(page)).toBeVisible();
   await expect(cellSettings(page)).toBeHidden();
 });
 
 test('the panel takes its place back when the editor finishes setting up its side menu after the panel has opened', async ({ page }) => {
   await openNewDocument(page, WORKBOOK_TEMPLATE);
   await waitForWorkbookLoaded(page);
-  await expect(pluginPanel(page).getByLabel('Base label')).toBeVisible();
+  await expect(baseLabelButton(page)).toBeVisible();
 
   await finishSideMenuSetUp(page);
 
-  await expect(pluginPanel(page).getByLabel('Base label')).toBeVisible();
+  await expect(baseLabelButton(page)).toBeVisible();
   await expect(cellSettings(page)).toBeHidden();
 });
 
 test('cell settings that the author opens once a workbook has loaded stay open', async ({ page }) => {
   await openNewDocument(page, WORKBOOK_TEMPLATE);
   await waitForWorkbookLoaded(page);
-  await expect(pluginPanel(page).getByLabel('Base label')).toBeVisible();
+  await expect(baseLabelButton(page)).toBeVisible();
 
   await cellSettingsButton(page).click();
 
@@ -145,7 +146,7 @@ test('cell settings that the author opens once a workbook has loaded stay open',
 test('cell settings that the author opens from the keyboard once a workbook has loaded stay open', async ({ page }) => {
   await openNewDocument(page, WORKBOOK_TEMPLATE);
   await waitForWorkbookLoaded(page);
-  await expect(pluginPanel(page).getByLabel('Base label')).toBeVisible();
+  await expect(baseLabelButton(page)).toBeVisible();
 
   // A key in the sheet, which has the focus once the workbook has loaded,
   // then Enter on the button: no mouse button at all.
@@ -160,7 +161,7 @@ async function expectCellSettingsToStayOpen(page: Page): Promise<void> {
   // Still open once the panel has settled.
   await page.waitForTimeout(5_000);
   await expect(cellSettings(page)).toBeVisible();
-  await expect(pluginPanel(page).getByLabel('Base label')).toBeHidden();
+  await expect(baseLabelButton(page)).toBeHidden();
 }
 
 test('a workbook beyond a clearance is listed with its marking only, and does not open', async ({ page, browser }) => {
@@ -204,9 +205,8 @@ test('the read-only viewer shows the panel with the document label, writes nothi
   await waitForEditorReady(page);
 
   expect(await editorPageConfig(page)).toMatchObject({ editorConfig: { mode: 'view' }, document: { permissions: { edit: false } } });
-  const panel = pluginPanel(page);
-  await expect(panel.getByTestId('document-label-marking')).toHaveText(DIFFUSION_RESTREINTE);
-  await expect(panel.getByLabel('Base label')).toHaveCount(0);
+  await expect(pluginPanel(page).getByTestId('document-label-marking')).toHaveText(DIFFUSION_RESTREINTE);
+  await expect(baseLabelButton(page)).toHaveCount(0);
   // Long enough for the panel to reread the workbook twice.
   await page.waitForTimeout(7_000);
   const sent = await sentPanelCommands(page);

@@ -16,3 +16,4 @@ A SPIF that the platform extended still loads, and its extensions still count; s
 - A JSON file of the SPIF folder that answers no SPIF, as the label mapping, is no policy settings and is ignored.
 - Every loaded policy must have a rollup indicator under the clear-parts rule, a policy that the platform only releases under too. How a deployment loads a policy for release alone is the decision of the ticket that adds release under another policy.
 - The Helm chart takes the deployment's SPIFs and their settings in `policy.spifs`, in place of the image's.
+- The settings name a policy's national context too, which a portion of a mission's space may hold in place of the mission's context value (ADR 0022).

@@ -3,6 +3,7 @@ import { DAN, entryCell } from './support/clearances.ts';
 import { deploymentSetting, withPendingClearance } from './support/deployment.ts';
 import { expect, test } from './support/fixtures.ts';
 import { journalFields, journalRow } from './support/journal.ts';
+import { arrayField, field } from './support/json.ts';
 
 const WAITING = 'Waiting for the first sign-in';
 
@@ -15,10 +16,18 @@ test("a clearance granted before the person's sign-in is attached to their subje
     await expect(entryCell(page, DAN, 'identity')).toContainText(WAITING);
 
     const dan = await signedInPage(browser, DEMO_ACCOUNTS.dan);
-    const allowed = await dan.evaluate(async () => (await fetch('/api/policy/policies/DEMO-FR/labels/allowed')).json());
+    // Whether he may read NON PROTÉGÉ, then DIFFUSION RESTREINTE.
+    const decided = await dan.evaluate(async () => {
+      const response = await fetch('/api/policy/labels/decisions', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ codes: ['DEMO-FR:1', 'DEMO-FR:2'] }),
+      });
+      return response.json();
+    });
     await dan.context().close();
 
-    expect(Array.isArray(allowed) ? allowed.map((label: { code?: unknown }) => label.code) : allowed).toEqual(['DEMO-FR:1']);
+    expect(arrayField(decided, 'decisions').map((decision) => field(decision, 'granted'))).toEqual([true, false]);
     await page.goto('/admin/clearances');
     const identity = entryCell(page, DAN, 'identity');
     await expect(identity).not.toContainText(WAITING);

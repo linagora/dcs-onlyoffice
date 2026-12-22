@@ -102,24 +102,22 @@ h2 {
 }
 
 fieldset {
+  min-width: 0;
   border: none;
   margin: 0;
   padding: 0;
 }
 
 legend,
+.caption,
 .field > span {
   display: block;
   font-weight: 700;
   margin: 6px 0 4px;
 }
 
-.label-option {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  padding: 2px 0;
-  cursor: pointer;
+legend {
+  padding: 0;
 }
 
 .field textarea {
@@ -130,6 +128,7 @@ legend,
 }
 
 .portion-form button,
+.document-label button,
 .selection-protection button {
   margin-top: 8px;
 }
@@ -201,11 +200,12 @@ legend,
   font: inherit;
 }
 
-.document-marking {
+/* The marking of the document label, of the base label and of a label being chosen. */
+.marking {
   display: flex;
   align-items: center;
   gap: 6px;
-  margin: 8px 0 0;
+  margin: 0 0 6px;
   font-weight: 700;
 }
 

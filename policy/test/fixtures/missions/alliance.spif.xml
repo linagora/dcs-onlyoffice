@@ -1,6 +1,7 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <!-- A fictional alliance's security policy, under which a mission's
-     documents may be released. -->
+     documents may be released, with an informative category that can tell
+     that a document holds more restrictive portions. -->
 <spif:SPIF xmlns:spif="http://www.xmlspif.org/spif"
     schemaVersion="2.1" version="7" creationDate="20261201120000Z"
     originatorDN="CN=Fictional Alliance Policy Authority,O=Fictional Alliance,C=XX"
@@ -19,4 +20,16 @@
       </spif:markingData>
     </spif:securityClassification>
   </spif:securityClassifications>
+  <spif:securityCategoryTagSets>
+    <spif:securityCategoryTagSet name="Composition"
+        id="2.25.262009453715340211736487108547298361412.1">
+      <spif:securityCategoryTag name="Composition" tagType="tagType7" tag7Encoding="bitSetAttributes">
+        <spif:tagCategory name="MORE RESTRICTIVE PORTIONS" lacv="1">
+          <spif:markingData phrase="HOLDS MORE RESTRICTIVE PORTIONS">
+            <spif:code>pageTopBottom</spif:code>
+          </spif:markingData>
+        </spif:tagCategory>
+      </spif:securityCategoryTag>
+    </spif:securityCategoryTagSet>
+  </spif:securityCategoryTagSets>
 </spif:SPIF>

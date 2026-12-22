@@ -29,13 +29,13 @@ export const EXCLUSIVE_C14N = 'http://www.w3.org/2001/10/xml-exc-c14n#';
 // xml-crypto does: Canonical XML 1.0 and Exclusive XML Canonicalization,
 // with or without comments, and the enveloped signature transform. Annex A to
 // chapter 1 of ADatP-4778.2 allows more (A.4.4, A.4.8).
-const CANONICALIZATIONS: ReadonlySet<string> = new Set([
+export const CANONICALIZATIONS: ReadonlySet<string> = new Set([
   'http://www.w3.org/TR/2001/REC-xml-c14n-20010315',
   'http://www.w3.org/TR/2001/REC-xml-c14n-20010315#WithComments',
   EXCLUSIVE_C14N,
   `${EXCLUSIVE_C14N}WithComments`,
 ]);
-const TRANSFORMS: ReadonlySet<string> = new Set([...CANONICALIZATIONS, 'http://www.w3.org/2000/09/xmldsig#enveloped-signature']);
+export const TRANSFORMS: ReadonlySet<string> = new Set([...CANONICALIZATIONS, 'http://www.w3.org/2000/09/xmldsig#enveloped-signature']);
 // A reference to an element of the binding by its identifier, the one kind
 // of reference in the signed info, besides the whole binding's, that the
 // verifier dereferences: not an XPointer, and nothing outside the binding.
@@ -487,7 +487,7 @@ function signedByAnotherTool(reason: NotValidatedReason): BindingVerification {
 
 // The references of a signature's SignedInfo, whatever their namespace, as
 // xml-crypto reads them.
-function signedInfoReferencesOf(signature: Element): Element[] {
+export function signedInfoReferencesOf(signature: Element): Element[] {
   return childrenWithLocalName(signature, 'SignedInfo').flatMap((signedInfo) => childrenWithLocalName(signedInfo, 'Reference'));
 }
 
@@ -498,7 +498,7 @@ function manifestReferencesOf(signature: Element): Element[] {
 
 // The algorithms of a reference's transforms, in their order, whatever their
 // namespace, as xml-crypto reads them.
-function transformsOf(reference: Element): string[] {
+export function transformsOf(reference: Element): string[] {
   return childrenWithLocalName(reference, 'Transforms')
     .flatMap((transforms) => childrenWithLocalName(transforms, 'Transform'))
     .map((transform) => transform.getAttribute('Algorithm') ?? '');
@@ -590,7 +590,7 @@ function isCovered(element: Element | null, references: readonly string[]): bool
 }
 
 // The closest element around this one of that name, null when none.
-function ancestorNamed(element: Element, namespace: string, localName: string): Element | null {
+export function ancestorNamed(element: Element, namespace: string, localName: string): Element | null {
   for (let node = parentElementOf(element); node !== null; node = parentElementOf(node)) {
     if (isElement(node, namespace, localName)) {
       return node;
