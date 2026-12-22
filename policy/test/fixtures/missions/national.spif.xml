@@ -1,8 +1,9 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <!-- A fictional national security policy, modelled on NATO's in ADatP-4774:
      its missions are values of a permissive context category, beside the
-     national context, and a permissive category names the nations a
-     document may be released to. -->
+     national context, a permissive category names the nations a document
+     may be released to, and an informative one can tell that a document
+     holds more restrictive portions. -->
 <spif:SPIF xmlns:spif="http://www.xmlspif.org/spif"
     schemaVersion="2.1" version="3" creationDate="20261215120000Z"
     originatorDN="CN=Fictional National Policy Authority,O=Fictional Nation,C=XX"
@@ -45,6 +46,16 @@
           <spif:qualifier markingQualifier=" REL TO " qualifierCode="prefix"/>
           <spif:qualifier markingQualifier=", " qualifierCode="separator"/>
         </spif:markingQualifier>
+      </spif:securityCategoryTag>
+    </spif:securityCategoryTagSet>
+    <spif:securityCategoryTagSet name="Composition"
+        id="2.25.143208112468129358745121396417640823221.3">
+      <spif:securityCategoryTag name="Composition" tagType="tagType7" tag7Encoding="bitSetAttributes">
+        <spif:tagCategory name="MORE RESTRICTIVE PORTIONS" lacv="1">
+          <spif:markingData phrase="HOLDS MORE RESTRICTIVE PORTIONS">
+            <spif:code>pageTopBottom</spif:code>
+          </spif:markingData>
+        </spif:tagCategory>
       </spif:securityCategoryTag>
     </spif:securityCategoryTagSet>
   </spif:securityCategoryTagSets>

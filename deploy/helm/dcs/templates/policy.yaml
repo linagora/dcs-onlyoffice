@@ -165,6 +165,7 @@ spec:
               value: {{ .Values.policy.revocationLists | quote }}
             {{- include "dcs.secretEnv" (dict "root" $root "env" "MISSION_AUTHORITY_TRUST_ANCHORS" "optional" true) | nindent 12 }}
             {{- include "dcs.secretEnv" (dict "root" $root "env" "ENDORSING_AUTHORITY_TRUST_ANCHORS" "optional" true) | nindent 12 }}
+            {{- include "dcs.secretEnv" (dict "root" $root "env" "POLICY_AUTHORITY_TRUST_ANCHORS" "optional" true) | nindent 12 }}
             - name: MISSION_REVOCATION_LISTS
               value: {{ .Values.policy.missionRevocationLists | quote }}
             - name: BINDING_STATUS_MAX_AGE_HOURS

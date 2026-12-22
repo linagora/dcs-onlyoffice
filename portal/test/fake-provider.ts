@@ -1,4 +1,4 @@
-import { CompactEncrypt, exportJWK, generateKeyPair, importJWK, type JWK, SignJWT } from 'jose';
+import { CompactEncrypt, decodeJwt, exportJWK, generateKeyPair, importJWK, type JWK, SignJWT } from 'jose';
 import type { CustomFetch, CustomFetchOptions, FetchBody } from 'openid-client';
 
 // A fictional OpenID Connect provider, which the portal's sign-in client
@@ -40,6 +40,9 @@ export class FakeProvider {
   claims: Record<string, unknown> = {};
   signsWithUnpublishedKey = false;
   encryption: Encryption | null = null;
+  // Whether the token responses hold an ID token, which those to a refresh may
+  // leave out (OpenID Connect Core, section 12.2).
+  issuesIdTokens = true;
   // What a test makes of each encrypted ID token before the provider sends
   // it, as an attacker on the way would.
   alteration: ((jwe: string) => string) | null = null;
@@ -65,12 +68,18 @@ export class FakeProvider {
 
   // Where a browser that follows the authorization request lands: the
   // provider signs the person in at once, and sends them back to the portal
-  // with a code.
+  // with a code. The parameters of a signed authorization request replace the
+  // query's (OpenID Connect Core, section 6.1); the tests verify its signature.
   authorize(request: URL): URL {
-    this.#nonce = request.searchParams.get('nonce');
-    const callback = new URL(request.searchParams.get('redirect_uri') ?? '');
+    const signedRequest = request.searchParams.get('request');
+    const parameters = new URLSearchParams(request.searchParams);
+    for (const [name, value] of Object.entries(signedRequest === null ? {} : decodeJwt(signedRequest))) {
+      parameters.set(name, String(value));
+    }
+    this.#nonce = parameters.get('nonce');
+    const callback = new URL(parameters.get('redirect_uri') ?? '');
     callback.searchParams.set('code', 'fictional-code');
-    callback.searchParams.set('state', request.searchParams.get('state') ?? '');
+    callback.searchParams.set('state', parameters.get('state') ?? '');
     return callback;
   }
 
@@ -88,7 +97,7 @@ export class FakeProvider {
           response_types_supported: ['code'],
           subject_types_supported: ['public'],
           id_token_signing_alg_values_supported: ['RS256'],
-          token_endpoint_auth_methods_supported: ['client_secret_basic', 'client_secret_post', 'private_key_jwt'],
+          token_endpoint_auth_methods_supported: ['client_secret_basic', 'client_secret_post', 'client_secret_jwt', 'private_key_jwt'],
         });
       case '/jwks':
         return Response.json({ keys: [this.#publicJwk] });
@@ -118,7 +127,7 @@ export class FakeProvider {
       token_type: 'Bearer',
       expires_in: 300,
       refresh_token: 'fictional-refresh-token',
-      id_token: this.encryption === null ? idToken : (this.alteration ?? ((jwe: string) => jwe))(await encrypted(idToken, this.encryption)),
+      id_token: !this.issuesIdTokens ? undefined : this.encryption === null ? idToken : (this.alteration ?? ((jwe: string) => jwe))(await encrypted(idToken, this.encryption)),
     });
   }
 }

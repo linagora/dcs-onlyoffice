@@ -50,8 +50,8 @@ The stack is up.
 Sign in with a fictional account; the password is the login. The README
 lists their clearances.
 
-  alice   French officer, administrator: reads every label of the demo policy
-  bob     allied officer: reads every label but DIFFUSION RESTREINTE – SPÉCIAL FRANCE
+  alice   French officer, administrator: reads every label outside missions released to NATO or FRA, and those of NORTHWIND 26
+  bob     allied officer: the same without SPÉCIAL FRANCE and NATIONAL, released to NATO or GBR
   chloe   reads NON PROTÉGÉ only
   dan     for the tests: holds no clearance
   erin    for the tests: holds a clearance that has ended

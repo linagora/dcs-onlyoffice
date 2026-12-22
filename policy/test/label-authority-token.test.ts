@@ -513,6 +513,17 @@ describe('The label authority keys in a PKCS#11 token', () => {
     }
   });
 
+  // A mistake in the setting is reported at start, even by a service that
+  // imports no mission profile yet, without the clearance directory.
+  it('does not start the policy service with trust anchors of policy authorities that hold no certificate', async () => {
+    const setting = Buffer.from('not a certificate').toString('base64');
+    await assert.rejects(startedService(KEY_LABELS, { POLICY_AUTHORITY_TRUST_ANCHORS: setting }), (error: unknown) => {
+      assert.equal(exitCodeOf(error), 1);
+      assert.match(stderrOf(error), /POLICY_AUTHORITY_TRUST_ANCHORS holds no certificate/);
+      return true;
+    });
+  });
+
   it('does not start the policy service without its client secret', async () => {
     await assert.rejects(startedService(KEY_LABELS, { POLICY_CLIENT_SECRET: '' }), (error: unknown) => {
       assert.equal(exitCodeOf(error), 1);

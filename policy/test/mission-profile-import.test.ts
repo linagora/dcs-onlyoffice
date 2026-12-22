@@ -55,8 +55,8 @@ describe('mission profile import', () => {
     participantRoot = await authority('Fictional Participant Root', 'P-384');
     lists = (await Promise.all([missionRoot, endorsingRoot].map((root) => revocationList(root, [], freshAround(NOW))))).join('');
     const bytes = await readFile(DEMO_FR_SPIF);
-    national = parseSpif(bytes.toString('utf8'), DEMO_FR_SPIF);
-    demoFr = { oid: national.oid, version: national.version ?? '', sha256: createHash('sha256').update(bytes).digest('hex') };
+    national = parseSpif(bytes, DEMO_FR_SPIF);
+    demoFr = { oid: national.oid, version: national.version, sha256: createHash('sha256').update(bytes).digest('hex') };
   });
 
   after(async () => {
@@ -309,7 +309,7 @@ describe('mission profile import', () => {
       );
     }
     assert.ok(fields.some((field) => field.path === 'Participants/Participant[xfr]/TrustAnchors/TrustAnchor' && field.value.startsWith('CN=Fictional Participant Root')));
-    assert.deepEqual(bob, { profiles: [], hidden: 1 });
+    assert.deepEqual(bob, { profiles: [], withoutProfile: [], hidden: 1 });
   });
 
   it('answers the portal only, with the administration secret', async () => {

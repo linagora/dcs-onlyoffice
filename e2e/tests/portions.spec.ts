@@ -11,6 +11,7 @@ import {
   labelBindingOf,
 } from './support/envelopes.ts';
 import { expect, test } from './support/fixtures.ts';
+import { chooseLabel, newPortionForm } from './support/labels.ts';
 import { canaryText, markedText, PORTION_MARKER } from './support/marker.ts';
 import { PLATFORM, platformBaseKey } from './support/opentdf.ts';
 import {
@@ -150,7 +151,7 @@ test('a portion inserted in the middle of a paragraph goes after it and leaves i
   }
 
   const panel = pluginPanel(page);
-  await panel.getByRole('radio', { name: SPECIAL_FRANCE, exact: true }).check();
+  await chooseLabel(newPortionForm(page), SPECIAL_FRANCE);
   await panel.getByRole('textbox', { name: 'Portion text' }).fill(markedText('Fictional protected text'));
   await panel.getByRole('button', { name: 'Insert protected portion' }).click();
   await expect(panel.getByTestId('portion-item')).toHaveCount(1);
@@ -470,7 +471,7 @@ test('the panel refuses a text longer than 20,000 characters', async ({ page }) 
   await openNewDocument(page, 'exercise-northwind.docx');
   const panel = pluginPanel(page);
   const insert = panel.getByRole('button', { name: 'Insert protected portion' });
-  await panel.getByRole('radio', { name: SPECIAL_FRANCE, exact: true }).check();
+  await chooseLabel(newPortionForm(page), SPECIAL_FRANCE);
   const textbox = panel.getByRole('textbox', { name: 'Portion text' });
 
   const text = (length: number): string => `${PORTION_MARKER} ${'x'.repeat(length - PORTION_MARKER.length - 1)}`;

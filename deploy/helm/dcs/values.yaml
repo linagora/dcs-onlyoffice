@@ -16,8 +16,8 @@ domain: ""
 # POLICY_CLIENT_SECRET, PKCS11_PIN, PKCS11_SO_PIN for SoftHSM's token and,
 # optionally, BINDING_SIGNING_CERTIFICATE, BINDING_AUTHORITY_KEY,
 # BINDING_TRUST_ANCHORS, BINDING_PREVIOUS_CERTIFICATES,
-# MISSION_AUTHORITY_TRUST_ANCHORS and ENDORSING_AUTHORITY_TRUST_ANCHORS
-# (docs/kubernetes.md). Never change OPENTDF_KAS_ROOT_KEY once the stack has
+# MISSION_AUTHORITY_TRUST_ANCHORS, ENDORSING_AUTHORITY_TRUST_ANCHORS and
+# POLICY_AUTHORITY_TRUST_ANCHORS (docs/kubernetes.md). Never change OPENTDF_KAS_ROOT_KEY once the stack has
 # started, nor OPENTDF_DB_PASSWORD, which PostgreSQL keeps from its first
 # start, nor the PINs, which the token keeps.
 existingSecret: ""
@@ -38,12 +38,19 @@ oidc:
   # whose access tokens are JWTs with the audience below and a groups claim.
   clientId: dcs-maquette
   # How the portal authenticates at the token endpoint: private_key_jwt, with
-  # an assertion that its key, in the token of portal.token, signs; or, for a
-  # provider that cannot do better, client_secret_basic, or
-  # client_secret_post for a provider that does not decode the client ID and
-  # secret that HTTP Basic carries form-encoded, with the Secret's
-  # OIDC_CLIENT_SECRET (docs/hosting.md).
+  # an assertion that its key, in the token of portal.token, signs; or, with
+  # the Secret's OIDC_CLIENT_SECRET, client_secret_jwt for a provider that
+  # cannot verify a signature, with an assertion that the secret, at least 32
+  # bytes long, authenticates; or, for a provider that cannot do better,
+  # client_secret_basic, or client_secret_post for a provider that does not
+  # decode the client ID and secret that HTTP Basic carries form-encoded
+  # (docs/hosting.md).
   tokenEndpointAuthMethod: private_key_jwt
+  # Whether the portal sends the parameters of its authorization requests in a
+  # JWS, the request parameter (RFC 9101), which the browser that carries them
+  # cannot change. It needs private_key_jwt or client_secret_jwt: the portal
+  # does not start with another method.
+  signedAuthorizationRequest: false
   scopes: openid profile email groups
   # The resource the portal asks tokens for (RFC 8707); empty: OpenTDF's
   # audience below.
@@ -128,7 +135,8 @@ policy:
   markingLanguage: fr
   # The rule for the document label: clear-parts, under which a policy
   # without a rollup indicator stops the policy service at its start, or
-  # high-water-mark, which needs none (docs/hosting.md).
+  # high-water-mark, which needs none, but under which a policy that names
+  # a national context stops it (docs/hosting.md).
   rollupRule: clear-parts
   portionLockLeaseSeconds: 300
   # A label mapping file inside the image, for instance
@@ -148,12 +156,14 @@ policy:
   statusMaxAgeHours: ""
   statusFetch: true
   # The revocation lists that give the status of the certificates of mission
-  # profiles' signers, base64-encoded PEM, one after the other: those of the
-  # anchors that MISSION_AUTHORITY_TRUST_ANCHORS and
-  # ENDORSING_AUTHORITY_TRUST_ANCHORS give in the Secret, and of the
+  # profiles' signers, and of the signers of the SPIFs they designate,
+  # base64-encoded PEM, one after the other: those of the anchors that
+  # MISSION_AUTHORITY_TRUST_ANCHORS, ENDORSING_AUTHORITY_TRUST_ANCHORS and
+  # POLICY_AUTHORITY_TRUST_ANCHORS give in the Secret, and of the
   # authorities below them. statusMaxAgeHours and statusFetch apply to them.
   # Without the anchors of both roles, the policy service imports no mission
-  # profile (ADR 0018).
+  # profile (ADR 0018); without those of the policy authorities, it refuses
+  # a profile that designates a signed SPIF (ADR 0021).
   missionRevocationLists: ""
   # The algorithm setting, as JSON, which narrows by use the algorithms of
   # ADatP-4778.2 Version 2's Tables 3 and 4 (docs/hosting.md); empty:

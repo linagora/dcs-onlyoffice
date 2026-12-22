@@ -13,6 +13,8 @@ import { buildPolicyServer } from '../src/server.ts';
 import { MemoryClearanceStore } from './clearance-store.ts';
 import { asClient, DEMO_ISSUER, type Person, policyServer, relayHeaders } from './client.ts';
 import { demoClearanceDirectory } from './demo-directory.ts';
+import { listableDemoSpifs } from './demo-policy.ts';
+import { offeredCodes } from './label-step.ts';
 
 const run = promisify(execFile);
 const DEMO_SPIFS = path.join(import.meta.dirname, '..', '..', 'deploy', 'spif');
@@ -27,7 +29,104 @@ const CHLOE = { id: 'chloe', name: 'Chloe Bernard', email: 'chloe.bernard@dcs.te
 const DAN = { id: 'dan', name: 'Dan Moreau', email: 'dan.moreau@dcs.test' };
 const ERIN = { id: 'erin', name: 'Erin Petit', email: 'erin.petit@dcs.test' };
 
-const EVERY_LABEL = ['DEMO-FR:1', 'DEMO-FR:2', 'DEMO-FR:2/1.1', 'DEMO-FR:2/2.1'];
+// The labels of the demo policy outside any mission's space, which hold no
+// Context value (ADR 0022), in the policy's order, without the nations its
+// version 3 added: NON PROTEGE, then DIFFUSION RESTREINTE alone, with SPECIAL
+// FRANCE, and released to each set of the nations of Releasable To, NATO
+// (2.1), FRA (2.2), GBR (2.3), DEU (2.4) and ITA (2.5), fewest first.
+const OUTSIDE_MISSIONS = [
+  'DEMO-FR:1',
+  'DEMO-FR:2',
+  'DEMO-FR:2/1.1',
+  'DEMO-FR:2/2.1',
+  'DEMO-FR:2/2.2',
+  'DEMO-FR:2/2.3',
+  'DEMO-FR:2/2.4',
+  'DEMO-FR:2/2.5',
+  'DEMO-FR:2/2.1+2',
+  'DEMO-FR:2/2.1+3',
+  'DEMO-FR:2/2.1+4',
+  'DEMO-FR:2/2.1+5',
+  'DEMO-FR:2/2.2+3',
+  'DEMO-FR:2/2.2+4',
+  'DEMO-FR:2/2.2+5',
+  'DEMO-FR:2/2.3+4',
+  'DEMO-FR:2/2.3+5',
+  'DEMO-FR:2/2.4+5',
+  'DEMO-FR:2/2.1+2+3',
+  'DEMO-FR:2/2.1+2+4',
+  'DEMO-FR:2/2.1+2+5',
+  'DEMO-FR:2/2.1+3+4',
+  'DEMO-FR:2/2.1+3+5',
+  'DEMO-FR:2/2.1+4+5',
+  'DEMO-FR:2/2.2+3+4',
+  'DEMO-FR:2/2.2+3+5',
+  'DEMO-FR:2/2.2+4+5',
+  'DEMO-FR:2/2.3+4+5',
+  'DEMO-FR:2/2.1+2+3+4',
+  'DEMO-FR:2/2.1+2+3+5',
+  'DEMO-FR:2/2.1+2+4+5',
+  'DEMO-FR:2/2.1+3+4+5',
+  'DEMO-FR:2/2.2+3+4+5',
+  'DEMO-FR:2/2.1+2+3+4+5',
+];
+
+// The labels of a list but those given.
+function without(codes: string[], left: string[]): string[] {
+  return codes.filter((code) => !left.includes(code));
+}
+
+// Those that Alice's clearance allows, which holds SPECIAL FRANCE, and NATO
+// and FRA among the nations: a label released only to others is left out.
+const ALICE_LABELS = without(OUTSIDE_MISSIONS, [
+  'DEMO-FR:2/2.3',
+  'DEMO-FR:2/2.4',
+  'DEMO-FR:2/2.5',
+  'DEMO-FR:2/2.3+4',
+  'DEMO-FR:2/2.3+5',
+  'DEMO-FR:2/2.4+5',
+  'DEMO-FR:2/2.3+4+5',
+]);
+
+// Those that Bob's clearance allows, which holds NATO and GBR among the
+// nations, without SPECIAL FRANCE.
+const BOB_LABELS = without(OUTSIDE_MISSIONS, [
+  'DEMO-FR:2/1.1',
+  'DEMO-FR:2/2.2',
+  'DEMO-FR:2/2.4',
+  'DEMO-FR:2/2.5',
+  'DEMO-FR:2/2.2+4',
+  'DEMO-FR:2/2.2+5',
+  'DEMO-FR:2/2.4+5',
+  'DEMO-FR:2/2.2+4+5',
+]);
+
+// Those that a clearance on DIFFUSION RESTREINTE allows that holds NATO
+// alone among the nations, without SPECIAL FRANCE.
+const NATO_LABELS = [
+  'DEMO-FR:1',
+  'DEMO-FR:2',
+  'DEMO-FR:2/2.1',
+  'DEMO-FR:2/2.1+2',
+  'DEMO-FR:2/2.1+3',
+  'DEMO-FR:2/2.1+4',
+  'DEMO-FR:2/2.1+5',
+  'DEMO-FR:2/2.1+2+3',
+  'DEMO-FR:2/2.1+2+4',
+  'DEMO-FR:2/2.1+2+5',
+  'DEMO-FR:2/2.1+3+4',
+  'DEMO-FR:2/2.1+3+5',
+  'DEMO-FR:2/2.1+4+5',
+  'DEMO-FR:2/2.1+2+3+4',
+  'DEMO-FR:2/2.1+2+3+5',
+  'DEMO-FR:2/2.1+2+4+5',
+  'DEMO-FR:2/2.1+3+4+5',
+  'DEMO-FR:2/2.1+2+3+4+5',
+];
+
+// And those of one that holds SPECIAL FRANCE too, which comes before any
+// release.
+const NATO_AND_SPECIAL_FRANCE_LABELS = ['DEMO-FR:1', 'DEMO-FR:2', 'DEMO-FR:2/1.1', ...without(NATO_LABELS, ['DEMO-FR:1', 'DEMO-FR:2'])];
 
 async function seedFolder(clearances: unknown[]): Promise<string> {
   const folder = await mkdtemp(path.join(tmpdir(), 'dcs-seed-'));
@@ -44,19 +143,10 @@ async function seededClearances(folder: string): Promise<Clearance[]> {
   return store.added.map(({ id: _, ...clearance }) => clearance);
 }
 
-// The codes of the labels a route answers a call with.
-async function labelCodes(server: FastifyInstance, url: string, headers: Record<string, string>): Promise<string[]> {
-  const response = await server.inject({ method: 'GET', url, headers });
-  assert.equal(response.statusCode, 200);
-  const labels: unknown = response.json();
-  assert.ok(Array.isArray(labels), 'expected a label list');
-  return labels.map((label: unknown) => (typeof label === 'object' && label !== null && 'code' in label ? String(label.code) : ''));
-}
-
 // The codes of the labels of the demo policy that the caller's clearance
-// allows.
+// allows, for a new portion.
 async function allowedCodes(server: FastifyInstance, headers: Record<string, string>): Promise<string[]> {
-  return labelCodes(server, '/policies/DEMO-FR/labels/allowed', headers);
+  return offeredCodes(server, 'DEMO-FR', { role: 'portion' }, headers);
 }
 
 // Names written in another case than the SPIF's.
@@ -78,8 +168,12 @@ describe('clearance directory seeding', () => {
     assert.deepEqual(
       clearances.map((clearance) => [clearance.email, clearance.classification, clearance.categories.map((held) => `${held.tagSet}/${held.name}`)]),
       [
-        ['alice.martin@dcs.test', 'DIFFUSION RESTREINTE', ['Special Handling/SPECIAL FRANCE', 'Releasable To/NATO']],
-        ['bob.walker@dcs.test', 'DIFFUSION RESTREINTE', ['Releasable To/NATO']],
+        [
+          'alice.martin@dcs.test',
+          'DIFFUSION RESTREINTE',
+          ['Special Handling/SPECIAL FRANCE', 'Context/NATIONAL', 'Context/NORTHWIND 26', 'Releasable To/NATO', 'Releasable To/FRA'],
+        ],
+        ['bob.walker@dcs.test', 'DIFFUSION RESTREINTE', ['Context/NORTHWIND 26', 'Releasable To/NATO', 'Releasable To/GBR']],
         ['chloe.bernard@dcs.test', 'NON PROTEGE', []],
         ['erin.petit@dcs.test', 'DIFFUSION RESTREINTE', ['Special Handling/SPECIAL FRANCE', 'Releasable To/NATO']],
       ],
@@ -165,7 +259,7 @@ describe('labels a clearance allows', () => {
   let server: FastifyInstance;
   before(async () => {
     server = await policyServer({
-      spifDirectory: DEMO_SPIFS,
+      spifDirectory: await listableDemoSpifs(),
       clearanceDirectory: await demoClearanceDirectory(),
       now: (): Date => new Date('2026-09-26T12:00:00Z'),
     });
@@ -174,19 +268,19 @@ describe('labels a clearance allows', () => {
     await server.close();
   });
 
-  it('offers every label to a clearance that allows them all', async () => {
-    assert.deepEqual(await allowedCodes(server, relayHeaders(ALICE)), EVERY_LABEL);
+  it('offers the labels outside any mission that a clearance allows', async () => {
+    assert.deepEqual(await allowedCodes(server, relayHeaders(ALICE)), ALICE_LABELS);
   });
 
   it('names the labels of nobody to a caller without the client secret', async () => {
     const { authorization: _, ...named } = relayHeaders(ALICE);
-    const response = await server.inject({ method: 'GET', url: '/policies/DEMO-FR/labels/allowed', headers: named });
+    const response = await server.inject({ method: 'POST', url: '/policies/DEMO-FR/labels/steps', headers: named, payload: { role: 'portion', current: null, choices: null } });
 
     assert.deepEqual([response.statusCode, response.json()], [401, { error: 'Only the components of the stack may call the policy service' }]);
   });
 
   it('leaves out the labels whose categories the clearance does not hold', async () => {
-    assert.deepEqual(await allowedCodes(server, relayHeaders(BOB)), ['DEMO-FR:1', 'DEMO-FR:2', 'DEMO-FR:2/2.1']);
+    assert.deepEqual(await allowedCodes(server, relayHeaders(BOB)), BOB_LABELS);
   });
 
   it('leaves out the classifications above the clearance', async () => {
@@ -216,7 +310,7 @@ describe('people of two identity issuers', () => {
       { ...SHARED, name: SOUTHERNER.name, issuer: SOUTH, subject: SOUTHERNER.id, classification: 'NON PROTEGE', categories: [] },
     ]);
     server = await policyServer({
-      spifDirectory: DEMO_SPIFS,
+      spifDirectory: await listableDemoSpifs(),
       clearanceDirectory: { store: new MemoryClearanceStore(), seedFolder: folder, issuer: DEMO_ISSUER },
       now: (): Date => new Date('2026-09-26T12:00:00Z'),
     });
@@ -226,7 +320,7 @@ describe('people of two identity issuers', () => {
   });
 
   it('keeps to each person the clearance their own issuer vouches for', async () => {
-    assert.deepEqual(await allowedCodes(server, relayHeaders(NORTHERNER, NORTH)), EVERY_LABEL);
+    assert.deepEqual(await allowedCodes(server, relayHeaders(NORTHERNER, NORTH)), NATO_AND_SPECIAL_FRANCE_LABELS);
     assert.deepEqual(await allowedCodes(server, relayHeaders(SOUTHERNER, SOUTH)), ['DEMO-FR:1']);
   });
 
@@ -243,7 +337,7 @@ describe('labels a caller may give a document or a portion', () => {
   let server: FastifyInstance;
   before(async () => {
     server = await policyServer({
-      spifDirectory: DEMO_SPIFS,
+      spifDirectory: await listableDemoSpifs(),
       clearanceDirectory: await demoClearanceDirectory(),
       now: (): Date => new Date('2026-09-26T12:00:00Z'),
     });
@@ -252,19 +346,18 @@ describe('labels a caller may give a document or a portion', () => {
     await server.close();
   });
 
-  // The codes of the labels a route offers the caller instead of `current`.
-  async function choices(route: 'base-choices' | 'portion-choices', current: string | null, person: Person, groups: string[]): Promise<string[]> {
-    const headers = { ...relayHeaders(person), 'x-user-groups': groups.map(encodeURIComponent).join(',') };
-    const query = current === null ? '' : `?current=${encodeURIComponent(current)}`;
-    return labelCodes(server, `/policies/DEMO-FR/labels/${route}${query}`, headers);
+  // The codes of the labels offered to the caller for that role instead of
+  // `current`.
+  async function choices(role: 'base' | 'portion', current: string | null, person: Person, groups: string[]): Promise<string[]> {
+    return offeredCodes(server, 'DEMO-FR', { role, current }, { ...relayHeaders(person), 'x-user-groups': groups.map(encodeURIComponent).join(',') });
   }
 
   async function baseChoices(current: string | null, person: Person, groups: string[] = []): Promise<string[]> {
-    return choices('base-choices', current, person, groups);
+    return choices('base', current, person, groups);
   }
 
   async function portionChoices(current: string, person: Person, groups: string[] = []): Promise<string[]> {
-    return choices('portion-choices', current, person, groups);
+    return choices('portion', current, person, groups);
   }
 
   async function lowering(from: string, to: string): Promise<{ statusCode: number; body: unknown }> {
@@ -287,36 +380,38 @@ describe('labels a caller may give a document or a portion', () => {
   }
 
   it('offers anyone the labels that do not lower the current one', async () => {
-    assert.deepEqual(await baseChoices('DEMO-FR:2', BOB, ['dcs-maquette']), ['DEMO-FR:2', 'DEMO-FR:2/1.1', 'DEMO-FR:2/2.1']);
+    // A release to nations does not lower a label released to none.
+    assert.deepEqual(await baseChoices('DEMO-FR:2', BOB, ['dcs-maquette']), without(OUTSIDE_MISSIONS, ['DEMO-FR:1']));
     assert.deepEqual(await baseChoices('DEMO-FR:2/1.1', BOB, ['dcs-maquette']), ['DEMO-FR:2/1.1']);
   });
 
-  it('offers every label to an administrator whose clearance allows the current one', async () => {
-    assert.deepEqual(await baseChoices('DEMO-FR:2/1.1', ALICE, ['dcs-maquette', 'dcs-maquette-admin']), EVERY_LABEL);
+  it('offers every label outside any mission to an administrator whose clearance allows the current one', async () => {
+    assert.deepEqual(await baseChoices('DEMO-FR:2/1.1', ALICE, ['dcs-maquette', 'dcs-maquette-admin']), OUTSIDE_MISSIONS);
     assert.deepEqual(await baseChoices('DEMO-FR:2/1.1', CHLOE, ['dcs-maquette-admin']), ['DEMO-FR:2/1.1']);
   });
 
-  it('offers every label to a document without a base label yet', async () => {
-    assert.deepEqual(await baseChoices(null, CHLOE), EVERY_LABEL);
+  it('offers every label outside any mission to a document without a base label yet', async () => {
+    assert.deepEqual(await baseChoices(null, CHLOE), OUTSIDE_MISSIONS);
   });
 
   // An author never writes what they could not read, so a portion is only
   // offered the labels the author's clearance allows.
   it('offers an author the labels their clearance allows that do not lower a portion label', async () => {
-    assert.deepEqual(await portionChoices('DEMO-FR:2', ALICE, ['dcs-maquette']), ['DEMO-FR:2', 'DEMO-FR:2/1.1', 'DEMO-FR:2/2.1']);
-    assert.deepEqual(await portionChoices('DEMO-FR:2', BOB, ['dcs-maquette']), ['DEMO-FR:2', 'DEMO-FR:2/2.1']);
+    assert.deepEqual(await portionChoices('DEMO-FR:2', ALICE, ['dcs-maquette']), without(ALICE_LABELS, ['DEMO-FR:1']));
+    assert.deepEqual(await portionChoices('DEMO-FR:2', BOB, ['dcs-maquette']), without(BOB_LABELS, ['DEMO-FR:1']));
     assert.deepEqual(await portionChoices('DEMO-FR:1', CHLOE, ['dcs-maquette']), ['DEMO-FR:1']);
   });
 
   it('offers lower portion labels to an administrator whose clearance allows the current one', async () => {
-    assert.deepEqual(await portionChoices('DEMO-FR:2/1.1', ALICE, ['dcs-maquette', 'dcs-maquette-admin']), EVERY_LABEL);
+    assert.deepEqual(await portionChoices('DEMO-FR:2/1.1', ALICE, ['dcs-maquette', 'dcs-maquette-admin']), ALICE_LABELS);
     assert.deepEqual(await portionChoices('DEMO-FR:2/1.1', BOB, ['dcs-maquette', 'dcs-maquette-admin']), []);
   });
 
   it('refuses portion choices without a valid current label', async () => {
-    const headers = relayHeaders(ALICE);
-    assert.equal((await server.inject({ method: 'GET', url: '/policies/DEMO-FR/labels/portion-choices', headers })).statusCode, 400);
-    assert.equal((await server.inject({ method: 'GET', url: '/policies/DEMO-FR/labels/portion-choices?current=DEMO-FR%3A9', headers })).statusCode, 422);
+    const offered = async (payload: Record<string, unknown>): Promise<number> =>
+      (await server.inject({ method: 'POST', url: '/policies/DEMO-FR/labels/offered', headers: relayHeaders(ALICE), payload })).statusCode;
+    assert.equal(await offered({ role: 'portion', current: 3, codes: ['DEMO-FR:1'] }), 400);
+    assert.equal(await offered({ role: 'portion', current: 'DEMO-FR:9', codes: ['DEMO-FR:1'] }), 422);
   });
 
   it("decides who opens a document from its base label and the caller's clearance", async () => {
@@ -354,7 +449,7 @@ describe('administrators of the group a deployment names', () => {
   let server: FastifyInstance;
   before(async () => {
     server = await policyServer({
-      spifDirectory: DEMO_SPIFS,
+      spifDirectory: await listableDemoSpifs(),
       clearanceDirectory: await demoClearanceDirectory(),
       administratorsGroup: 'platform-admins',
       now: (): Date => new Date('2026-09-26T12:00:00Z'),
@@ -364,15 +459,13 @@ describe('administrators of the group a deployment names', () => {
     await server.close();
   });
 
-  // The codes of the base labels offered to a person whose clearance allows
-  // every label, instead of `current`.
+  // The codes of the base labels offered to Alice instead of `current`.
   async function baseChoices(current: string, groups: string[]): Promise<string[]> {
-    const headers = { ...relayHeaders(ALICE), 'x-user-groups': groups.map(encodeURIComponent).join(',') };
-    return labelCodes(server, `/policies/DEMO-FR/labels/base-choices?current=${encodeURIComponent(current)}`, headers);
+    return offeredCodes(server, 'DEMO-FR', { role: 'base', current }, { ...relayHeaders(ALICE), 'x-user-groups': groups.map(encodeURIComponent).join(',') });
   }
 
   it('offers lower labels to the members of that group', async () => {
-    assert.deepEqual(await baseChoices('DEMO-FR:2/1.1', ['platform-users', 'platform-admins']), EVERY_LABEL);
+    assert.deepEqual(await baseChoices('DEMO-FR:2/1.1', ['platform-users', 'platform-admins']), OUTSIDE_MISSIONS);
   });
 
   it("no longer offers them to the members of the standalone IdP's group", async () => {
@@ -404,7 +497,7 @@ describe('pending clearances', () => {
       { ...period, issuer: NORTH, email: DAN.email, name: 'Dan of the North', nationality: 'FRA', policy: 'DEMO-FR', classification: 'NON PROTEGE', categories: [] },
     ]);
     const server = await policyServer({
-      spifDirectory: DEMO_SPIFS,
+      spifDirectory: await listableDemoSpifs(),
       clearanceDirectory: { store: new MemoryClearanceStore(), seedFolder: folder, issuer: DEMO_ISSUER },
       directoryAdministrationSecret: SECRET,
       now: (): Date => new Date('2026-09-26T12:00:00Z'),
@@ -446,7 +539,7 @@ describe('pending clearances', () => {
     assert.equal(statusCode, 200);
     assert.deepEqual(named(body, 'attached'), [[DEMO_ISSUER, DAN.email, DAN.id]]);
     assert.deepEqual(named(body, 'refused'), []);
-    assert.deepEqual(await allowedCodes(server, relayHeaders(DAN)), ['DEMO-FR:1', 'DEMO-FR:2', 'DEMO-FR:2/2.1']);
+    assert.deepEqual(await allowedCodes(server, relayHeaders(DAN)), NATO_LABELS);
     // Another issuer's namesake keeps waiting.
     assert.deepEqual(await allowedCodes(server, relayHeaders(DAN, NORTH)), []);
   });
@@ -554,7 +647,7 @@ describe('clearance directory administration', () => {
       nationality: 'GBR',
       policy: 'DEMO-FR',
       classification: 'DIFFUSION RESTREINTE',
-      categories: ['Releasable To:NATO'],
+      categories: ['Context:NORTHWIND 26', 'Releasable To:NATO', 'Releasable To:GBR'],
       validFrom: '2026-01-01T00:00:00.000Z',
       validUntil: '2036-01-01T00:00:00.000Z',
       source: 'seed',
@@ -584,7 +677,20 @@ describe('clearance directory administration', () => {
       ],
       categories: [
         { name: 'Special Handling:SPECIAL FRANCE', marking: 'SPECIAL FRANCE' },
+        { name: 'Context:NATIONAL', marking: 'NATIONAL' },
+        { name: 'Context:NORTHWIND 26', marking: 'NORTHWIND 26' },
+        { name: 'Context:SOUTHERN CROSS 27', marking: 'SOUTHERN CROSS 27' },
         { name: 'Releasable To:NATO', marking: 'RELEASABLE TO NATO' },
+        { name: 'Releasable To:FRA', marking: 'RELEASABLE TO FRA' },
+        { name: 'Releasable To:GBR', marking: 'RELEASABLE TO GBR' },
+        { name: 'Releasable To:DEU', marking: 'RELEASABLE TO DEU' },
+        { name: 'Releasable To:ITA', marking: 'RELEASABLE TO ITA' },
+        { name: 'Releasable To:ESP', marking: 'RELEASABLE TO ESP' },
+        { name: 'Releasable To:POL', marking: 'RELEASABLE TO POL' },
+        { name: 'Releasable To:NLD', marking: 'RELEASABLE TO NLD' },
+        { name: 'Releasable To:BEL', marking: 'RELEASABLE TO BEL' },
+        { name: 'Releasable To:CAN', marking: 'RELEASABLE TO CAN' },
+        { name: 'Releasable To:USA', marking: 'RELEASABLE TO USA' },
       ],
     });
   });
@@ -600,7 +706,20 @@ describe('clearance directory administration', () => {
       ],
       categories: [
         { name: 'Special Handling:SPECIAL FRANCE', marking: 'SPÉCIAL FRANCE' },
+        { name: 'Context:NATIONAL', marking: 'NATIONAL' },
+        { name: 'Context:NORTHWIND 26', marking: 'NORTHWIND 26' },
+        { name: 'Context:SOUTHERN CROSS 27', marking: 'SOUTHERN CROSS 27' },
         { name: 'Releasable To:NATO', marking: 'DIFFUSION OTAN' },
+        { name: 'Releasable To:FRA', marking: 'DIFFUSION FRA' },
+        { name: 'Releasable To:GBR', marking: 'DIFFUSION GBR' },
+        { name: 'Releasable To:DEU', marking: 'DIFFUSION DEU' },
+        { name: 'Releasable To:ITA', marking: 'DIFFUSION ITA' },
+        { name: 'Releasable To:ESP', marking: 'DIFFUSION ESP' },
+        { name: 'Releasable To:POL', marking: 'DIFFUSION POL' },
+        { name: 'Releasable To:NLD', marking: 'DIFFUSION NLD' },
+        { name: 'Releasable To:BEL', marking: 'DIFFUSION BEL' },
+        { name: 'Releasable To:CAN', marking: 'DIFFUSION CAN' },
+        { name: 'Releasable To:USA', marking: 'DIFFUSION USA' },
       ],
     });
   });
@@ -622,7 +741,7 @@ describe('clearance directory administration', () => {
       before: {
         ...bob,
         classification: 'DIFFUSION RESTREINTE',
-        categories: ['Releasable To:NATO'],
+        categories: ['Context:NORTHWIND 26', 'Releasable To:NATO', 'Releasable To:GBR'],
         validFrom: '2026-01-01T00:00:00.000Z',
         validUntil: '2036-01-01T00:00:00.000Z',
         source: 'seed',

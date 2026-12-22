@@ -2,35 +2,35 @@ import type { JSX, RefObject } from 'preact';
 import { useEffect, useRef, useState } from 'preact/hooks';
 import type { SelectedContent, SelectionReading, SelectionRefusal } from './commands.ts';
 import { GUARDED_TEXT } from './copy-guard.ts';
+import { type LabelSteps, useLabelSteps } from './label-steps.ts';
+import { LabelChoice } from './LabelChoice.tsx';
+import { LabelMarking } from './LabelMarking.tsx';
 import { logProblem } from './log.ts';
 import { messages } from './messages.ts';
-import type { LabelView } from './policy.ts';
+import type { LabelQuestion, LabelStep, LabelView } from './policy.ts';
 import { exceedsPortionTextLimit, PORTION_TEXT_LIMIT, textOfSelection, type WriteResult } from './portions.ts';
 
 // A new portion, which the editor's menus may have asked for, typed in the
 // form or, where the panel protects selected content, taken from it; or a
-// change of a portion, starting from its label and text.
+// change of a portion, starting from its text.
 export type PortionFormPurpose =
   | { kind: 'insertion'; requested: boolean; hint: string; protection: ProtectionOffer }
-  | { kind: 'change'; labelCode: string; text: string; onCancel: () => void };
+  | { kind: 'change'; text: string; onCancel: () => void };
 
 export interface PortionFormProps {
-  labels: LabelView[];
-  // The labels the person may not read, which the form does not offer.
-  unreadable: ReadonlySet<string>;
+  // The choice of the portion's label.
+  steps: LabelSteps;
   purpose: PortionFormPurpose;
   onSubmit: (label: LabelView, text: string) => Promise<WriteResult>;
 }
 
 // Protected text is typed here, never in the document body: text typed in the
 // body has already reached the co-editing server in clear.
-export function PortionForm({ labels: allLabels, unreadable, purpose, onSubmit }: PortionFormProps): JSX.Element {
-  const [code, setCode] = useState<string | null>(purpose.kind === 'change' ? purpose.labelCode : null);
+export function PortionForm({ steps, purpose, onSubmit }: PortionFormProps): JSX.Element {
   const [text, setText] = useState(purpose.kind === 'change' ? purpose.text : '');
   const [busy, setBusy] = useState(false);
   const [failure, setFailure] = useState<string | null>(null);
-  const labels = allLabels.filter((label) => !unreadable.has(label.code));
-  const selected = labels.find((label) => label.code === code) ?? null;
+  const { label, withdrawals } = steps;
   const tooLong = exceedsPortionTextLimit(text);
   const textArea = useRef<HTMLTextAreaElement>(null);
   const focused = purpose.kind === 'change' || purpose.requested;
@@ -38,14 +38,11 @@ export function PortionForm({ labels: allLabels, unreadable, purpose, onSubmit }
   // What was typed at a label the person may no longer read is erased, and
   // the form says why.
   useEffect(() => {
-    if (code !== null && unreadable.has(code)) {
-      setCode(null);
-      if (text !== '') {
-        setText('');
-        setFailure(messages.typedTextErased);
-      }
+    if (withdrawals > 0 && text !== '') {
+      setText('');
+      setFailure(messages.typedTextErased);
     }
-  }, [code, unreadable, text]);
+  }, [withdrawals]);
 
   useEffect(() => {
     if (focused) {
@@ -56,12 +53,12 @@ export function PortionForm({ labels: allLabels, unreadable, purpose, onSubmit }
 
   const submit = async (event: Event): Promise<boolean> => {
     event.preventDefault();
-    if (selected === null || text.trim() === '' || tooLong) {
+    if (label === null || text.trim() === '' || tooLong) {
       return false;
     }
     setBusy(true);
     setFailure(null);
-    const result = await onSubmit(selected, text).catch((error: unknown): WriteResult => {
+    const result = await onSubmit(label, text).catch((error: unknown): WriteResult => {
       logProblem(purpose.kind === 'change' ? 'Changing a portion' : 'Inserting a portion', error);
       return { status: 'not-written' };
     });
@@ -81,24 +78,7 @@ export function PortionForm({ labels: allLabels, unreadable, purpose, onSubmit }
             {purpose.hint}
           </p>
         )}
-        <fieldset>
-          <legend>{messages.labelLegend}</legend>
-          {labels.map((label) => (
-            <label key={label.code} class="label-option">
-              <input
-                type="radio"
-                name="label"
-                value={label.code}
-                checked={code === label.code}
-                onChange={() => {
-                  setCode(label.code);
-                }}
-              />
-              <span class="label-swatch" style={{ backgroundColor: label.marking.color ?? 'transparent' }} />
-              <span data-testid="label-marking">{label.marking.text}</span>
-            </label>
-          ))}
-        </fieldset>
+        <LabelChoice title={messages.labelLegend} steps={steps} />
         <label class="field">
           <span>{messages.portionText}</span>
           <textarea
@@ -117,7 +97,7 @@ export function PortionForm({ labels: allLabels, unreadable, purpose, onSubmit }
           </p>
         )}
         <div class="form-actions">
-          <button type="submit" disabled={busy || selected === null || text.trim() === '' || tooLong}>
+          <button type="submit" disabled={busy || label === null || text.trim() === '' || tooLong}>
             {purpose.kind === 'change' ? messages.saveChangeButton : messages.insertButton}
           </button>
           {purpose.kind === 'change' && (
@@ -132,9 +112,23 @@ export function PortionForm({ labels: allLabels, unreadable, purpose, onSubmit }
           </p>
         )}
       </form>
-      {purpose.kind === 'insertion' && <SelectionProtection label={selected} labels={labels} {...purpose.protection} />}
+      {purpose.kind === 'insertion' && <SelectionProtection label={label} {...purpose.protection} />}
     </>
   );
+}
+
+export interface PortionChangeFormProps {
+  question: LabelQuestion;
+  firstStep: LabelStep;
+  text: string;
+  onSubmit: PortionFormProps['onSubmit'];
+  onCancel: () => void;
+}
+
+// The change of a portion, which starts from its label and its text.
+export function PortionChangeForm({ question, firstStep, text, onSubmit, onCancel }: PortionChangeFormProps): JSX.Element {
+  const steps = useLabelSteps(question, firstStep);
+  return <PortionForm steps={steps} purpose={{ kind: 'change', text, onCancel }} onSubmit={onSubmit} />;
 }
 
 export interface PortionDeletionFormProps {
@@ -187,20 +181,20 @@ export function PortionDeletionForm({ onConfirm, onCancel }: PortionDeletionForm
 
 // What the panel offers to protect selected content: how it reads the
 // selection and protects it, how many times the editor's context menu or the
-// warning of a copy in clear asked for it, and the label the latest request
-// fixes for it, null when it leaves the choice to the author.
+// warning of a copy in clear asked for it, the label the latest request fixes
+// for it, null when it leaves the choice to the author, and the labels that a
+// request may fix, those of the copies that the person may give.
 export interface ProtectionOffer {
   requests: number;
   requestedLabelCode: string | null;
+  givableLabels: readonly LabelView[];
   onRead: () => Promise<SelectionReading | null>;
   onProtect: (label: LabelView, content: SelectedContent) => Promise<WriteResult>;
 }
 
 interface SelectionProtectionProps extends ProtectionOffer {
-  // The label picked in the form above, null until the author picks one.
+  // The label chosen in the form above, null until its choices form one.
   label: LabelView | null;
-  // The labels the person may give, among which a request fixes one.
-  labels: readonly LabelView[];
 }
 
 // Content already in the document becomes a portion once its author has seen
@@ -211,7 +205,7 @@ interface SelectionProtectionProps extends ProtectionOffer {
 // is the one picked in the form above, except for a protection that the
 // warning of a copy started, which is made under the label of the portion
 // copied, with no other to choose.
-function SelectionProtection({ label, labels, requests, requestedLabelCode, onRead, onProtect }: SelectionProtectionProps): JSX.Element {
+function SelectionProtection({ label, requests, requestedLabelCode, givableLabels, onRead, onProtect }: SelectionProtectionProps): JSX.Element {
   const [content, setContent] = useState<SelectedContent | null>(null);
   const [busy, setBusy] = useState(false);
   const [failure, setFailure] = useState<string | null>(null);
@@ -220,7 +214,7 @@ function SelectionProtection({ label, labels, requests, requestedLabelCode, onRe
   // not the form's: the author's pick for a portion they type, or for a
   // protection they start later, is not what a warning chose for a copy.
   const [fixedCode, setFixedCode] = useState<string | null>(null);
-  const protectionLabel = fixedCode === null ? label : (labels.find((candidate) => candidate.code === fixedCode) ?? null);
+  const protectionLabel = fixedCode === null ? label : (givableLabels.find((candidate) => candidate.code === fixedCode) ?? null);
   // Requests made before the form showed are not the author's latest wish.
   const handledRequests = useRef(requests);
   const confirmation = useShownForm<HTMLFormElement>(content);
@@ -310,8 +304,7 @@ function SelectionProtection({ label, labels, requests, requestedLabelCode, onRe
           <p>{fixedCode === null ? messages.protectionQuestion : messages.protectionQuestionAtLabel}</p>
           {protectionLabel !== null && (
             <p class="portion-marking" data-testid="protection-label">
-              <span class="label-swatch" style={{ backgroundColor: protectionLabel.marking.color ?? 'transparent' }} />
-              <span data-testid="protection-label-marking">{protectionLabel.marking.text}</span>
+              <LabelMarking marking={protectionLabel.marking} testId="protection-label-marking" />
             </p>
           )}
           <p class="warning" data-testid="protection-warning">

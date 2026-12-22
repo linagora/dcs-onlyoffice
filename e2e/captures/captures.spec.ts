@@ -2,9 +2,10 @@ import { DEMO_ACCOUNTS, signedInPage } from '../tests/support/accounts.ts';
 import { dismissEditorTip, moveCursorToStart, openDocument, openNewDocument } from '../tests/support/documents.ts';
 import { pageMarkingTexts } from '../tests/support/docx.ts';
 import { expect, test } from '../tests/support/fixtures.ts';
+import { setBaseLabel } from '../tests/support/labels.ts';
 import { bubble, pluginPanel } from '../tests/support/plugin.ts';
 import { unmarkedText } from '../tests/support/marker.ts';
-import { forceSavedDocx, insertPortion } from '../tests/support/portions.ts';
+import { forceSavedDocx, insertPortion, scrollToPortions } from '../tests/support/portions.ts';
 import { capture, captureTopOfPage, screenshotPath } from './screenshots.ts';
 
 /*
@@ -30,19 +31,19 @@ const DOCUMENT_MARKING = `${RELEASABLE_TO_NATO} – CONTIENT DES PORTIONS PLUS R
 const SCREENSHOTS = new URL('../../docs/screenshots/', import.meta.url);
 
 // alice, whom the fixture signs in, is cleared for every label of the demo
-// policy and administers the clearance directory.
+// policy that the screenshots show, and administers the clearance directory.
 test('screenshots of the README', async ({ page, browser }) => {
   // A document for French eyes only, which bob's list shows without its name.
   const frenchOnly = await openNewDocument(page, TEMPLATE);
   await dismissEditorTip(page, 15_000);
-  await pluginPanel(page).getByLabel('Base label').selectOption({ label: SPECIAL_FRANCE });
+  await setBaseLabel(page, SPECIAL_FRANCE);
   await forceSavedDocx(page, frenchOnly, (saved) => pageMarkingTexts(saved).every((text) => text === SPECIAL_FRANCE));
 
   // The demo document: releasable to NATO, with a portion released to NATO
   // and a portion for French eyes only.
   const documentId = await openNewDocument(page, TEMPLATE);
   const panel = pluginPanel(page);
-  await panel.getByLabel('Base label').selectOption({ label: RELEASABLE_TO_NATO });
+  await setBaseLabel(page, RELEASABLE_TO_NATO);
   await expect(panel.getByTestId('document-label-marking')).toHaveText(RELEASABLE_TO_NATO);
   const allied = unmarkedText('Fictional allied paragraph: liaison officers join the control cell on day 1.');
   const frenchEyesOnly = unmarkedText('Fictional French-eyes-only paragraph: the national reserve stays at the rear base.');
@@ -54,7 +55,7 @@ test('screenshots of the README', async ({ page, browser }) => {
   // The editor and its panel, then the top of the first page.
   await moveCursorToStart(page);
   await expect(panel.getByTestId('portion-text')).toHaveCount(2);
-  await panel.getByTestId('portion-item').last().scrollIntoViewIfNeeded();
+  await scrollToPortions(page);
   await capture(page, screenshotPath(SCREENSHOTS, 'editor'));
   await captureTopOfPage(page, screenshotPath(SCREENSHOTS, 'page-marking'));
 
@@ -71,7 +72,7 @@ test('screenshots of the README', async ({ page, browser }) => {
   const bobPanel = pluginPanel(bob);
   await expect(bobPanel.getByTestId('portion-text')).toHaveText([allied]);
   await expect(bobPanel.getByTestId('portion-notice')).toHaveText(['Access denied']);
-  await bobPanel.getByTestId('portion-item').last().scrollIntoViewIfNeeded();
+  await scrollToPortions(bob);
   await capture(bob, screenshotPath(SCREENSHOTS, 'access-denied'));
 
   // alice changes the portion released to NATO under its lock, which bob's

@@ -1,0 +1,44 @@
+/* The choice of a label step by step, in the panel and in the portal's upload
+   form, whose pages style the elements it shares with the rest of them:
+   fieldsets, legends, captions, hints and markings. */
+
+.label-choice .label-option {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 2px 0;
+  cursor: pointer;
+}
+
+.label-choice .label-option.refused {
+  color: var(--text-secondary, #6b6b6b);
+  cursor: not-allowed;
+}
+
+/* A choice within the choice of a label: its classification, then each tag set. */
+.label-choice .field > span,
+.label-choice .tag-set legend,
+.label-choice .caption {
+  font-weight: 400;
+}
+
+/* A legend's own margin does not part its group from what comes before. */
+.label-choice .tag-set {
+  margin-top: 8px;
+}
+
+/* A tag set of many values: a field to search them, above a box that scrolls. */
+.label-choice .value-search {
+  box-sizing: border-box;
+  width: 100%;
+  margin: 0 0 4px;
+  font: inherit;
+}
+
+.label-choice .value-list {
+  max-height: 14em;
+  overflow-y: auto;
+  margin: 0 0 6px;
+  padding: 2px 6px;
+  border: 1px solid var(--border-divider, #dfdfdf);
+}

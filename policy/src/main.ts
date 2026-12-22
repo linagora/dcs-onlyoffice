@@ -2,6 +2,7 @@ import { certificatesInToken, tokenSigner } from '@dcs/pkcs11';
 import { PostgresClearanceStore } from './directory/store.ts';
 import { labelAuthorityKeys } from './label-authority-token.ts';
 import { PostgresMissionProfileStore } from './mission-profile/store.ts';
+import { expectedPemBlocks } from './pem.ts';
 import { isRollupRule, ROLLUP_RULES } from './rollup.ts';
 import { buildPolicyServer, type PolicyServerOptions } from './server.ts';
 
@@ -98,13 +99,19 @@ const statusMaxAgeMs = statusMaxAgeHours === '' ? null : Number(statusMaxAgeHour
 // lists given, base64-encoded PEM as those of bindings; certificate status
 // follows the same two settings as bindings (ADR 0018). Without either set of
 // anchors, or without the clearance directory, the service imports none.
+// The trust anchors of the policy authorities verify the signatures of the
+// SPIFs that profiles designate; without them, a profile that designates a
+// signed SPIF is refused (ADR 0021).
 const missionAuthorityAnchors = decodedPem(process.env.MISSION_AUTHORITY_TRUST_ANCHORS ?? '');
 const endorsingAuthorityAnchors = decodedPem(process.env.ENDORSING_AUTHORITY_TRUST_ANCHORS ?? '');
+const policyAuthorityAnchors = decodedPem(process.env.POLICY_AUTHORITY_TRUST_ANCHORS ?? '');
+expectedPemBlocks(policyAuthorityAnchors, 'CERTIFICATE', 'POLICY_AUTHORITY_TRUST_ANCHORS holds no certificate: it must be base64-encoded PEM, or empty');
 if (directoryDatabase !== null && missionAuthorityAnchors !== '' && endorsingAuthorityAnchors !== '') {
   options.missionProfiles = {
     store: new PostgresMissionProfileStore(directoryDatabase),
     missionAuthorityAnchors,
     endorsingAuthorityAnchors,
+    policyAuthorityAnchors,
     revocationLists: decodedPem(process.env.MISSION_REVOCATION_LISTS ?? ''),
     statusMaxAgeMs,
     fetchStatuses: statusFetch === 'true',

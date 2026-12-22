@@ -10,8 +10,9 @@
 # module the values name, and gives the service no private key; the portal's
 # manifest readies the portal's token alike, unless it uses a shared secret.
 # The policy service reads the SPIFs and policy settings that the values give,
-# else the image's. The policy service, the portal and the provisioning job
-# hold the secret of the service's clients. The network policies let the
+# else the image's, and the trust anchors of mission profiles and of policy
+# authorities from the Secret when it holds them. The policy service, the
+# portal and the provisioning job hold the secret of the service's clients. The network policies let the
 # policy service reach the sources of certificate status, unless the values
 # forbid fetching it.
 #
@@ -107,8 +108,8 @@ starts() {
   fi
 }
 
-# sets <variable> <value>: the Document Server's environment sets the variable
-# to the value, as the manifest writes it.
+# sets <variable> <value>: the manifest's environment sets the variable to the
+# value, as the manifest writes it.
 sets() {
   local value
   value=$(grep -A 1 -- "- name: $1\$" <<< "$manifest" | sed -n 's/^ *value: \(.*\)$/\1/p' || true)
@@ -226,9 +227,18 @@ holds "claimName: portal-token" \
   "key: PORTAL_PKCS11_PIN" \
   "key: PORTAL_PKCS11_SO_PIN" \
   "fsGroup: 1000"
-render_template "the portal with a shared secret" portal.yaml oidc.tokenEndpointAuthMethod=client_secret_basic
-holds 'value: "client_secret_basic"' "key: OIDC_CLIENT_SECRET"
-lacks portal-token provision-portal-token PORTAL_PKCS11
+for method in client_secret_jwt client_secret_basic; do
+  render_template "the portal with a shared secret" portal.yaml "oidc.tokenEndpointAuthMethod=$method"
+  sets OIDC_TOKEN_ENDPOINT_AUTH_METHOD "\"$method\""
+  holds "key: OIDC_CLIENT_SECRET"
+  lacks portal-token provision-portal-token PORTAL_PKCS11
+done
+
+# The portal signs its authorization requests only when the values ask for it.
+render_template "the portal" portal.yaml
+sets OIDC_SIGNED_AUTHORIZATION_REQUEST '"false"'
+render_template "the portal" portal.yaml oidc.signedAuthorizationRequest=true
+sets OIDC_SIGNED_AUTHORIZATION_REQUEST '"true"'
 
 # The policy service fetches certificate status from the sources the PKI
 # publishes, anywhere unless the values narrow them, and not at all when the
@@ -252,6 +262,19 @@ holds "name: policy-spifs" "national.spif.json: settings" "mountPath: /spif" 'va
 render_policy
 holds 'value: /repo/deploy/spif'
 lacks "mountPath: /spif" "policy-spifs"
+
+# The policy service reads the trust anchors of each role of mission
+# profiles, and those of the policy authorities, from the Secret when it
+# holds them: without the latter, it refuses a profile that designates a
+# signed SPIF (ADR 0018, ADR 0021).
+render_policy
+for anchors in MISSION_AUTHORITY_TRUST_ANCHORS ENDORSING_AUTHORITY_TRUST_ANCHORS POLICY_AUTHORITY_TRUST_ANCHORS; do
+  read_from_secret=$(grep -A 1 -F -- "key: $anchors" <<< "$manifest" || true)
+  if ! grep -qF "optional: true" <<< "$read_from_secret"; then
+    echo "$label does not read $anchors from the Secret as an optional key" >&2
+    exit 1
+  fi
+done
 
 # A hardware token's module, which the image holds: no volume, no init
 # container, no security officer's PIN.

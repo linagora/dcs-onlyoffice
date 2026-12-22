@@ -1,37 +1,55 @@
 import { DEMO_ACCOUNTS, type DemoAccount } from './support/accounts.ts';
+import { RELEASABLE_TO as NATIONS } from './support/demo-labels.ts';
 import { openDocument } from './support/documents.ts';
 import { expect, test } from './support/fixtures.ts';
-import { pluginPanel } from './support/plugin.ts';
+import { baseLabelButton, baseLabelForm, chooseLabel, newPortionForm, offeredCategories, offeredClassifications } from './support/labels.ts';
 
-const EVERY_MARKING = [
-  'NON PROTÉGÉ',
-  'DIFFUSION RESTREINTE',
-  'DIFFUSION RESTREINTE – SPÉCIAL FRANCE',
-  'DIFFUSION RESTREINTE – DIFFUSION OTAN',
+const NON_PROTEGE = 'NON PROTÉGÉ';
+const DIFFUSION_RESTREINTE = 'DIFFUSION RESTREINTE';
+const SPECIAL_FRANCE = 'DIFFUSION RESTREINTE – SPÉCIAL FRANCE';
+
+// What the panel offers each person for a new portion, up to their highest
+// classification: an author never writes what they could not read. A nation
+// that their clearance does not hold still goes beside one it holds. The demo
+// document lies outside any mission's space: no value of the Context tag set
+// is offered there.
+const OFFERED: [DemoAccount, { classifications: string[]; highest: string; categories: string[]; readsSpecialFrance: boolean }][] = [
+  [
+    DEMO_ACCOUNTS.alice,
+    { classifications: [NON_PROTEGE, DIFFUSION_RESTREINTE], highest: DIFFUSION_RESTREINTE, categories: ['SPÉCIAL FRANCE', ...NATIONS], readsSpecialFrance: true },
+  ],
+  [DEMO_ACCOUNTS.bob, { classifications: [NON_PROTEGE, DIFFUSION_RESTREINTE], highest: DIFFUSION_RESTREINTE, categories: NATIONS, readsSpecialFrance: false }],
+  [DEMO_ACCOUNTS.chloe, { classifications: [NON_PROTEGE], highest: NON_PROTEGE, categories: [], readsSpecialFrance: false }],
 ];
-
-test('the labelling panel offers alice, cleared for every label, every label of the demo SPIF', async ({ page }) => {
-  await openDocument(page, 'exercise-northwind');
-
-  await expect(pluginPanel(page).getByTestId('label-marking')).toHaveText(EVERY_MARKING);
-});
-
-// An author never writes what they could not read; the base label describes
-// the document's unprotected content, so it keeps every choice.
-const OFFERED: [DemoAccount, string[]][] = [
-  [DEMO_ACCOUNTS.bob, ['NON PROTÉGÉ', 'DIFFUSION RESTREINTE', 'DIFFUSION RESTREINTE – DIFFUSION OTAN']],
-  [DEMO_ACCOUNTS.chloe, ['NON PROTÉGÉ']],
-];
-for (const [account, markings] of OFFERED) {
+for (const [account, { classifications, highest, categories, readsSpecialFrance }] of OFFERED) {
   test.describe(`signed in as ${account.login}`, () => {
     test.use({ account });
 
-    test('new portions offer only the labels the clearance allows, and the base label every label', async ({ page }) => {
+    test('a new portion only takes the values that the clearance allows', async ({ page }) => {
       await openDocument(page, 'exercise-northwind');
 
-      const panel = pluginPanel(page);
-      await expect(panel.getByTestId('label-marking')).toHaveText(markings);
-      await expect(panel.getByLabel('Base label').locator('option')).toHaveText(EVERY_MARKING);
+      const form = newPortionForm(page);
+      await expect(form.getByTestId('resulting-label')).toHaveText('No label yet');
+      expect(await offeredClassifications(form)).toEqual(['Choose a classification', ...classifications]);
+      await chooseLabel(form, highest);
+      expect(await offeredCategories(form)).toEqual(categories);
+    });
+
+    // The base label describes the document's unprotected content, so it keeps
+    // every value: the form warns when the label closes the document to its
+    // author.
+    test('the base label takes any value outside the missions, with a warning when the clearance does not allow the label', async ({ page }) => {
+      await openDocument(page, 'exercise-northwind');
+
+      await baseLabelButton(page).click();
+      const form = baseLabelForm(page);
+      await expect(form.getByTestId('resulting-label')).toHaveText(NON_PROTEGE);
+      expect(await offeredClassifications(form)).toEqual([NON_PROTEGE, DIFFUSION_RESTREINTE]);
+      await chooseLabel(form, SPECIAL_FRANCE);
+      expect(await offeredCategories(form)).toEqual(['SPÉCIAL FRANCE', ...NATIONS]);
+      await expect(form.getByTestId('base-label-closes-document')).toHaveText(
+        readsSpecialFrance ? [] : ['Your clearance does not allow this label: once it is saved, you will not be able to open the document again.'],
+      );
     });
   });
 }

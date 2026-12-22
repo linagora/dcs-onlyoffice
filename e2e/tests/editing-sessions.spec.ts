@@ -12,7 +12,7 @@ import {
 } from './support/documents.ts';
 import { expect, test } from './support/fixtures.ts';
 import { journalRow } from './support/journal.ts';
-import { pluginPanel } from './support/plugin.ts';
+import { setBaseLabel } from './support/labels.ts';
 import { storedDocx } from './support/portions.ts';
 
 const SPECIAL_FRANCE = 'DIFFUSION RESTREINTE – SPÉCIAL FRANCE';
@@ -39,7 +39,7 @@ for (const { kind, template } of [
     await openDocument(bob, documentId);
     const bobConfig = await editorPageConfig(bob);
 
-    await pluginPanel(page).getByLabel('Base label').selectOption({ label: SPECIAL_FRANCE });
+    await setBaseLabel(page, SPECIAL_FRANCE);
 
     await expect(disconnection(bob)).toBeVisible();
     await expect(disconnection(page)).toBeVisible();
@@ -131,7 +131,7 @@ for (const { change, terms } of REVOCATIONS) {
     browser,
   }) => {
     const documentId = await openNewDocument(page, 'exercise-northwind.docx');
-    await pluginPanel(page).getByLabel('Base label').selectOption({ label: RELEASABLE_TO_NATO });
+    await setBaseLabel(page, RELEASABLE_TO_NATO);
     // The panel has the portal save the document at once; the portal decides
     // from the stored base label.
     await expect.poll(async () => (await storedDocx(page, documentId)).baseLabel, { intervals: [1_000] }).toBe(RELEASABLE_TO_NATO_CODE);

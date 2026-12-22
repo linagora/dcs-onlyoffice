@@ -2,6 +2,7 @@ import type { Locator, Page } from '@playwright/test';
 import { DEMO_ACCOUNTS, signedInPage } from './support/accounts.ts';
 import { openDocument, openNewDocument } from './support/documents.ts';
 import { expect, test } from './support/fixtures.ts';
+import { baseLabelButton, baseLabelForm, chooseLabel, newPortionForm, setBaseLabel } from './support/labels.ts';
 import { markedText } from './support/marker.ts';
 import { holdPanelCommands, pluginFrame, pluginPanel } from './support/plugin.ts';
 import { forceSavedXlsx } from './support/portions.ts';
@@ -90,7 +91,7 @@ test("the page marking one author's panel writes reaches a co-author's workbook"
     await openDocument(bob, documentId);
     await holdPanelCommands(await pluginFrame(bob));
 
-    await pluginPanel(page).getByLabel('Base label').selectOption({ label: DIFFUSION_RESTREINTE });
+    await setBaseLabel(page, DIFFUSION_RESTREINTE);
 
     await expect
       .poll(() => editorHeadersAndFooters(bob))
@@ -143,7 +144,7 @@ test("in co-editing, an author's undo brings back a portion's earlier text, and 
     }
 
     await portionItem(page, raisedId).getByRole('button', { name: 'Change', exact: true }).click();
-    await portionItem(page, raisedId).getByRole('radio', { name: SPECIAL_FRANCE, exact: true }).check();
+    await chooseLabel(portionItem(page, raisedId), SPECIAL_FRANCE);
     await portionItem(page, raisedId).getByRole('button', { name: 'Save the change' }).click();
     await expect(portionItem(bob, raisedId).getByTestId('portion-notice')).toHaveText('Access denied');
     await undoInWorkbook(page);
@@ -203,14 +204,18 @@ test('while its author types in a cell, the panel writes nothing into the workbo
     const panel = pluginPanel(page);
     await startTypingInCell(page, 'B20', 'Fictional note');
 
-    await panel.getByRole('radio', { name: DIFFUSION_RESTREINTE, exact: true }).check();
+    await chooseLabel(newPortionForm(page), DIFFUSION_RESTREINTE);
     await panel.getByRole('textbox', { name: 'Portion text' }).fill(markedText('Fictional count never inserted'));
     await panel.getByRole('button', { name: 'Insert protected portion' }).click();
     await expect(panel.getByTestId('insertion-failure')).toHaveText(CELL_BEING_EDITED);
 
-    await panel.getByLabel('Base label').selectOption({ label: RELEASABLE_TO_NATO });
-    await expect(panel.getByTestId('base-label-failure')).toHaveText(CELL_BEING_EDITED);
-    await expect(panel.getByLabel('Base label')).toHaveValue(DIFFUSION_RESTREINTE_CODE);
+    const baseForm = baseLabelForm(page);
+    await baseLabelButton(page).click();
+    await chooseLabel(baseForm, RELEASABLE_TO_NATO);
+    await baseForm.getByRole('button', { name: 'Save the base label' }).click();
+    await expect(baseForm.getByTestId('base-label-failure')).toHaveText(CELL_BEING_EDITED);
+    await expect(panel.getByTestId('base-label-marking')).toHaveText(DIFFUSION_RESTREINTE);
+    await baseForm.getByRole('button', { name: 'Cancel' }).click();
 
     const item = panel.getByTestId('portion-item');
     await item.getByRole('button', { name: 'Delete', exact: true }).click();

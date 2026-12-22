@@ -3,8 +3,9 @@ import { browserFetch, openNewDocument } from './support/documents.ts';
 import { BINDING_NAMESPACE } from './support/docx.ts';
 import { expect, test } from './support/fixtures.ts';
 import { stringField } from './support/json.ts';
+import { setBaseLabel } from './support/labels.ts';
 import { markedText } from './support/marker.ts';
-import { pluginFrame, pluginPanel, replaceCustomXmlParts } from './support/plugin.ts';
+import { pluginFrame, replaceCustomXmlParts } from './support/plugin.ts';
 import { forceSavedDocx, insertPortion, storedFile } from './support/portions.ts';
 import { certificateBody, demoAuthorityCertificate, verifyBindingSignature } from './support/signature.ts';
 
@@ -14,7 +15,7 @@ const SPECIAL_FRANCE = 'DIFFUSION RESTREINTE – SPÉCIAL FRANCE';
 
 test('each save signs the document label binding with ecdsa-sha384, by the key that signs bindings, which xmlsec1 verifies by the demo authority', async ({ page }) => {
   const documentId = await openNewDocument(page, 'exercise-northwind.docx');
-  await pluginPanel(page).getByLabel('Base label').selectOption({ label: DIFFUSION_RESTREINTE });
+  await setBaseLabel(page, DIFFUSION_RESTREINTE);
   await insertPortion(page, { marking: SPECIAL_FRANCE, text: markedText('Fictional paragraph under a signed binding') });
 
   const docx = await forceSavedDocx(page, documentId, (saved) => saved.portionParts.length === 1 && saved.bindings[0]?.signed === true);
@@ -37,7 +38,7 @@ test('each save signs the document label binding with ecdsa-sha384, by the key t
 
 test('a document label keeps its dates from one save to the next while it stays the same, and names the label authority', async ({ page }) => {
   const documentId = await openNewDocument(page, 'exercise-northwind.docx');
-  await pluginPanel(page).getByLabel('Base label').selectOption({ label: DIFFUSION_RESTREINTE });
+  await setBaseLabel(page, DIFFUSION_RESTREINTE);
   const first = (await forceSavedDocx(page, documentId, (saved) => saved.bindings[0]?.signed === true)).bindings[0];
 
   // The panel writes the binding again with each portion, dated anew: a
@@ -57,7 +58,7 @@ test('a document label keeps its dates from one save to the next while it stays 
 test('a document label written in the file by hand is replaced at the next save, which the portal logs', async ({ page }) => {
   const since = new Date();
   const documentId = await openNewDocument(page, 'exercise-northwind.docx');
-  await pluginPanel(page).getByLabel('Base label').selectOption({ label: DIFFUSION_RESTREINTE });
+  await setBaseLabel(page, DIFFUSION_RESTREINTE);
   await forceSavedDocx(page, documentId, (saved) => saved.bindings[0]?.label?.classification === DIFFUSION_RESTREINTE);
   // A binding labelled NON PROTÉGÉ, as the policy service would compute it
   // for a document whose base label is NON PROTÉGÉ.

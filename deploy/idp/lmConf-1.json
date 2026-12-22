@@ -12,6 +12,7 @@
   "domain": "__DOMAIN__",
   "exportedHeaders": {},
   "exportedVars": {},
+  "formTimeout": 600,
   "globalStorage": "Apache::Session::File",
   "globalStorageOptions": {
     "Directory": "/var/lib/lemonldap-ng/sessions",
@@ -19,7 +20,9 @@
     "generateModule": "Lemonldap::NG::Common::Apache::Session::Generate::SHA256"
   },
   "groups": {},
+  "hashedSessionStore": 1,
   "issuerDBOpenIDConnectActivation": 1,
+  "issuersTimeout": 600,
   "jsonFileUserPath": "/idp/users.json",
   "locationRules": {},
   "macros": {},
@@ -57,6 +60,9 @@
       "oidcRPMetaDataOptionsAllowOffline": 0,
       "oidcRPMetaDataOptionsAllowPasswordGrant": 0,
       "oidcRPMetaDataOptionsAuthMethod": "private_key_jwt",
+      "oidcRPMetaDataOptionsAuthRequiredForAuthorize": 0,
+      "oidcRPMetaDataOptionsAuthnRequireNonce": 1,
+      "oidcRPMetaDataOptionsAuthnRequireState": 1,
       "oidcRPMetaDataOptionsAuthorizationCodeExpiration": 60,
       "oidcRPMetaDataOptionsBypassConsent": 1,
       "oidcRPMetaDataOptionsClientID": "dcs-maquette",
@@ -73,7 +79,8 @@
       "oidcRPMetaDataOptionsRefreshTokenRotation": 0,
       "oidcRPMetaDataOptionsRequirePKCE": 1,
       "oidcRPMetaDataOptionsRule": "inGroup('dcs-maquette')",
-      "oidcRPMetaDataOptionsUserIDAttr": "uid"
+      "oidcRPMetaDataOptionsUserIDAttr": "uid",
+      "oidcRPMetaDataOptionsUserinfoRequireHeaderToken": 1
     },
     "dcs-provisioner": {
       "oidcRPMetaDataOptionsAccessTokenExpiration": 300,

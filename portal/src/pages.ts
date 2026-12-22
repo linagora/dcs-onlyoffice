@@ -135,6 +135,14 @@ const STYLE = `
   .upload-status { margin: 0; }
   .upload-status[data-state="refused"] { color: #b42318; }
   .upload-status[data-state="warning"] { color: #b44d12; }
+  .upload-label { display: grid; gap: 0.4rem; justify-items: start; min-width: 20rem; }
+  .upload-label fieldset { min-width: 0; border: none; margin: 0; padding: 0; }
+  .upload-label legend, .upload-label .caption, .upload-label .field > span { display: block; font-weight: 600; margin: 0.4rem 0 0.2rem; padding: 0; }
+  .upload-label .hint { margin: 0 0 0.4rem; color: #616e7c; }
+  .upload-label .marking { display: flex; align-items: center; gap: 0.4rem; margin: 0; font-weight: 600; }
+  .upload-label .error { color: #b42318; margin: 0; }
+  .upload-label .warning { margin: 0; padding: 0.4rem 0.6rem; border-left: 3px solid #e8590c; background: #fff4e6; color: #7a2e00; }
+  .upload-label .form-actions { display: flex; gap: 0.6rem; }
   .notice { padding: 0.5rem 0.8rem; border-radius: 4px; background: #e3f9e5; }
   .notice.error { background: #ffe3e3; }
   .label-swatch { display: inline-block; width: 0.8rem; height: 0.8rem; margin-right: 0.4rem; border-radius: 2px; vertical-align: middle; }
@@ -159,17 +167,9 @@ const JOURNAL_CATEGORY_NAMES: Readonly<Record<JournalCategory, string>> = {
   mission: 'Mission profile',
 };
 
-// A label a person may give an uploaded document.
-export interface UploadLabel {
-  code: string;
-  marking: Marking;
-}
-
-// What the upload form offers: the labels the person's clearance allows,
-// null when the policy service cannot tell, the largest file it takes, and the
-// OpenTDF platform that the page's script asks for the key of a sealed copy.
+// What the upload form takes: the largest file, and the OpenTDF platform that
+// the page's script asks for the key of a sealed copy.
 export interface UploadForm {
-  labels: UploadLabel[] | null;
   limitMegabytes: number;
   opentdfUrl: string;
 }
@@ -180,27 +180,125 @@ export interface ListedDocument {
   decision: DocumentDecision;
 }
 
+// The space of an open mission whose context value the person's clearance
+// holds (ADR 0022).
+export interface MissionSpace {
+  id: string;
+  name: string;
+}
+
 // What the list offers beside what the upload form does.
 export interface ListOptions {
   // Whether each document that may be downloaded offers a sealed copy too.
   sealedCopyExport: boolean;
 }
 
-// A document the person may not open shows only its base label's marking:
-// its name and identifier can be sensitive too, and the restricted documents
-// come last, ordered by marking, so that their place reveals nothing either.
+// The list shows each space the person may work in, with its documents, its
+// templates and its upload form, before the documents outside any mission
+// and the documents of missions that are no longer open, which open to be
+// read only and take no new document; `spaces` is null when the policy
+// service cannot tell which missions are open to the person, whose
+// documents are then restricted rows. A document the person may not open shows
+// only its base label's marking: its name and identifier can be sensitive
+// too, and the restricted documents come last, ordered by marking, so that
+// their place reveals nothing either. Those of a mission whose space the
+// person does not see are listed with the documents outside any mission, as
+// any document they may not open.
 export function renderDocumentListPage(
   user: UserIdentity,
   documents: ListedDocument[],
   templates: DocumentTemplate[],
   upload: UploadForm,
+  spaces: MissionSpace[] | null,
   options: ListOptions,
 ): string {
+  const inSpace = new Set(spaces?.map((space) => space.id) ?? []);
+  // Without the spaces, the portal cannot tell where a mission's document
+  // opens, or whether it does: it is a restricted row.
+  const outside = documents.flatMap((listed): ListedDocument[] => {
+    const { document, decision } = listed;
+    if (document.mission === null || (spaces !== null && !inSpace.has(document.mission) && !decision.open)) {
+      return [listed];
+    }
+    return spaces === null ? [{ document, decision: decision.open ? { open: false, reason: 'unavailable' } : decision }] : [];
+  });
+  const noLongerOpen = spaces === null ? [] : documents.filter(({ document, decision }) => document.mission !== null && !inSpace.has(document.mission) && decision.open);
+  const spaceSections = (spaces ?? []).map((space, index) =>
+    renderSpace(
+      space,
+      index + 1,
+      documents.filter(({ document }) => document.mission === space.id),
+      templates,
+      upload,
+      options,
+    ),
+  );
+  const missionsShown = spaceSections.length > 0 || noLongerOpen.length > 0;
+  const spacesPart =
+    spaces === null
+      ? '<p class="spaces-unavailable">The mission spaces cannot be shown: the policy service cannot tell which missions are open to you. Try again later.</p>'
+      : spaceSections.length === 0
+        ? ''
+        : `<h2>Mission spaces</h2>\n  ${spaceSections.join('\n  ')}`;
+  return page(
+    'Documents',
+    `${renderHeader(user)}
+<main>
+  ${spacesPart}
+  <section class="outside-missions" aria-labelledby="outside-missions">
+  <h2 id="outside-missions">${missionsShown ? 'Documents outside any mission' : 'Documents'}</h2>
+  ${documentTable(outside, options, 'edit', 'No document yet.')}
+  <h2>Templates</h2>
+  <p>${templateButtons(templates, null)}</p>
+  <h2>Upload</h2>
+  ${renderUploadForm(upload, null)}
+  </section>
+  ${noLongerOpen.length === 0 ? '' : renderNoLongerOpen(noLongerOpen, options)}
+</main>
+<script type="module" src="/plugin/upload.js"></script>`,
+  );
+}
+
+// A mission's space, the `index`th of the page.
+function renderSpace(space: MissionSpace, index: number, documents: ListedDocument[], templates: DocumentTemplate[], upload: UploadForm, options: ListOptions): string {
+  const mission = { id: space.id, index };
+  return `<section class="mission-space" data-mission="${escapeHtml(space.id)}" aria-labelledby="space-${index}">
+  <h3 id="space-${index}">${escapeHtml(space.name)}</h3>
+  ${documentTable(documents, options, 'edit', 'No document in this space yet.')}
+  <h4>Templates</h4>
+  <p>${templateButtons(templates, mission.id)}</p>
+  <h4>Upload</h4>
+  ${renderUploadForm(upload, mission)}
+  </section>`;
+}
+
+// The documents of the missions that are no longer open, by mission, which
+// open to be read only.
+function renderNoLongerOpen(documents: ListedDocument[], options: ListOptions): string {
+  const missions = [...new Set(documents.map(({ document }) => document.mission ?? ''))].sort();
+  const tables = missions.map(
+    (mission) => `<h3>${escapeHtml(mission)}</h3>
+  ${documentTable(
+    documents.filter(({ document }) => document.mission === mission),
+    options,
+    'view',
+    '',
+  )}`,
+  );
+  return `<section class="closed-missions" aria-labelledby="closed-missions">
+  <h2 id="closed-missions">Missions that are no longer open</h2>
+  ${tables.join('\n  ')}
+  </section>`;
+}
+
+// The rows of documents, each name opening its editor or its reader, the
+// restricted documents last.
+function documentTable(documents: ListedDocument[], options: ListOptions, opens: 'edit' | 'view', empty: string): string {
   const openRows = documents.flatMap(({ document, decision }) =>
     decision.open
       ? [
           `<tr>
-  <td><a href="/documents/${document.id}/edit">${escapeHtml(document.fileName)}</a></td>
+  <td><a href="/documents/${document.id}/${opens}">${escapeHtml(document.fileName)}</a></td>
   <td class="actions">
     <a href="/documents/${document.id}/view" aria-label="Read ${escapeHtml(document.fileName)}">Read</a>
     <a href="/documents/${document.id}/download" aria-label="Download ${escapeHtml(document.fileName)}">Download</a>${
@@ -217,27 +315,21 @@ export function renderDocumentListPage(
     .flatMap(({ decision }) => (decision.open ? [] : [restrictionText(decision)]))
     .sort()
     .map((text) => `<tr class="restricted-document">\n  <td colspan="2">Restricted document: ${text}</td>\n</tr>`);
-  const documentRows = documents.length === 0 ? '<p>No document yet.</p>' : `<table>${[...openRows, ...restrictedRows].join('')}</table>`;
-  const templateButtons = templates
+  return documents.length === 0 ? (empty === '' ? '' : `<p>${empty}</p>`) : `<table>${[...openRows, ...restrictedRows].join('')}</table>`;
+}
+
+// A button for each template, which creates a document in the mission's
+// space, or outside any mission when it is null.
+function templateButtons(templates: DocumentTemplate[], mission: string | null): string {
+  const missionField = mission === null ? '' : `\n  <input type="hidden" name="mission" value="${escapeHtml(mission)}">`;
+  return templates
     .map(
-      (template) => `<form method="post" action="/documents">
+      (template) => `<form method="post" action="/documents">${missionField}
   <input type="hidden" name="template" value="${escapeHtml(template.id)}">
   <button type="submit">New document from ${escapeHtml(template.fileName)}</button>
 </form>`,
     )
     .join(' ');
-  return page(
-    'Documents',
-    `${renderHeader(user)}
-<main>
-  <h2>Documents</h2>
-  ${documentRows}
-  <h2>Templates</h2>
-  <p>${templateButtons}</p>
-  <h2>Upload</h2>
-  ${renderUploadForm(upload)}
-</main>`,
-  );
 }
 
 // What the upload form's file field offers: each format's extension and
@@ -247,29 +339,20 @@ const UPLOAD_ACCEPT = [
   '.tdf',
 ].join(',');
 
-// A DOCX or an XLSX, or a sealed copy of one, and its base label: the label
-// the file carries, or one among those the person's clearance allows. The
-// page's script opens a sealed copy in the person's browser, and sends the
-// form the file inside it.
-function renderUploadForm(upload: UploadForm): string {
-  if (upload.labels === null) {
-    return '<p>Uploads are unavailable: the policy service cannot tell which labels your clearance allows. Try again later.</p>';
-  }
-  if (upload.labels.length === 0) {
-    return '<p>Your clearance allows no label to give an uploaded document.</p>';
-  }
-  const options = [
-    '<option value="">The label the file carries</option>',
-    ...upload.labels.map((label) => `<option value="${escapeHtml(label.code)}">${escapeHtml(label.marking.text)}</option>`),
-  ].join('');
-  return `<form class="upload" method="post" action="/documents/upload" enctype="multipart/form-data" data-opentdf="${escapeHtml(upload.opentdfUrl)}" data-limit-megabytes="${upload.limitMegabytes}">
-  <label>${FORMAT_NAMES} file, up to ${upload.limitMegabytes} MB <input type="file" name="file" accept="${UPLOAD_ACCEPT}" aria-describedby="upload-copy-hint" required></label>
-  <span id="upload-copy-hint" class="upload-hint">A sealed copy (.tdf) works too: your browser opens it with the platform's key service, which checks your clearance, and uploads the file inside.</span>
-  <label>Base label <select name="base">${options}</select></label>
-  <button type="submit">Upload</button>
-  <p class="upload-status" data-testid="upload-status" role="status"></p>
-</form>
-<script type="module" src="/plugin/upload.js"></script>`;
+// A DOCX or an XLSX, or a sealed copy of one, into the mission's space, the
+// `index`th of the page, or outside any mission when it is null. The page's
+// script, which the page loads once for every form, has the label the chosen
+// file carries read at once, and builds another step by step (ADR 0024); it
+// opens a sealed copy in the person's browser, and sends the form the file
+// inside it.
+function renderUploadForm(upload: UploadForm, mission: { id: string; index: number } | null): string {
+  const hint = mission === null ? 'upload-copy-hint' : `upload-copy-hint-${mission.index}`;
+  const missionField = mission === null ? '' : `\n  <input type="hidden" name="mission" value="${escapeHtml(mission.id)}">`;
+  return `<form class="upload" method="post" action="/documents/upload" enctype="multipart/form-data" data-opentdf="${escapeHtml(upload.opentdfUrl)}" data-limit-megabytes="${upload.limitMegabytes}">${missionField}
+  <label>${FORMAT_NAMES} file, up to ${upload.limitMegabytes} MB <input type="file" name="file" accept="${UPLOAD_ACCEPT}" aria-describedby="${hint}" required></label>
+  <span id="${hint}" class="upload-hint">A sealed copy (.tdf) works too: your browser opens it with the platform's key service, which checks your clearance, and uploads the file inside.</span>
+  <div class="upload-label"></div>
+</form>`;
 }
 
 // The answer to the addresses of a document the person may not open, which
@@ -410,37 +493,42 @@ export interface MissionProfileView {
   fields: { path: string; value: string }[];
 }
 
+// A mission whose newest profile no longer verifies, or no longer designates
+// the policies as the instance loads them, since the policy service started.
+export interface MissionWithoutProfileView {
+  mission: string;
+  version: number;
+  reason: string;
+}
+
+// What the policy service shows an administrator of the missions: those
+// whose profile's label their clearance allows, and how many others there
+// are.
+export interface MissionsView {
+  profiles: MissionProfileView[];
+  withoutProfile: MissionWithoutProfileView[];
+  hidden: number;
+}
+
 // The form that imports a profile, then the profile in force of each mission
-// the administrator's clearance allows, field by field, and how many others
-// there are.
-export function renderMissionsPage(user: UserIdentity, profiles: MissionProfileView[] | null, hidden: number, notice: PageNotice): string {
+// the administrator's clearance allows, field by field, the missions without
+// one with the reason, and how many others there are; null when the
+// instance imports no profile.
+export function renderMissionsPage(user: UserIdentity, missions: MissionsView | null, notice: PageNotice): string {
   const messages = [
     notice.saved === null ? '' : `<p class="notice" role="status">${escapeHtml(notice.saved)}</p>`,
     notice.error === null ? '' : `<p class="notice error" role="alert">${escapeHtml(notice.error)}</p>`,
   ].join('');
   const sections =
-    profiles === null
+    missions === null
       ? '<p>This instance imports no mission profile: its policy service has no trust anchors for mission authorities and endorsing authorities.</p>'
-      : `${profiles
-          .map(
-            (profile) => `<section class="mission" aria-label="Mission ${escapeHtml(profile.mission)}">
-  <h3>${escapeHtml(profile.name)} (${escapeHtml(profile.mission)}), version ${profile.version}, ${escapeHtml(profile.state)}</h3>
-  <p>Signed by ${escapeHtml(profile.signers['mission authority'])}, endorsed by ${escapeHtml(profile.signers['endorsing authority'])}.</p>
-  <table>
-    <thead><tr><th>Field</th><th>Value</th></tr></thead>
-    <tbody>${profile.fields.map((field) => `<tr><td>${escapeHtml(field.path)}</td><td>${escapeHtml(field.value)}</td></tr>`).join('')}</tbody>
-  </table>
-</section>`,
-          )
-          .join('')}${profiles.length === 0 && hidden === 0 ? '<p>No mission has a profile in force.</p>' : ''}${
-          hidden === 0 ? '' : `<p>${hidden} profile${hidden === 1 ? '' : 's'} in force that your clearance does not allow ${hidden === 1 ? 'is' : 'are'} not shown.</p>`
-        }`;
+      : renderMissions(missions);
   return page(
     'Missions',
     `${renderHeader(user)}
 <main>
   <h2>Missions</h2>
-  <p>A profile is imported once its mission authority's signature and its endorsement verify, and only if its version is newer than the one the instance holds for its mission. Every import and refusal goes into the journal.</p>
+  <p>A profile is imported once its mission authority's signature and its endorsement verify, the policies it designates are those the instance loads, and only if its version is newer than the one the instance holds for its mission. Every import and refusal goes into the journal.</p>
   ${messages}
   <form class="mission-import" method="post" action="/admin/missions" enctype="multipart/form-data" aria-label="Import a mission profile">
     <label>Mission profile <input type="file" name="profile" accept=".xml,application/xml,text/xml" required></label>
@@ -450,6 +538,36 @@ export function renderMissionsPage(user: UserIdentity, profiles: MissionProfileV
   ${sections}
 </main>`,
   );
+}
+
+function renderMissions({ profiles, withoutProfile, hidden }: MissionsView): string {
+  const withoutProfileSection =
+    withoutProfile.length === 0
+      ? ''
+      : `<section class="missions-without-profile" aria-label="Missions without a profile in force">
+  <h3>Missions without a profile in force</h3>
+  <p>The newest profile of each of these missions no longer verifies, or designates a policy the instance no longer loads as it designates it: the mission has no profile in force until its mission authority issues a new version.</p>
+  <table>
+    <thead><tr><th>Mission</th><th>Version</th><th>Reason</th></tr></thead>
+    <tbody>${withoutProfile.map((mission) => `<tr><td>${escapeHtml(mission.mission)}</td><td>${mission.version}</td><td>${escapeHtml(mission.reason)}</td></tr>`).join('')}</tbody>
+  </table>
+</section>`;
+  return `${profiles
+    .map(
+      (profile) => `<section class="mission" aria-label="Mission ${escapeHtml(profile.mission)}">
+  <h3>${escapeHtml(profile.name)} (${escapeHtml(profile.mission)}), version ${profile.version}, ${escapeHtml(profile.state)}</h3>
+  <p>Signed by ${escapeHtml(profile.signers['mission authority'])}, endorsed by ${escapeHtml(profile.signers['endorsing authority'])}.</p>
+  <table>
+    <thead><tr><th>Field</th><th>Value</th></tr></thead>
+    <tbody>${profile.fields.map((field) => `<tr><td>${escapeHtml(field.path)}</td><td>${escapeHtml(field.value)}</td></tr>`).join('')}</tbody>
+  </table>
+</section>`,
+    )
+    .join('')}${profiles.length === 0 && withoutProfile.length === 0 && hidden === 0 ? '<p>No mission has a profile in force.</p>' : ''}${withoutProfileSection}${
+    hidden === 0
+      ? ''
+      : `<p>${hidden} mission${hidden === 1 ? ' is' : 's are'} not shown: your clearance does not allow the label of ${hidden === 1 ? 'its' : 'their'} profile, or the instance no longer loads the policy of that label.</p>`
+  }`;
 }
 
 // The journal, newest first, one page at a time, with the form of its filters.

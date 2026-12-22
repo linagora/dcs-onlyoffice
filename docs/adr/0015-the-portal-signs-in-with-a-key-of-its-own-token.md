@@ -8,7 +8,7 @@ The portal now authenticates with an assertion that its own key signs (`private_
 
 The portal publishes the public keys of its keys at `/.well-known/jwks.json`, its `jwks_uri`: the key it signs with, and those that a setting names beside it. A change of key publishes the next key first, which the job readies, then signs with it while still publishing the previous one, until the assertions that the previous one signed have expired. The local IdP of the standalone stack takes the key set that the job writes, at its start, since it fetches a `jwks_uri` only when it loads its configuration, before the portal answers.
 
-A shared secret remains a setting, `client_secret_basic` or `client_secret_post`, for a provider that cannot verify an assertion.
+A shared secret remains a setting, for a provider that cannot verify a signature: `client_secret_jwt`, with which the secret authenticates an assertion and never travels, or, for a provider that takes no assertion, `client_secret_basic` or `client_secret_post`, which send it.
 
 ## Considered Options
 
