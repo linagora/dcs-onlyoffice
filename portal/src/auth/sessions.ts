@@ -40,8 +40,11 @@ export interface Session {
   expiresAt: number;
 }
 
+// A sign-in that awaits the person's return from the provider, in the browser
+// that started it, which a cookie tells from any other.
 export interface PendingSignIn {
   checks: AuthorizationChecks;
+  browser: string;
   returnTo: string;
   expiresAt: number;
 }
@@ -104,14 +107,17 @@ export class SessionStore {
     return saved;
   }
 
-  // A pending sign-in is single use: taking it removes it.
-  takePendingSignIn(state: string): PendingSignIn | null {
+  // A pending sign-in is single use: taking it removes it. It is only for the
+  // browser that started it: anyone could otherwise have someone else's browser
+  // finish a sign-in of their own, and work under their identity unawares.
+  // Another browser leaves it there, for the one that started it.
+  takePendingSignIn(state: string, browser: string): PendingSignIn | null {
     const pending = this.#pendingSignIns.get(state) ?? null;
-    this.#pendingSignIns.delete(state);
-    if (pending === null || pending.expiresAt <= Date.now()) {
+    if (pending === null || pending.browser !== browser) {
       return null;
     }
-    return pending;
+    this.#pendingSignIns.delete(state);
+    return pending.expiresAt <= Date.now() ? null : pending;
   }
 
   #dropExpiredPendingSignIns(): number {
