@@ -2,6 +2,7 @@ import type { Locator, Page } from '@playwright/test';
 import { DEMO_ACCOUNTS, signedInPage } from './support/accounts.ts';
 import { openDocument, openNewDocument, waitForEditorReady } from './support/documents.ts';
 import { expect, test } from './support/fixtures.ts';
+import { setBaseLabel } from './support/labels.ts';
 import { markedText } from './support/marker.ts';
 import { editorFrame, pluginPanel } from './support/plugin.ts';
 import { forceSavedXlsx } from './support/portions.ts';
@@ -47,7 +48,7 @@ test("a workbook's page shows its document label above and below the editor, whi
   expect(bottomBox?.y ?? 0).toBeGreaterThanOrEqual((editorBox?.y ?? 0) + (editorBox?.height ?? 0));
   expect((bottomBox?.y ?? Infinity) + (bottomBox?.height ?? 0)).toBeLessThanOrEqual(page.viewportSize()?.height ?? 0);
 
-  await pluginPanel(page).getByLabel('Base label').selectOption({ label: DIFFUSION_RESTREINTE });
+  await setBaseLabel(page, DIFFUSION_RESTREINTE);
   await expectScreenMarking(page, DIFFUSION_RESTREINTE, DIFFUSION_RESTREINTE_COLORS);
 
   const bob = await signedInPage(browser, DEMO_ACCOUNTS.bob);

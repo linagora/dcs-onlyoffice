@@ -1,6 +1,8 @@
 // In-memory model of an Open XML SPIF (schema 2.1), reduced to what label
 // validation and marking need.
 
+import type { Label } from '../labels.ts';
+
 export type CategoryType = 'RESTRICTIVE' | 'PERMISSIVE' | 'INFORMATIVE';
 
 export type RuleOperation = 'onlyOne' | 'oneOrMore' | 'all';
@@ -100,6 +102,9 @@ export interface SecurityPolicy {
   // The category that stands for the national context, which the settings
   // beside the SPIF give (ADR 0022); null when they give none.
   nationalContext: NationalContext | null;
+  // The default label, under which a document without a base label counts, as
+  // the settings beside the SPIF give it (ADR 0023); null when they give none.
+  defaultLabel: Label | null;
   // Where OpenTDF keeps the attributes derived from the policy (ADR 0003).
   attributeNamespace: string | null;
   classifications: SecurityClassification[];

@@ -1,16 +1,16 @@
 // The labels of the demo policy outside any mission's space, which hold no
 // Context value (deploy/spif/demo-fr.spif.xml, version 2, and ADR 0022), by
-// code and French marking, in the order the panel and the upload form offer
-// them: NON PROTÉGÉ, DIFFUSION RESTREINTE alone, with SPÉCIAL FRANCE, then
-// released to each set of nations, fewest first. Releasable To is arc 2 of
-// the policy, its nations OTAN, FRA, GBR, DEU and ITA lacvs 1 to 5.
+// code and French marking, in the order the policy service lists them: NON
+// PROTÉGÉ, DIFFUSION RESTREINTE alone, with SPÉCIAL FRANCE, then released to
+// each set of nations, fewest first. Releasable To is arc 2 of the policy,
+// its nations OTAN, FRA, GBR, DEU and ITA lacvs 1 to 5.
 
 export interface DemoLabel {
   code: string;
   marking: string;
 }
 
-export const OUTSIDE_MISSIONS: readonly DemoLabel[] = [
+const OUTSIDE_MISSIONS: readonly DemoLabel[] = [
   { code: 'DEMO-FR:1', marking: 'NON PROTÉGÉ' },
   { code: 'DEMO-FR:2', marking: 'DIFFUSION RESTREINTE' },
   { code: 'DEMO-FR:2/1.1', marking: 'DIFFUSION RESTREINTE – SPÉCIAL FRANCE' },
@@ -71,10 +71,6 @@ export const BOB_OUTSIDE_MISSIONS = without(OUTSIDE_MISSIONS, [
   'DEMO-FR:2/2.4+5',
   'DEMO-FR:2/2.2+4+5',
 ]);
-
-export function markingsOf(labels: readonly DemoLabel[]): string[] {
-  return labels.map((label) => label.marking);
-}
 
 export function codesOf(labels: readonly DemoLabel[]): string[] {
   return labels.map((label) => label.code);

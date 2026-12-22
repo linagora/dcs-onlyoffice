@@ -3,6 +3,7 @@ import { readdir, readFile } from 'node:fs/promises';
 import path from 'node:path';
 import type { Element } from '@xmldom/xmldom';
 import { ancestorNamed, SIGNATURE_NAMESPACE } from '../binding-signature.ts';
+import { type Label, type LabelRequest, validateLabel, valuesIn } from '../labels.ts';
 import { childrenNamed, parseXml } from '../xml.ts';
 import { categoryNamed, classificationNamed, sameName, tagSetNamed } from './lookup.ts';
 import { readPolicySettings, settingsFileOf } from './policy-settings.ts';
@@ -97,13 +98,36 @@ function withSettings(policy: SecurityPolicy, text: string, settingsFile: string
     if (indicator !== null && policy.rollupIndicator !== null && !sameIndicator(indicator, policy.rollupIndicator)) {
       throw new SpifError(`the settings give the rollup indicator ${described(indicator)}, where the SPIF's extensions give ${described(policy.rollupIndicator)}`);
     }
-    return {
+    const configured: SecurityPolicy = {
       ...policy,
       attributeNamespace: namespace ?? policy.attributeNamespace,
       rollupIndicator: informativeRollupIndicator(policy, indicator ?? policy.rollupIndicator),
       nationalContext: settings.nationalContext === null ? null : grantingNationalContext(policy, settings.nationalContext),
     };
+    return settings.defaultLabel === null ? configured : { ...configured, defaultLabel: allowedDefaultLabel(configured, settings.defaultLabel) };
   });
+}
+
+// The default label the settings give: a label the policy allows, without the
+// rollup indicator, which only a document label holds, nor a value of the tag
+// set of the national context, which only the documents of a mission's space
+// hold.
+function allowedDefaultLabel(policy: SecurityPolicy, given: LabelRequest): Label {
+  const validation = validateLabel(policy, given);
+  if (!validation.valid) {
+    throw new SpifError(`the default label is not a label of ${policy.name}: ${validation.errors.join('; ')}`);
+  }
+  const { rollupIndicator, nationalContext } = policy;
+  if (rollupIndicator !== null && valuesIn(validation.label, rollupIndicator.tagSet).includes(rollupIndicator.category)) {
+    throw new SpifError(`the default label holds the rollup indicator, ${described(rollupIndicator)}, which only a document label holds`);
+  }
+  const contextValues = nationalContext === null ? [] : valuesIn(validation.label, nationalContext.tagSet);
+  if (nationalContext !== null && contextValues.length > 0) {
+    throw new SpifError(
+      `the default label holds ${contextValues.join(', ')} of ${nationalContext.tagSet}, the tag set of the national context, which only a document of a mission's space holds`,
+    );
+  }
+  return validation.label;
 }
 
 // The national context the settings give, spelt as the SPIF spells it: a
@@ -171,6 +195,7 @@ function readPolicy(root: Element, sourceFile: string, issued: IssuedSpif): Secu
     issued,
     rollupIndicator: readRollupIndicator(root),
     nationalContext: null,
+    defaultLabel: null,
     attributeNamespace: readAttributeNamespace(root),
     classifications,
     tagSets,

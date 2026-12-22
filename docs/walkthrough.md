@@ -10,13 +10,13 @@ Start the stack with `deploy/scripts/start.sh`, as the [README](../README.md#run
 
 ## 1. A base label
 
-Alice creates a document from the `exercise-northwind.docx` template, on the portal's home page. In the labelling panel, on the right of the editor, she gives it the base label DIFFUSION RESTREINTE, which decides who may open the document. The document label follows, and so does the page marking at the top and the bottom of every page.
+Alice creates a document from the `exercise-northwind.docx` template, on the portal's home page. In the labelling panel, on the right of the editor, she clicks **Change the base label**, chooses the classification DIFFUSION RESTREINTE and saves the base label, which decides who may open the document. Below the classification, the panel offers the values of the security policy's tag sets, for the rest of the label: after each choice, it shows the label that the choices form, and greys what the policy forbids beside them ([ADR 0023](adr/0023-a-label-is-chosen-step-by-step.md)). The document label follows the base label, and so does the page marking at the top and the bottom of every page.
 
 ![The editor, with the labelling panel and the document label DIFFUSION RESTREINTE](screenshots/walkthrough/01-base-label.png)
 
 ## 2. Protected portions
 
-Under **New protected portion**, Alice picks the label DIFFUSION RESTREINTE, types a text in **Portion text**, never in the document itself, and inserts it: the document only shows a locked placeholder with the portion's marking, and the text goes, encrypted, into the portion's envelope. The Document Server never receives it. She inserts a second portion the same way.
+Under **New protected portion**, Alice chooses the classification DIFFUSION RESTREINTE, types a text in **Portion text**, never in the document itself, and inserts it: the document only shows a locked placeholder with the portion's marking, and the text goes, encrypted, into the portion's envelope. The Document Server never receives it. She inserts a second portion the same way.
 
 ![Two protected portions, listed in the panel with their texts](screenshots/walkthrough/02-portions.png)
 
@@ -34,7 +34,7 @@ Alice clicks **Change** on the first portion. She holds its portion lock while s
 
 ## 5. A raise to SPÉCIAL FRANCE
 
-Alice changes the first portion again, and raises its label to DIFFUSION RESTREINTE – SPÉCIAL FRANCE. The portion's envelope now carries that label, and OpenTDF refuses Bob the key to it: his panel shows "Access denied" next to the portion's marking. The rest of the document stays open to him, and the document label now reads DIFFUSION RESTREINTE – CONTIENT DES PORTIONS PLUS RESTRICTIVES: the base label, and an indicator that a portion is more restrictive.
+Alice changes the first portion again, and raises its label to DIFFUSION RESTREINTE – SPÉCIAL FRANCE: she checks SPÉCIAL FRANCE, and the panel greys every value of Releasable To, which the policy does not allow beside it. The portion's envelope now carries that label, and OpenTDF refuses Bob the key to it: his panel shows "Access denied" next to the portion's marking. The rest of the document stays open to him, and the document label now reads DIFFUSION RESTREINTE – CONTIENT DES PORTIONS PLUS RESTRICTIVES: the base label, and an indicator that a portion is more restrictive.
 
 ![Bob's panel, where the portion raised to SPÉCIAL FRANCE shows "Access denied"](screenshots/walkthrough/05-access-denied.png)
 
@@ -184,7 +184,7 @@ The replay signs a profile for the occasion, with the keys of the demo authoriti
 
 ## 26. A mission's space
 
-Alice's and Bob's clearances hold NORTHWIND 26, the mission's context value: each of them now finds on their home page the space of Exercise NORTHWIND 26, above the documents outside any mission, with its own documents, templates and upload form ([ADR 0022](adr/0022-a-document-belongs-to-a-mission-through-its-space.md)). Alice creates a document there, from the `exercise-northwind.docx` template. In a mission's space, a document's base label holds the mission's context value, and the panel offers no other: the document starts with the least restrictive of these labels, which Alice raises to DIFFUSION RESTREINTE – NORTHWIND 26. Bob finds the document in his space.
+Alice's and Bob's clearances hold NORTHWIND 26, the mission's context value: each of them now finds on their home page the space of Exercise NORTHWIND 26, above the documents outside any mission, with its own documents, templates and upload form ([ADR 0022](adr/0022-a-document-belongs-to-a-mission-through-its-space.md)). Alice creates a document there, from the `exercise-northwind.docx` template. In a mission's space, a document's base label holds the mission's context value, which the panel shows chosen, and offers no other: the document starts with the least restrictive of these labels, which Alice raises to DIFFUSION RESTREINTE – NORTHWIND 26. Bob finds the document in his space.
 
 ![Alice's home page, with the space of Exercise NORTHWIND 26](screenshots/walkthrough/26-mission-space.png)
 
@@ -194,7 +194,7 @@ Alice's and Bob's clearances hold NORTHWIND 26, the mission's context value: eac
 
 ## 27. A portion for the mission, and one for nationals
 
-Bob opens the document and seals a portion at DIFFUSION RESTREINTE – NORTHWIND 26: Alice's panel reads it. She then seals one at DIFFUSION RESTREINTE – NATIONAL: in a mission's document, a portion may hold the national context in the mission's place, so that only nationals read it. Bob's clearance holds the mission, but not the national context: OpenTDF refuses him that portion's key, and his panel shows "Access denied". A national portion is more restrictive than the document's base label, so the document label reads DIFFUSION RESTREINTE – NORTHWIND 26 – CONTIENT DES PORTIONS PLUS RESTRICTIVES.
+Bob opens the document and seals a portion at DIFFUSION RESTREINTE – NORTHWIND 26: Alice's panel reads it. She then seals one at DIFFUSION RESTREINTE – NATIONAL: in a mission's document, a portion may hold the national context in the mission's place, so that only nationals read it, and the panel leaves the choice between the two to its author. Bob's clearance holds the mission, but not the national context: OpenTDF refuses him that portion's key, and his panel shows "Access denied". A national portion is more restrictive than the document's base label, so the document label reads DIFFUSION RESTREINTE – NORTHWIND 26 – CONTIENT DES PORTIONS PLUS RESTRICTIVES.
 
 ![Alice's panel, which reads both portions](screenshots/walkthrough/27-mission-portions.png)
 

@@ -3,6 +3,7 @@ import { DEMO_ACCOUNTS, signedInPage } from './support/accounts.ts';
 import { portalLog, portionJournal } from './support/deployment.ts';
 import { openDocument } from './support/documents.ts';
 import { expect, test } from './support/fixtures.ts';
+import { chooseLabel } from './support/labels.ts';
 import { type MarkedText, markedText } from './support/marker.ts';
 import { pluginPanel } from './support/plugin.ts';
 import { forceSavedXlsx, portionPageAddress } from './support/portions.ts';
@@ -43,7 +44,7 @@ test('a co-author changes a portion of a workbook, which its author sees being c
     await expect(aliceItem.getByTestId('portion-status')).toHaveCount(0);
 
     await aliceItem.getByRole('button', { name: 'Change', exact: true }).click();
-    await aliceItem.getByRole('radio', { name: SPECIAL_FRANCE, exact: true }).check();
+    await chooseLabel(aliceItem, SPECIAL_FRANCE);
     await aliceItem.getByRole('button', { name: 'Save the change' }).click();
 
     await expect(bobItem.getByTestId('portion-marking')).toHaveText(SPECIAL_FRANCE);

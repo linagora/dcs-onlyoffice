@@ -25,6 +25,7 @@ import {
   labelBindingByKeys,
 } from '../tests/support/envelopes.ts';
 import { journalFields, journalRow } from '../tests/support/journal.ts';
+import { chooseLabel, newPortionForm, setBaseLabel } from '../tests/support/labels.ts';
 import type { MarkedText } from '../tests/support/marker.ts';
 import { importNorthwindMission, MISSION_CONTEXT, NORTHWIND_MISSION, NORTHWIND_MISSION_NAME } from '../tests/support/mission-profiles.ts';
 import { bubble, insertEnvelope, labelAuthoritySignature, labelXmlOf, pluginFrame, pluginPanel, selectParagraphs } from '../tests/support/plugin.ts';
@@ -84,9 +85,7 @@ const WITH_MORE_RESTRICTIVE_PORTIONS = `${DIFFUSION_RESTREINTE} – ${PHRASES.mo
 // body's elements, and its text: content that went through the Document
 // Server in clear, which the French officer protects.
 const REPORT_TRANSPORT = { position: 6, text: 'Two fictional convoys a day link the rear base and the command posts.' };
-// The demo SPIF's codes for DIFFUSION RESTREINTE released to NATO, and for
-// SPECIAL FRANCE.
-const RELEASABLE_TO_NATO_CODE = 'DEMO-FR:2/2.1';
+// The demo SPIF's code for SPECIAL FRANCE.
 const SPECIAL_FRANCE_CODE = 'DEMO-FR:2/1.1';
 // The demo SPIF's code for DIFFUSION RESTREINTE, the lower label of step 22.
 const DIFFUSION_RESTREINTE_CODE = 'DEMO-FR:2';
@@ -188,7 +187,7 @@ async function playTextDocumentPart({ alice, bob }: DemoPeople, options: DemoOpt
   const documentId = await test.step('1. The French officer gives a new document its base label', async () => {
     const id = await openNewDocument(alice, TEXT_TEMPLATE);
     await dismissEditorTip(alice, 15_000);
-    await alicePanel.getByLabel('Base label').selectOption({ label: DIFFUSION_RESTREINTE });
+    await setBaseLabel(alice, DIFFUSION_RESTREINTE);
     await expect(alicePanel.getByTestId('document-label-marking')).toHaveText(DIFFUSION_RESTREINTE);
     await options.capture(alice, '01-base-label');
     return id;
@@ -230,7 +229,7 @@ async function playTextDocumentPart({ alice, bob }: DemoPeople, options: DemoOpt
   await test.step('5. She raises it to SPECIAL FRANCE, which shuts the allied officer out', async () => {
     await aliceItem(firstId).getByRole('button', { name: 'Change', exact: true }).click();
     await expect(aliceItem(firstId).getByRole('textbox', { name: 'Portion text' })).toBeVisible();
-    await aliceItem(firstId).getByRole('radio', { name: SPECIAL_FRANCE, exact: true }).check();
+    await chooseLabel(aliceItem(firstId), SPECIAL_FRANCE);
     await aliceItem(firstId).getByRole('button', { name: 'Save the change' }).click();
     await expect(bobItem(firstId).getByTestId('portion-marking')).toHaveText(SPECIAL_FRANCE);
     await expect(bobItem(firstId).getByTestId('portion-notice')).toHaveText('Access denied');
@@ -291,14 +290,14 @@ async function playTextDocumentPart({ alice, bob }: DemoPeople, options: DemoOpt
     await options.capture(alice, '10-upload');
     await uploadForm(alice).getByRole('button', { name: 'Upload' }).click();
     await openedDocumentId(alice);
-    await expect(alicePanel.getByLabel('Base label')).toHaveValue(RELEASABLE_TO_NATO_CODE);
+    await expect(alicePanel.getByTestId('base-label-marking')).toHaveText(RELEASABLE_TO_NATO);
     await expect(alicePanel.getByTestId('document-label-marking')).toHaveText(RELEASABLE_TO_NATO);
     await options.capture(alice, '10-uploaded');
   });
 
   await test.step('11. She protects a paragraph of the report already written, for French eyes only', async () => {
     await selectParagraphs(await pluginFrame(alice), REPORT_TRANSPORT.position, REPORT_TRANSPORT.position);
-    await alicePanel.getByRole('radio', { name: SPECIAL_FRANCE, exact: true }).check();
+    await chooseLabel(newPortionForm(alice), SPECIAL_FRANCE);
     await alicePanel.getByRole('button', { name: 'Protect the selection' }).click();
     const confirmation = alicePanel.getByTestId('protection-confirmation');
     await expect(confirmation.getByTestId('protection-preview')).toHaveText(REPORT_TRANSPORT.text);
@@ -371,9 +370,8 @@ async function forgedLabelDocument(bob: Page, envelope: string): Promise<string>
 // sees the document's marking in the list, not its name; its id.
 async function newRestrictedDocument(page: Page): Promise<string> {
   const documentId = await openNewDocument(page, TEXT_TEMPLATE);
-  const panel = pluginPanel(page);
-  await panel.getByLabel('Base label').selectOption({ label: DIFFUSION_RESTREINTE });
-  await expect(panel.getByTestId('document-label-marking')).toHaveText(DIFFUSION_RESTREINTE);
+  await setBaseLabel(page, DIFFUSION_RESTREINTE);
+  await expect(pluginPanel(page).getByTestId('document-label-marking')).toHaveText(DIFFUSION_RESTREINTE);
   return documentId;
 }
 
@@ -574,7 +572,7 @@ async function playMissionPart({ alice, bob }: DemoPeople, options: DemoOptions)
     await expect(missionSpace(alice, NORTHWIND_MISSION).getByRole('heading', { level: 3 })).toHaveText(NORTHWIND_MISSION_NAME);
     await options.capture(alice, '26-mission-space');
     const id = await openNewDocument(alice, TEXT_TEMPLATE, NORTHWIND_MISSION);
-    await alicePanel.getByLabel('Base label').selectOption({ label: NORTHWIND_26 });
+    await setBaseLabel(alice, NORTHWIND_26);
     await expect(alicePanel.getByTestId('document-label-marking')).toHaveText(NORTHWIND_26);
     await options.capture(alice, '26-mission-document');
     await bob.goto('/');
@@ -641,7 +639,7 @@ async function playWorkbookPart({ alice, bob }: DemoPeople, options: DemoOptions
   const documentId = await test.step('12. The French officer gives a new workbook its base label', async () => {
     const id = await openNewDocument(alice, WORKBOOK_TEMPLATE);
     await dismissEditorTip(alice, 15_000);
-    await alicePanel.getByLabel('Base label').selectOption({ label: DIFFUSION_RESTREINTE });
+    await setBaseLabel(alice, DIFFUSION_RESTREINTE);
     await expect(alicePanel.getByTestId('document-label-marking')).toHaveText(DIFFUSION_RESTREINTE);
     // The page's screen marking, above and below the editor.
     await expect(alice.getByTestId('screen-marking')).toHaveText([DIFFUSION_RESTREINTE, DIFFUSION_RESTREINTE]);
@@ -693,7 +691,7 @@ async function playWorkbookPart({ alice, bob }: DemoPeople, options: DemoOptions
   await test.step('16. She raises it to SPECIAL FRANCE, which shuts the allied officer out', async () => {
     await aliceItem(firstId).getByRole('button', { name: 'Change', exact: true }).click();
     await expect(aliceItem(firstId).getByRole('textbox', { name: 'Portion text' })).toBeVisible();
-    await aliceItem(firstId).getByRole('radio', { name: SPECIAL_FRANCE, exact: true }).check();
+    await chooseLabel(aliceItem(firstId), SPECIAL_FRANCE);
     await aliceItem(firstId).getByRole('button', { name: 'Save the change' }).click();
     await expect(bobItem(firstId).getByTestId('portion-marking')).toHaveText(SPECIAL_FRANCE);
     await expect(bobItem(firstId).getByTestId('portion-notice')).toHaveText('Access denied');

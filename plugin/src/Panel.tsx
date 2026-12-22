@@ -1,11 +1,11 @@
 import type { JSX } from 'preact';
 import { useCallback, useEffect, useMemo, useState } from 'preact/hooks';
 import type { BubbleContent } from './bubble-channel.ts';
-import type { SelectedContent, WriteOutcome } from './commands.ts';
+import type { SelectedContent } from './commands.ts';
 import { type CopyInClear, offersToProtect, watchedTextsOf } from './copies.ts';
 import { copyGuardOf, useCopyGuard } from './copy-guard.ts';
 import { type CopyWarning, CopyWarnings } from './CopyWarnings.tsx';
-import { DocumentLabel } from './DocumentLabel.tsx';
+import { type BaseLabelOutcome, DocumentLabel } from './DocumentLabel.tsx';
 import { type EnvelopeClient, envelopeClientFor, unavailableOpener } from './envelopes.ts';
 import {
   type EntryPointRequest,
@@ -13,6 +13,7 @@ import {
   useCopyReports,
   useDocumentLabel,
   useDocumentState,
+  useKnownLabels,
   useMenuEntryPoints,
   usePanelInPlace,
   useScreenMarking,
@@ -24,20 +25,13 @@ import {
   usePortionReadings,
 } from './hooks.ts';
 import { type Identity, resolveIdentity } from './identity.ts';
+import { useGivableLabels, useLabelSteps } from './label-steps.ts';
 import { logProblem } from './log.ts';
 import { messages } from './messages.ts';
 import { type EditorType, editorTypeOf, type PluginInfo } from './onlyoffice.ts';
-import {
-  type DocumentLabelRequest,
-  fetchAllowedLabels,
-  type LockHolder,
-  fetchBaseLabelChoices,
-  fetchPolicyLabels,
-  type LabelView,
-  policyService,
-} from './policy.ts';
+import { type DeclaredPolicy, type DocumentLabelRequest, fetchPolicy, type LabelQuestion, type LabelView, type LockHolder, policyService } from './policy.ts';
 import { documentIdOf, missionOf, policyOf, reportBaseLabelChange, reportExistingContentProtection } from './portal.ts';
-import { PortionDeletionForm, PortionForm, type ProtectionOffer } from './PortionForm.tsx';
+import { PortionChangeForm, PortionDeletionForm, PortionForm, type ProtectionOffer } from './PortionForm.tsx';
 import { PortionList } from './PortionList.tsx';
 import {
   EDITORS,
@@ -50,7 +44,7 @@ import {
   writeDocumentLabel,
   type WriteResult,
 } from './portions.ts';
-import { type PortionReading, PortionReader, shownLabelOf } from './readings.ts';
+import { type KnownLabels, labelOfCode, type PortionReading, PortionReader, shownLabelOf } from './readings.ts';
 
 // One empty list, so that the portions' readings do not restart on every render.
 const NO_PORTIONS: StoredPortion[] = [];
@@ -64,9 +58,9 @@ export function Panel({ pluginReady }: PanelProps): JSX.Element {
   const viewMode = useLoadable<boolean>(async () => (await pluginReady).isViewMode === true, [pluginReady]);
   // Until the editor says otherwise, nothing that writes is offered.
   const readOnly = viewMode.status !== 'loaded' || viewMode.value;
-  // The labels of the policy that governs the mission of the document's
-  // space, or else of the first policy.
-  const labels = useLoadable<LabelView[]>(async () => fetchPolicyLabels(policyOf(await pluginReady)), [pluginReady]);
+  // The policy that governs the mission of the document's space, or else the
+  // first policy.
+  const declaredPolicy = useLoadable<DeclaredPolicy>(async () => fetchPolicy(policyOf(await pluginReady)), [pluginReady]);
   const envelopes = useLoadable<EnvelopeClient>(async () => envelopeClientFor(await pluginReady), [pluginReady]);
   const reader = useMemo(
     () =>
@@ -95,10 +89,7 @@ export function Panel({ pluginReady }: PanelProps): JSX.Element {
   const editorType = editorInfo.status === 'loaded' ? editorInfo.value.type : null;
   const documentId = editorInfo.status === 'loaded' ? editorInfo.value.documentId : null;
   const userId = editorInfo.status === 'loaded' ? editorInfo.value.userId : null;
-  // The document's place, once the editor names it: the space of its
-  // mission, whose labels the forms offer, or outside any mission. No choice
-  // is asked for before it is known.
-  const knownPlace = editorInfo.status === 'loaded' ? { mission: editorInfo.value.mission } : null;
+  const mission = editorInfo.status === 'loaded' ? editorInfo.value.mission : null;
   // Until the editor says otherwise, the guard is on.
   const copyGuard = editorInfo.status !== 'loaded' || editorInfo.value.copyGuard;
   const copyRefused = useCopyGuard(copyGuard);
@@ -107,50 +98,37 @@ export function Panel({ pluginReady }: PanelProps): JSX.Element {
   const insertionHint = !readOnly && editor !== null && editor.insertsPortions ? editor.insertionHint : null;
   const offersPortions = insertionHint !== null;
 
-  const labelList = labels.status === 'loaded' ? labels.value : [];
-  const policy = labelList[0]?.policy ?? null;
-  // New portions only offer the labels the person's clearance allows: an
-  // author never writes what they could not read. Null until the policy is known.
-  const mission = knownPlace?.mission ?? null;
-  const allowedLabels = useLoadable<LabelView[] | null>(
-    async () => (policy === null || knownPlace === null ? null : fetchAllowedLabels(policy, mission)),
-    [policy, knownPlace === null, mission],
-  );
-  const offeredLabels = allowedLabels.status === 'loaded' ? allowedLabels.value : null;
-  // Until the author picks one, the base label is the least restrictive.
+  const policy = declaredPolicy.status === 'loaded' ? declaredPolicy.value.name : null;
+  // What a label is chosen for in the document, once the policy and the
+  // document's place are known: the space of its mission, or outside any.
+  const questionAbout = (role: LabelQuestion['role'], current: string | null): LabelQuestion | null =>
+    policy === null || editorInfo.status !== 'loaded' ? null : { policy, mission, role, current };
+  // A new portion only takes a label that the person's clearance allows: an
+  // author never writes what they could not read.
+  const newPortion = offersPortions ? questionAbout('portion', null) : null;
+  const newPortionSteps = useLabelSteps(newPortion);
+  const classifications = newPortionSteps.step?.classifications ?? null;
+  const mayLabelPortions = classifications?.some(({ refusal }) => refusal === null) ?? false;
+
+  // Until the author chooses one, the base label is the policy's default
+  // label.
+  const defaultLabel = declaredPolicy.status === 'loaded' ? declaredPolicy.value.defaultLabel : null;
   const storedBaseLabelCode = documentState?.baseLabelCode ?? null;
-  const baseLabelCode = storedBaseLabelCode ?? labelList[0]?.code ?? null;
+  const baseLabelCode = storedBaseLabelCode ?? defaultLabel?.code ?? null;
   const portions = documentState?.portions ?? NO_PORTIONS;
-  // Who else is changing the portions, and which labels the person may no
-  // longer read, among those of the policy, which the forms offer, those of
-  // the portions and those bound to what the panel read: a revocation applies
-  // at once.
-  const { othersLocks, unreadable } = usePortionLocks(documentId, userId, [
-    ...labelList.map((label) => label.code),
-    ...portions.map((portion) => portion.labelCode),
-    ...(reader?.boundLabelCodes() ?? []),
-  ]);
+  // The labels of the portions, in clear and bound to what the panel read.
+  const portionLabelCodes = [...portions.map((portion) => portion.labelCode), ...(reader?.boundLabelCodes() ?? [])];
+  const labels = useKnownLabels(policy, storedBaseLabelCode === null ? portionLabelCodes : [storedBaseLabelCode, ...portionLabelCodes]);
+  // Who else is changing the portions, and which of their labels the person
+  // may no longer read: a revocation applies at once.
+  const { othersLocks, unreadable } = usePortionLocks(documentId, userId, portionLabelCodes);
   const edit = usePortionEdit(documentId, mission, envelopes.status === 'loaded' ? envelopes.value : null, refresh, baseLabelCode, editorType, unreadable);
-  // Lowering the base label is reserved to administrators cleared for it.
-  // Until the choices for the current label are known, only it is offered.
-  const documentLoaded = documentState !== null;
-  const baseChoices = useLoadable<{ current: string | null; choices: LabelView[] } | null>(
-    async () =>
-      policy === null || !documentLoaded || knownPlace === null
-        ? null
-        : { current: storedBaseLabelCode, choices: await fetchBaseLabelChoices(policy, storedBaseLabelCode, mission) },
-    [policy, documentLoaded, storedBaseLabelCode, knownPlace === null, mission],
-  );
-  const offeredBaseLabels =
-    baseChoices.status === 'loaded' && baseChoices.value !== null && baseChoices.value.current === storedBaseLabelCode
-      ? baseChoices.value.choices
-      : labelList.filter((label) => label.code === baseLabelCode);
   const readings = usePortionReadings(portions, reader, unreadable);
 
   const activePortion = portions.find((portion) => portion.id === activePortionId) ?? null;
   usePortionBubble(
     pluginReady,
-    activePortion === null ? null : bubbleContentOf(activePortion, readings.get(activePortion.id) ?? null, labelList, copyGuard),
+    activePortion === null ? null : bubbleContentOf(activePortion, readings.get(activePortion.id) ?? null, labels, copyGuard),
     selectionChanges,
   );
 
@@ -169,13 +147,6 @@ export function Panel({ pluginReady }: PanelProps): JSX.Element {
   // guard off, nothing is looked for.
   const watched = useMemo(() => watchedTextsOf(portions, readings, moreRestrictiveLabels), [portions, readings, moreRestrictiveLabels]);
   const { copies, show } = useCopiesInClear(copyGuard ? editorType : null, watched);
-  // The editor's menus, and the warnings of copies in clear, only offer what
-  // the panel can carry out: a form that protects selected content.
-  const canProtect = offersPortions && offeredLabels !== null && offeredLabels.length > 0;
-  // The labels that the form offers, the ones the person may give. A protection
-  // that a warning starts is made under the label of the portion it copies, with
-  // no other to choose: without that label to give, the warning only shows.
-  const givable = canProtect && offeredLabels !== null ? new Set(offeredLabels.map((label) => label.code).filter((code) => !unreadable.has(code))) : null;
   // The label that a copy's warning names is that of the portion it copies,
   // which a protection of the copy is made under, and the portal's journal
   // records. The list keeps its identity while nothing it shows changes, which
@@ -188,12 +159,21 @@ export function Panel({ pluginReady }: PanelProps): JSX.Element {
         if (portion === undefined) {
           return [];
         }
-        const shown = shownLabelOf(portion, readings.get(portion.id) ?? null, labelList);
+        const shown = shownLabelOf(portion, readings.get(portion.id) ?? null, labels);
         return [{ copy, marking: shown.marking.text, labelCode: shown.label?.code ?? portion.labelCode }];
       }),
-    [copies, portions, readings, labelList],
+    [copies, portions, readings, labels],
   );
   useCopyReports(documentId, editorType, foundCopies);
+  // The editor's menus, and the warnings of copies in clear, only offer what
+  // the panel can carry out: a form that protects selected content. A
+  // protection that a warning starts is made under the label of the portion it
+  // copies, with no other to choose: without that label to give, the warning
+  // only shows.
+  const canProtect = offersPortions && mayLabelPortions;
+  const copiedLabels = [...new Set(foundCopies.map(({ labelCode }) => labelCode))].flatMap((code) => labels.get(code) ?? []);
+  const givableLabels = useGivableLabels(newPortion, copiedLabels);
+  const givable = canProtect ? new Set(givableLabels.map(({ code }) => code)) : null;
   const copyWarnings = foundCopies.map((found): CopyWarning => ({ ...found, protectOffered: offersToProtect(found.copy, found.labelCode, givable) }));
   // Whether the editor held back the last selection of a copy, as the author
   // types in a cell, which a selection would end: the panel says why for as
@@ -284,15 +264,21 @@ export function Panel({ pluginReady }: PanelProps): JSX.Element {
   const protectionOffer: ProtectionOffer = {
     requests: protectionRequest.count,
     requestedLabelCode: protectionRequest.labelCode,
+    givableLabels,
     onRead: async () => readSelection(editorTypeOf(await pluginReady)),
     onProtect: protect,
   };
 
-  const changeBaseLabel = async (code: string): Promise<WriteOutcome> => {
+  // The new base label was chosen from the one that `before` designates, null
+  // for none: written over another, it could lower it.
+  const changeBaseLabel = async (before: string | null, code: string): Promise<BaseLabelOutcome> => {
     if (policy === null) {
       return 'not-written';
     }
     const current = await refresh();
+    if (current.baseLabelCode !== before) {
+      return 'changed-meanwhile';
+    }
     const outcome = await writeDocumentLabel(
       { policy, baseLabelCode: code, portionLabelCodes: current.portions.map((portion) => portion.labelCode) },
       editorTypeOf(await pluginReady),
@@ -341,30 +327,26 @@ export function Panel({ pluginReady }: PanelProps): JSX.Element {
           {messages.cellBeingEdited}
         </p>
       )}
-      {labels.status === 'loading' && <p class="muted">{messages.loadingPolicy}</p>}
-      {labels.status === 'failed' && <p class="error">{messages.policyFailed(labels.reason)}</p>}
-      {labels.status === 'loaded' && (
+      {declaredPolicy.status === 'loading' && <p class="muted">{messages.loadingPolicy}</p>}
+      {declaredPolicy.status === 'failed' && <p class="error">{messages.policyFailed(declaredPolicy.reason)}</p>}
+      {declaredPolicy.status === 'loaded' && (
         <>
           <DocumentLabel
-            labels={offeredBaseLabels}
-            baseLabelCode={baseLabelCode}
+            baseMarking={storedBaseLabelCode === null ? (defaultLabel?.marking ?? null) : labelOfCode(labels, storedBaseLabelCode).marking}
             documentLabel={documentLabel}
-            readOnly={readOnly}
+            question={readOnly || documentState === null ? null : questionAbout('base', storedBaseLabelCode)}
             onBaseLabelChange={changeBaseLabel}
           />
           {insertionHint !== null && (
             <section aria-labelledby="new-portion-title">
               <h2 id="new-portion-title">{messages.newPortionTitle}</h2>
-              {allowedLabels.status === 'failed' && <p class="error">{messages.allowedLabelsFailed(allowedLabels.reason)}</p>}
-              {offeredLabels !== null && offeredLabels.length === 0 && (
+              {classifications !== null && !mayLabelPortions ? (
                 <p class="muted" data-testid="no-allowed-label">
                   {messages.noAllowedLabel}
                 </p>
-              )}
-              {offeredLabels !== null && offeredLabels.length > 0 && (
+              ) : (
                 <PortionForm
-                  labels={offeredLabels}
-                  unreadable={unreadable}
+                  steps={newPortionSteps}
                   purpose={{ kind: 'insertion', requested: insertionRequested, hint: insertionHint, protection: protectionOffer }}
                   onSubmit={insert}
                 />
@@ -376,7 +358,7 @@ export function Panel({ pluginReady }: PanelProps): JSX.Element {
       <PortionList
         portions={portions}
         readings={readings}
-        labels={labelList}
+        labels={labels}
         activePortionId={activePortionId}
         onSelect={selectPortion}
         notices={portionNotices(othersLocks, edit.notice)}
@@ -389,11 +371,12 @@ export function Panel({ pluginReady }: PanelProps): JSX.Element {
                 portionId: edit.underWay.portion.id,
                 form:
                   edit.underWay.kind === 'change' ? (
-                    <PortionForm
-                      labels={edit.underWay.choices}
-                      unreadable={unreadable}
-                      purpose={{ kind: 'change', labelCode: edit.underWay.label.code, text: edit.underWay.text, onCancel: edit.cancel }}
+                    <PortionChangeForm
+                      question={edit.underWay.question}
+                      firstStep={edit.underWay.firstStep}
+                      text={edit.underWay.text}
                       onSubmit={edit.save}
+                      onCancel={edit.cancel}
                     />
                   ) : (
                     <PortionDeletionForm onConfirm={edit.confirmDeletion} onCancel={edit.cancel} />
@@ -408,7 +391,7 @@ export function Panel({ pluginReady }: PanelProps): JSX.Element {
 // What the bubble shows of the portion that holds the cursor: only a text its
 // reader has, with the marking and the warning the panel shows next to it,
 // and whether the bubble refuses to copy the text out.
-function bubbleContentOf(portion: StoredPortion, reading: PortionReading | null, labels: LabelView[], copyGuard: boolean): BubbleContent | null {
+function bubbleContentOf(portion: StoredPortion, reading: PortionReading | null, labels: KnownLabels, copyGuard: boolean): BubbleContent | null {
   const text = reading?.status === 'opened' || reading?.status === 'unencrypted' ? reading.text : null;
   if (reading === null || text === null) {
     return null;

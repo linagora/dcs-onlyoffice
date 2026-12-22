@@ -40,7 +40,7 @@ test('the French officer uploads an unlabelled DOCX, which opens in the editor w
   const documentId = await openedDocumentId(page);
   expect(documentId).toMatch(/^compte-rendu-de-mission-ete-[0-9a-f]{8}$/);
   await expect(page).toHaveTitle(UPLOADED_NAME);
-  await expect(pluginPanel(page).getByLabel('Base label')).toHaveValue(DIFFUSION_RESTREINTE_CODE);
+  await expect(pluginPanel(page).getByTestId('base-label-marking')).toHaveText(DIFFUSION_RESTREINTE);
   await expect(pluginPanel(page).getByTestId('document-label-marking')).toHaveText(DIFFUSION_RESTREINTE);
 
   // The stored file holds the base label part and a binding of the document

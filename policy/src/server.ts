@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import type { KeySigner } from '@dcs/pkcs11';
 import { fastify, type FastifyInstance, type FastifyRequest } from 'fastify';
-import { accessDecision } from './access.ts';
+import { accessDecision, clearanceBounds } from './access.ts';
 import { type DesignatedLabel, type LabelDates, type Originator, readOriginatorLabel, reviewDateFor, serializeOriginatorLabel } from './adatp4774.ts';
 import { DEFAULT_DOCUMENT_PARTS, serializeDocumentBinding } from './adatp4778.ts';
 import { registerErrorHandler } from './errors.ts';
@@ -14,18 +14,22 @@ import { type ClearanceTerms, type ClearanceTermsRequest, clearanceChoicesOf, re
 import { currentClearanceOf } from './directory/lookup.ts';
 import { type ClearanceDirectoryOptions, prepareClearanceDirectory } from './directory/seed.ts';
 import {
+  defaultLabelOf,
   enumerateValidLabels,
   type Label,
   type LabelCategory,
   labelCode,
   type LabelRequest,
+  namedParts,
   parseLabelCode,
   policyNameOfCode,
   validateLabel,
 } from './labels.ts';
 import { loadLabelMapping, mappedSensitivityLabel } from './label-mapping.ts';
+import { allBounds, type LabelParts, labelRulesOf } from './label-rules.ts';
+import { type LabelOffer, labelStep, type NamedChoices, partsOf } from './label-steps.ts';
 import { type Marking, renderMarking } from './marking.ts';
-import { isStringList, readTextField, unknownArray } from './guards.ts';
+import { isStringList, readField, readTextField, unknownArray } from './guards.ts';
 import { registerLabelAssertions } from './label-assertion.ts';
 import { type MissionProfileOptions, MissionProfiles, type OpenMission } from './mission-profile/registry.ts';
 import { registerMissionProfiles } from './mission-profile/routes.ts';
@@ -34,6 +38,7 @@ import {
   type LabelRole,
   offeredFor,
   openMissionOf,
+  placeBounds,
   type PlaceRefusal,
   type PolicyLabel,
   placeRefusal,
@@ -42,7 +47,15 @@ import {
 import type { PackageKind } from './opc.ts';
 import { deriveOpentdfState, labelAttributes } from './opentdf.ts';
 import { acceptPackages, type DocumentLabelOf, registerPackageSignatures } from './package-signing.ts';
-import { computeDocumentLabel, type DocumentLabelResult, isMoreRestrictive, requireClearPartsForNationalContexts, requireRollupIndicators, type RollupRule } from './rollup.ts';
+import {
+  computeDocumentLabel,
+  type DocumentLabelResult,
+  isMoreRestrictive,
+  raisingBounds,
+  requireClearPartsForNationalContexts,
+  requireRollupIndicators,
+  type RollupRule,
+} from './rollup.ts';
 import type { SecurityPolicy } from './spif/model.ts';
 import { policyNamed } from './spif/lookup.ts';
 import { PortionLocks, registerPortionLocks } from './portion-locks.ts';
@@ -129,6 +142,13 @@ type LabelViews = { ok: true; views: LabelView[] } | { ok: false; error: string 
 
 type PolicyLabelLookup = ({ ok: true } & PolicyLabel) | { ok: false; error: string };
 
+// The labels a caller may give, whether those that would lower the one in
+// force are left out of them, and which labels their clearance allows.
+interface CallerOffer extends LabelOffer {
+  raisingOnly: boolean;
+  readable: (label: Label) => boolean;
+}
+
 interface PolicyParams {
   policy: string;
 }
@@ -151,6 +171,7 @@ export async function buildPolicyServer(options: PolicyServerOptions): Promise<F
   const rollupRule = options.rollupRule ?? 'clear-parts';
   requireRollupIndicators(policies, rollupRule);
   requireClearPartsForNationalContexts(policies, rollupRule);
+  const defaultLabels = new Map(policies.map((policy) => [policy, defaultLabelOf(policy)]));
   const administratorsGroup = options.administratorsGroup ?? 'dcs-maquette-admin';
   // Each request is known by a random identifier, which an error's answer
   // gives and the log holds.
@@ -218,11 +239,15 @@ export async function buildPolicyServer(options: PolicyServerOptions): Promise<F
     return mappedSensitivityLabel(labelMapping, labelCode(found.policy, withoutInformativeCategories(found.label)));
   };
 
-  const leastRestrictiveLabel = (): { policy: SecurityPolicy; label: Label } | null => {
+  // The default label of a policy, null when it allows no label.
+  const defaultLabelUnder = (policy: SecurityPolicy): Label | null => defaultLabels.get(policy) ?? null;
+
+  // The label under which a document without a base label counts, as the panel
+  // shows it.
+  const defaultLabelOfFirstPolicy = (): PolicyLabel | null => {
     const [policy] = policies;
-    const enumeration = policy === undefined ? null : enumerateValidLabels(policy);
-    const [label] = enumeration?.ok === true ? enumeration.labels : [];
-    return policy === undefined || label === undefined ? null : { policy, label };
+    const label = policy === undefined ? null : defaultLabelUnder(policy);
+    return policy === undefined || label === null ? null : { policy, label };
   };
 
   // The views of a policy's valid labels that `keep` keeps.
@@ -311,7 +336,13 @@ export async function buildPolicyServer(options: PolicyServerOptions): Promise<F
     now,
   );
 
-  app.get('/policies', async () => policies.map((policy) => ({ name: policy.name, oid: policy.oid })));
+  // The policies, each with its default label.
+  app.get<{ Querystring: LanguageQuery }>('/policies', async (request) =>
+    policies.map((policy) => {
+      const label = defaultLabelUnder(policy);
+      return { name: policy.name, oid: policy.oid, defaultLabel: label === null ? null : toView(policy, label, request.query.lang ?? defaultLanguage) };
+    }),
+  );
 
   // What the provisioning job applies to OpenTDF.
   app.get<{ Params: PolicyParams }>('/policies/:policy/opentdf', async (request, reply) => {
@@ -379,36 +410,85 @@ export async function buildPolicyServer(options: PolicyServerOptions): Promise<F
     if (!place.ok) {
       return reply.code(place.status).send({ error: place.error });
     }
-    const clearance = await callerClearance(request, policy);
-    const views = labelViews(
-      policy,
-      request.query.lang ?? defaultLanguage,
-      (label) => accessDecision(policy, clearance, label) && offeredFor(policy, place.mission, 'portion', label, null),
-    );
+    const { allows } = await offerFor(request, policy, 'portion', place.mission, null);
+    const views = labelViews(policy, request.query.lang ?? defaultLanguage, allows);
     return views.ok ? views.views : reply.code(422).send({ error: views.error });
   });
 
-  // The labels the caller may put instead of `current`, for that role in a
-  // document of the mission's space, or outside any mission: raising it only,
-  // since lowering it shows what it covers to more readers, unless the caller
-  // is an administrator whose clearance allows it.
-  // With `readableOnly`, only the labels the caller's clearance allows.
-  const replacingLabels = async (
-    request: FastifyRequest,
-    policy: SecurityPolicy,
-    language: string,
-    current: Label | null,
-    { role, mission, readableOnly }: { role: LabelRole; mission: OpenMission | null; readableOnly: boolean },
-  ): Promise<LabelViews> => {
+  // What the caller may give for that role in a document of the mission's
+  // space, or outside any mission, instead of `current`, the label in force,
+  // null when there is none: raising it only, since lowering it shows what it
+  // covers to more readers, unless the caller is an administrator whose
+  // clearance allows it; and for a portion, only what the caller's clearance
+  // allows.
+  const offerFor = async (request: FastifyRequest, policy: SecurityPolicy, role: LabelRole, mission: OpenMission | null, current: Label | null): Promise<CallerOffer> => {
     const clearance = await callerClearance(request, policy);
-    const mayLower = current === null || (callerIsAdministrator(request, administratorsGroup) && accessDecision(policy, clearance, current));
-    const lowers = (label: Label): boolean => current !== null && isMoreRestrictive(policy, current, label);
-    return labelViews(
-      policy,
-      language,
-      (label) => (mayLower || !lowers(label)) && (!readableOnly || accessDecision(policy, clearance, label)) && offeredFor(policy, mission, role, label, current),
-    );
+    const readable = (label: Label): boolean => accessDecision(policy, clearance, label);
+    const mayLower = current === null || (callerIsAdministrator(request, administratorsGroup) && readable(current));
+    const raising = mayLower ? null : raisingBounds(policy, current);
+    const allows = (label: Label): boolean =>
+      (mayLower || !isMoreRestrictive(policy, current, label)) && (role === 'base' || readable(label)) && offeredFor(policy, mission, role, label, current);
+    const rules = labelRulesOf(policy);
+    const asItIs = current === null || !allows(current) ? null : partsOf(policy, current);
+    return {
+      rules,
+      bounds: allBounds([placeBounds(policy, mission, role), ...(role === 'portion' ? [clearanceBounds(policy, clearance)] : []), ...(raising === null ? [] : [raising])]),
+      asItIs: asItIs !== null && [...asItIs.categories].every((category) => rules.categories.includes(category)) ? asItIs : null,
+      allows,
+      raisingOnly: raising !== null,
+      readable,
+    };
   };
+
+  // A label chosen step by step, whatever the number of categories (ADR
+  // 0023): what the caller may still choose beside the choices so far, and
+  // the label they form. Without choices, it starts from the label in force,
+  // the default label for a document without a base label; from the least
+  // restrictive one of its mission's space, for a new document there; or from
+  // nothing, for a new portion.
+  app.post<{ Params: PolicyParams; Querystring: LanguageQuery & MissionQuery }>('/policies/:policy/labels/steps', async (request, reply) => {
+    const policy = findPolicy(request.params.policy);
+    if (policy === null) {
+      return reply.code(404).send({ error: `Unknown policy ${request.params.policy}` });
+    }
+    const asked = readStepRequest(request.body);
+    if (asked === null) {
+      return reply.code(400).send({ error: 'Expected { role: "base" | "portion", current: label code or null, choices: { classification: name or null, categories: [{ tagSet, values }] } or null }' });
+    }
+    if (asked.role === 'portion' && clearanceDirectory === undefined) {
+      return reply.code(503).send({ error: 'The policy service keeps no clearance directory' });
+    }
+    const current = asked.current === null ? null : labelFromCode(policy, asked.current);
+    if (asked.current !== null && current === null) {
+      return reply.code(422).send({ error: `${asked.current} is not a valid label of ${policy.name}` });
+    }
+    const named = asked.choices === null ? null : namedParts(policy, asked.choices);
+    if (named !== null && named.errors.length > 0) {
+      return reply.code(422).send({ error: named.errors.join('; ') });
+    }
+    const place = await missionOfChoices(request, policy);
+    if (!place.ok) {
+      return reply.code(place.status).send({ error: place.error });
+    }
+    const isUnlabelled = asked.role === 'base' && place.mission === null && current === null;
+    const inForce = isUnlabelled ? defaultLabelUnder(policy) : current;
+    const offer = await offerFor(request, policy, asked.role, place.mission, inForce);
+    const start = (): LabelParts | null => {
+      if (inForce !== null) {
+        return partsOf(policy, inForce);
+      }
+      return asked.role === 'base' ? offer.rules.leastRestrictive(offer.bounds) : null;
+    };
+    const chosen = named === null ? start() : { classification: named.classification, categories: new Set(named.selected.map(({ category }) => category)) };
+    const language = request.query.lang ?? defaultLanguage;
+    const step = labelStep(policy, offer, chosen ?? { classification: null, categories: new Set() }, language);
+    return {
+      ...step,
+      label: step.label === null ? null : toView(policy, step.label, language),
+      readable: step.label !== null && offer.readable(step.label),
+      raisingOnly: offer.raisingOnly,
+    };
+  });
 
   // The base labels the caller may give a document: any label.
   app.get<{ Params: PolicyParams; Querystring: LanguageQuery & MissionQuery & { current?: unknown } }>(
@@ -430,7 +510,8 @@ export async function buildPolicyServer(options: PolicyServerOptions): Promise<F
       if (!place.ok) {
         return reply.code(place.status).send({ error: place.error });
       }
-      const views = await replacingLabels(request, policy, request.query.lang ?? defaultLanguage, current, { role: 'base', mission: place.mission, readableOnly: false });
+      const { allows } = await offerFor(request, policy, 'base', place.mission, current);
+      const views = labelViews(policy, request.query.lang ?? defaultLanguage, allows);
       return views.ok ? views.views : reply.code(422).send({ error: views.error });
     },
   );
@@ -457,31 +538,36 @@ export async function buildPolicyServer(options: PolicyServerOptions): Promise<F
       if (!place.ok) {
         return reply.code(place.status).send({ error: place.error });
       }
-      const views = await replacingLabels(request, policy, request.query.lang ?? defaultLanguage, current, { role: 'portion', mission: place.mission, readableOnly: true });
+      const { allows } = await offerFor(request, policy, 'portion', place.mission, current);
+      const views = labelViews(policy, request.query.lang ?? defaultLanguage, allows);
       return views.ok ? views.views : reply.code(422).send({ error: views.error });
     },
   );
 
   // Whether a new label, of a document's base label or of a portion, lowers
-  // the previous one: a reader it allows may be refused the previous one.
+  // the previous one: a reader it allows may be refused the previous one. The
+  // previous one is null for a document that had no base label, and counted
+  // as the default label.
   app.post('/labels/lowering', async (request, reply) => {
-    const fromCode = readTextField(request.body, 'from');
     const toCode = readTextField(request.body, 'to');
-    if (fromCode === null || toCode === null) {
-      return reply.code(400).send({ error: 'Expected { from, to }' });
+    const fromCode = readField(request.body, 'from');
+    if (toCode === null || (fromCode !== null && typeof fromCode !== 'string')) {
+      return reply.code(400).send({ error: 'Expected { from: label code or null, to: label code }' });
     }
-    const from = labelOfCode(fromCode);
     const to = labelOfCode(toCode);
-    if (from === null || to === null || from.policy !== to.policy) {
-      return reply.code(422).send({ error: `${fromCode} and ${toCode} are not two valid labels of one policy` });
+    if (to === null) {
+      return reply.code(422).send({ error: `${toCode} is not a valid label` });
     }
-    return { lowering: isMoreRestrictive(from.policy, from.label, to.label) };
+    const from = fromCode === null ? defaultLabelUnder(to.policy) : labelFromCode(to.policy, fromCode);
+    if (from === null) {
+      return reply.code(422).send({ error: `${fromCode ?? 'The default label'} is not a valid label of ${to.policy.name}` });
+    }
+    return { lowering: isMoreRestrictive(to.policy, from, to.label) };
   });
 
   // Whether the caller may open documents with these base labels, which cover
-  // their content in clear, and the labels decided. A document without a base
-  // label counts as the least restrictive label of the first policy, as the
-  // panel shows it; an invalid label is refused.
+  // their content in clear, and the labels decided; an invalid label is
+  // refused.
   app.post<{ Querystring: LanguageQuery }>('/labels/decisions', async (request, reply) => {
     const codes = readCodeList(request.body);
     if (codes === null) {
@@ -491,7 +577,7 @@ export async function buildPolicyServer(options: PolicyServerOptions): Promise<F
     const clearanceUnder = callerClearances(request);
     const decisions = [];
     for (const code of codes) {
-      const decided = code === null ? leastRestrictiveLabel() : labelOfCode(code);
+      const decided = code === null ? defaultLabelOfFirstPolicy() : labelOfCode(code);
       if (decided === null) {
         decisions.push({ granted: false, label: null });
         continue;
@@ -634,14 +720,14 @@ export async function buildPolicyServer(options: PolicyServerOptions): Promise<F
 
   const { bindingSignature } = options;
   if (bindingSignature !== undefined) {
-    // A document without a base label counts as the least restrictive label
-    // of the first policy, as the panel shows it. The policy service computed
-    // the signed label: it names the label authority as its originator, as
-    // the subject of its certificate names it, if that subject is not empty.
+    // A document without a base label counts as the default label of the
+    // first policy, as the panel shows it. The policy service computed the
+    // signed label: it names the label authority as its originator, as the
+    // subject of its certificate names it, if that subject is not empty.
     const authorityName = distinguishedNameOf(bindingSignature.signer.certificate);
     const labelAuthority: Originator | null = authorityName === '' ? null : { idType: 'directoryName', name: authorityName };
     const documentLabelOf: DocumentLabelOf = (baseCode, portionCodes, storedLabelXml) => {
-      const base = baseCode === null ? leastRestrictiveLabel() : labelOfCode(baseCode);
+      const base = baseCode === null ? defaultLabelOfFirstPolicy() : labelOfCode(baseCode);
       if (base === null) {
         return { ok: false, error: 'The base label designates no valid label' };
       }
@@ -706,7 +792,7 @@ export async function buildPolicyServer(options: PolicyServerOptions): Promise<F
         return read.ok ? read.code : null;
       },
       documentLabelOf,
-      placeRefusalOf: (mission, baseCode, portionCodes) => placeRefusalOf(mission, baseCode === null ? leastRestrictiveLabel() : labelOfCode(baseCode), portionCodes),
+      placeRefusalOf: (mission, baseCode, portionCodes) => placeRefusalOf(mission, baseCode === null ? defaultLabelOfFirstPolicy() : labelOfCode(baseCode), portionCodes),
     });
     // Uploads share the portal's secret, and end signed as a save.
     registerUploads(app, {
@@ -848,6 +934,27 @@ function moreRestrictiveCodes(policy: SecurityPolicy, base: Label, portionCodes:
   });
 }
 
+interface StepRequest {
+  role: LabelRole;
+  current: string | null;
+  choices: NamedChoices | null;
+}
+
+function readStepRequest(body: unknown): StepRequest | null {
+  const role = readTextField(body, 'role');
+  const current = readField(body, 'current');
+  const choices = readField(body, 'choices');
+  if ((role !== 'base' && role !== 'portion') || (current !== null && typeof current !== 'string')) {
+    return null;
+  }
+  if (choices === null) {
+    return { role, current, choices: null };
+  }
+  const classification = readField(choices, 'classification');
+  const categories = readNamedCategories(choices);
+  return categories === null || (classification !== null && typeof classification !== 'string') ? null : { role, current, choices: { classification, categories } };
+}
+
 interface DecisionRequest {
   code: string;
   clearance: ClearanceTermsRequest | null;
@@ -915,10 +1022,14 @@ function toView(policy: SecurityPolicy, label: Label, language: string): LabelVi
 }
 
 function parseLabelRequest(body: unknown): LabelRequest | null {
-  if (typeof body !== 'object' || body === null || !('classification' in body) || typeof body.classification !== 'string') {
-    return null;
-  }
-  const rawCategories = unknownArray('categories' in body ? body.categories : []);
+  const classification = readTextField(body, 'classification');
+  const categories = readNamedCategories(body);
+  return classification === null || categories === null ? null : { classification, categories };
+}
+
+// The categories a request names by tag set, none when it leaves them out.
+function readNamedCategories(body: unknown): LabelRequest['categories'] | null {
+  const rawCategories = unknownArray(typeof body === 'object' && body !== null && 'categories' in body ? body.categories : []);
   if (rawCategories === null) {
     return null;
   }
@@ -933,5 +1044,5 @@ function parseLabelRequest(body: unknown): LabelRequest | null {
     }
     categories.push({ tagSet: raw.tagSet, values });
   }
-  return { classification: body.classification, categories };
+  return categories;
 }

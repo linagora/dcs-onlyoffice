@@ -6,6 +6,7 @@ import { bindingCertificate, documentLogEntries, newBindingKey, storeDocument, w
 import { openDocument, openNewDocument } from './support/documents.ts';
 import { BINDING_NAMESPACE, DOCX_TYPE, inspectDocx } from './support/docx.ts';
 import { expect, test } from './support/fixtures.ts';
+import { setBaseLabel } from './support/labels.ts';
 import { markedText } from './support/marker.ts';
 import { pluginPanel } from './support/plugin.ts';
 import { forceSavedDocx, insertPortion, leaveAndWaitForSave, storedDocx, storedFile } from './support/portions.ts';
@@ -35,7 +36,7 @@ const TEMPLATE = new URL('../../deploy/demo/documents/exercise-northwind.docx', 
 // The signed file of a new document labelled DIFFUSION RESTREINTE.
 async function signedFile(page: Page): Promise<Buffer> {
   const documentId = await openNewDocument(page, 'exercise-northwind.docx');
-  await pluginPanel(page).getByLabel('Base label').selectOption({ label: DIFFUSION_RESTREINTE });
+  await setBaseLabel(page, DIFFUSION_RESTREINTE);
   await forceSavedDocx(page, documentId, (saved) => saved.bindings[0]?.signed === true);
   return storedFile(page, documentId);
 }
@@ -118,7 +119,7 @@ test("another document's signed file put in a document's place is logged, when i
 
 test('an earlier signed version of a document put back in its place is logged, when it is served, as not the latest, and still opens', async ({ page }) => {
   const documentId = await openNewDocument(page, 'exercise-northwind.docx');
-  await pluginPanel(page).getByLabel('Base label').selectOption({ label: DIFFUSION_RESTREINTE });
+  await setBaseLabel(page, DIFFUSION_RESTREINTE);
   await forceSavedDocx(page, documentId, (saved) => saved.bindings[0]?.signed === true);
   const earlier = await storedFile(page, documentId);
   await insertPortion(page, { marking: DIFFUSION_RESTREINTE, text: markedText('Fictional paragraph of a later version') });
@@ -160,7 +161,7 @@ test('a file stored before signing existed is logged as unsigned, opens, and is 
   await expect.poll(() => documentLogEntries(since, 'Stored file unsigned', documentId)).toContainEqual(expect.objectContaining({ servedTo: 'document-server' }));
   expect(documentLogEntries(since, 'Stored file no longer matches its signature', documentId)).toEqual([]);
 
-  await pluginPanel(page).getByLabel('Base label').selectOption({ label: SPECIAL_FRANCE });
+  await setBaseLabel(page, SPECIAL_FRANCE);
 
   const saved = await forceSavedDocx(page, documentId, (docx) => docx.bindings[0]?.signed === true);
   const parts = saved.bindableParts.length;
@@ -175,7 +176,7 @@ test('a save that the token cannot sign is stored with a binding that references
   await withUnreachableToken(async () => {
     const since = new Date();
     // The panel writes the binding again, with its six parts.
-    await pluginPanel(page).getByLabel('Base label').selectOption({ label: SPECIAL_FRANCE });
+    await setBaseLabel(page, SPECIAL_FRANCE);
 
     const saved = await forceSavedDocx(page, documentId, (docx) => docx.baseLabel === SPECIAL_FRANCE_CODE && docx.bindings[0]?.signed === false);
     expect([...(saved.bindings[0]?.references ?? [])].sort()).toEqual(saved.bindableParts.map((part) => `pack:///${encodeURI(part)}`).sort());
@@ -188,7 +189,7 @@ test('a save that the token cannot sign is stored with a binding that references
     await home.close();
   });
 
-  await pluginPanel(page).getByLabel('Base label').selectOption({ label: DIFFUSION_RESTREINTE });
+  await setBaseLabel(page, DIFFUSION_RESTREINTE);
   await forceSavedDocx(page, documentId, (docx) => docx.baseLabel === DIFFUSION_RESTREINTE_CODE && docx.bindings[0]?.signed === true);
 });
 
@@ -235,7 +236,7 @@ test('after a change of the key that signs document label bindings, a file signe
     expect(documentLogEntries(since, 'Stored file no longer matches its signature', documentId)).toEqual([]);
     expect((await storedDocx(page, documentId)).bindings[0]?.signingCertificate).toBe(certificateBody(bindingCertificate()));
 
-    await pluginPanel(page).getByLabel('Base label').selectOption({ label: SPECIAL_FRANCE });
+    await setBaseLabel(page, SPECIAL_FRANCE);
     const saved = await forceSavedDocx(page, documentId, (docx) => docx.baseLabel === SPECIAL_FRANCE_CODE && docx.bindings[0]?.signed === true);
     expect(saved.bindings[0]?.signingCertificate).toBe(certificateBody(bindingCertificate(newKey.BINDING_SIGNING_KEY_LABEL)));
   });
