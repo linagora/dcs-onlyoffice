@@ -3,6 +3,7 @@ import { language } from './messages.ts';
 import { whenPluginReady } from './onlyoffice.ts';
 import { Panel } from './Panel.tsx';
 import './panel.css';
+import './label-choice.css';
 
 const pluginReady = whenPluginReady();
 

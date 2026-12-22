@@ -12,6 +12,8 @@ const STORED_DOCUMENT_LABEL_HEADER = 'x-stored-document-label';
 // portal stored for that document.
 export const DOCUMENT_ID_HEADER = 'x-document-id';
 export const LATEST_SIGNATURE_HEADER = 'x-latest-signature';
+// The mission whose space a document to sign belongs to, URI-encoded.
+const DOCUMENT_MISSION_HEADER = 'x-document-mission';
 // Beyond these, once encoded, the headers could together exceed what the
 // policy service accepts, 16 KiB.
 const STORED_CUSTOM_PROPERTIES_LIMIT = 8 * 1024;
@@ -71,8 +73,18 @@ type BindingVerification = (
 // Where the portal serves a stored file.
 export type ServedTo = 'document-server' | 'download';
 
-// The stored document a package is, as the policy service needs to know it.
-type DocumentRef = Pick<StoredDocument, 'id' | 'format'>;
+// The stored document a package is, as the policy service needs to know it:
+// the mission whose space it belongs to holds its labels to the mission's
+// terms (ADR 0022).
+type DocumentRef = Pick<StoredDocument, 'id' | 'format' | 'mission'>;
+
+// A save or an upload that the policy service refuses to sign, with the
+// reason: its labels take the document out of its mission's space, or into
+// one when it is outside any mission (ADR 0022). The portal does not store
+// it.
+export interface RefusedSigning {
+  refused: string;
+}
 
 // A stored document whose file is being served, with the latest signature
 // the portal stored for it when it looked the document up, before it read
@@ -89,6 +101,21 @@ export interface SignedFile {
   content: Uint8Array;
   signatureValue: string | null;
 }
+
+// What becomes of a save: the file to store; or why the portal does not
+// store it, when the policy service refused its labels, or could not check
+// those of a document of a mission's space (ADR 0022).
+export type SaveSigning = { ok: true; file: SignedFile } | { ok: false; refused: string };
+
+// Why a save of a document of a mission's space is not stored when the
+// policy service could not check its labels.
+export const UNCHECKED_LABELS = 'The policy service could not check the labels of a document of a mission space';
+
+// What the policy service did with a file's binding: wrote it, signed, or
+// unsigned when its token could not sign; wrote none, for a package without
+// labels; refused labels that leave the document's place; or could not
+// answer, the failure then logged.
+type WrittenBinding = { outcome: 'written'; file: SignedFile } | { outcome: 'none' } | { outcome: 'refused'; reason: string } | { outcome: 'failed' };
 
 // Where the label an uploaded file carries comes from: the platform's base
 // label part, an ADatP-4778 binding, or a sensitivity label that the label
@@ -138,7 +165,12 @@ export interface UploadRefusal {
 // and the one the save held otherwise: when the policy service could not be
 // reached, or refused to sign, as it does labels in clear that name no valid
 // label. An uploaded file, which the policy service prepares first, is
-// refused instead: its uploader still has it.
+// refused instead: its uploader still has it. A save or an upload whose
+// labels take the document out of its mission's space, or into one when it
+// is outside any mission, is refused too, as the policy service refuses to
+// sign it, and so is a save of a document of a mission's space whose labels
+// the policy service could not check: the Document Server keeps it (ADR
+// 0022).
 export class BindingSignatures {
   #policyUrl: string;
   #secret: string;
@@ -165,16 +197,32 @@ export class BindingSignatures {
   // action id come from the stored file's custom properties; and the panel
   // dates each binding it writes, so the document label keeps the dates of
   // the label the stored file's binding holds while it stays the same.
-  async signed(file: Uint8Array, document: DocumentRef, stored: Uint8Array | null): Promise<SignedFile> {
+  async signed(file: Uint8Array, document: DocumentRef, stored: Uint8Array | null): Promise<SaveSigning> {
     const headers = stored === null ? {} : await this.#storedFileHeaders(stored, document.id);
-    return (await this.#withWrittenBinding(file, document, headers, 'The binding of a save could not be signed')) ?? { content: file, signatureValue: null };
+    const written = await this.#withWrittenBinding(file, document, headers, 'The binding of a save could not be signed');
+    switch (written.outcome) {
+      case 'written':
+        return { ok: true, file: written.file };
+      case 'refused':
+        return { ok: false, refused: written.reason };
+      case 'failed':
+        if (document.mission !== null) {
+          this.#log.error({ documentId: document.id, mission: document.mission }, 'A save is not stored: the policy service could not check its labels');
+          return { ok: false, refused: UNCHECKED_LABELS };
+        }
+        return { ok: true, file: { content: file, signatureValue: null } };
+      case 'none':
+        return { ok: true, file: { content: file, signatureValue: null } };
+    }
   }
 
   // The label an uploaded file carries, where it comes from, and whether its
   // binding signature matched, or why the policy service refuses the file,
-  // sent as the format its name gives.
-  async readUpload(file: Uint8Array, format: DocumentFormat): Promise<{ ok: true; value: UploadReading } | UploadRefusal> {
-    return this.#uploadStep('/uploads/read', file, format, async (response) => readUploadReading(await response.json()));
+  // sent as the format its name gives, into the mission's space or outside
+  // any mission when it is null.
+  async readUpload(file: Uint8Array, format: DocumentFormat, mission: string | null): Promise<{ ok: true; value: UploadReading } | UploadRefusal> {
+    const route = mission === null ? '/uploads/read' : `/uploads/read?mission=${encodeURIComponent(mission)}`;
+    return this.#uploadStep(route, file, format, async (response) => readUploadReading(await response.json()));
   }
 
   // An uploaded file with the platform's parts, which the policy service
@@ -217,25 +265,40 @@ export class BindingSignatures {
     }
   }
 
-  // A prepared upload with its binding signed; null when the policy service
-  // could not sign it.
-  async signedUpload(prepared: PreparedUpload, documentId: string): Promise<SignedFile | null> {
-    const written = await this.#withWrittenBinding(prepared.file, { id: documentId, format: prepared.format }, {}, 'The binding of an upload could not be signed');
-    return written === null || written.signatureValue === null ? null : written;
+  // A prepared upload with its binding signed, for a document of the
+  // mission's space or outside any mission when it is null; null when the
+  // policy service could not sign it.
+  async signedUpload(prepared: PreparedUpload, documentId: string, mission: string | null): Promise<SignedFile | RefusedSigning | null> {
+    const written = await this.#withWrittenBinding(prepared.file, { id: documentId, format: prepared.format, mission }, {}, 'The binding of an upload could not be signed');
+    if (written.outcome === 'refused') {
+      return { refused: written.reason };
+    }
+    return written.outcome === 'written' && written.file.signatureValue !== null ? written.file : null;
   }
 
   // Asks the policy service to write and sign the file's binding, and gives
   // the file with the parts it wrote, its binding among them: signed for the
   // document, or unsigned when its token could not sign, the failure then
-  // logged. Null when it wrote no binding, for a package without labels, or
-  // could not answer, the failure then logged.
-  async #withWrittenBinding(file: Uint8Array, document: DocumentRef, headers: Record<string, string>, failure: string): Promise<SignedFile | null> {
-    let answer: SignatureAnswer;
+  // logged; or what else it did.
+  async #withWrittenBinding(file: Uint8Array, document: DocumentRef, headers: Record<string, string>, failure: string): Promise<WrittenBinding> {
+    let answer: SignatureAnswer | RefusedSigning;
+    const placed: Record<string, string> = document.mission === null ? {} : { [DOCUMENT_MISSION_HEADER]: encodeURIComponent(document.mission) };
     try {
-      answer = await this.#ask('/bindings/sign', file, document.format, readSignatureAnswer, { ...headers, [DOCUMENT_ID_HEADER]: document.id }, readUnsignedAnswer);
+      answer = await this.#ask<SignatureAnswer | RefusedSigning>(
+        '/bindings/sign',
+        file,
+        document.format,
+        readSignatureAnswer,
+        { ...headers, [DOCUMENT_ID_HEADER]: document.id, ...placed },
+        readFailedSigning,
+      );
     } catch (error: unknown) {
       this.#log.error({ documentId: document.id, err: error }, failure);
-      return null;
+      return { outcome: 'failed' };
+    }
+    if ('refused' in answer) {
+      this.#log.warn({ documentId: document.id, mission: document.mission, reason: answer.refused }, 'The policy service refused labels that leave the place of the document');
+      return { outcome: 'refused', reason: answer.refused };
     }
     if (answer.replacement !== null) {
       this.#log.warn({ documentId: document.id, ...answer.replacement }, 'Document label replaced at save');
@@ -245,13 +308,16 @@ export class BindingSignatures {
     }
     const binding = answer.signed ?? answer.unsigned?.binding ?? null;
     if (binding === null) {
-      return null;
+      return { outcome: 'none' };
     }
     const zip = await JSZip.loadAsync(file);
     for (const written of [...answer.parts, binding]) {
       zip.file(written.part, written.xml);
     }
-    return { content: await zip.generateAsync({ type: 'uint8array', compression: 'DEFLATE' }), signatureValue: answer.signed?.signatureValue ?? null };
+    return {
+      outcome: 'written',
+      file: { content: await zip.generateAsync({ type: 'uint8array', compression: 'DEFLATE' }), signatureValue: answer.signed?.signatureValue ?? null },
+    };
   }
 
   // Checks a stored file being served, aside: it is served all the same. A
@@ -454,6 +520,19 @@ function readSignatureAnswer(body: unknown): SignatureAnswer | null {
 
 // The status of the policy service's answer when its token could not sign.
 const SIGNER_UNAVAILABLE = 503;
+// The status of its answer to labels that leave the place of the document.
+const MISPLACED_LABELS = 409;
+
+// The policy service's answer when it did not sign: its refusal of labels
+// that leave the place of the document, or the binding written again
+// unsigned when its token could not sign; null for any other failure.
+function readFailedSigning(status: number, body: unknown): SignatureAnswer | RefusedSigning | null {
+  if (status === MISPLACED_LABELS) {
+    const reason: unknown = typeof body === 'object' && body !== null && 'error' in body ? body.error : null;
+    return typeof reason === 'string' ? { refused: reason } : null;
+  }
+  return readUnsignedAnswer(status, body);
+}
 
 // The policy service's answer when its token could not sign: the binding
 // written again unsigned, and why; null for any other failure.

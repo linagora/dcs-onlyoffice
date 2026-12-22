@@ -8,11 +8,11 @@ import { boundLabelXml, DOCUMENT_LABEL_ASSERTION_ID, envelopeNamingKas, envelope
 import { expect, test } from './support/fixtures.ts';
 import { journalRow } from './support/journal.ts';
 import { field, stringField } from './support/json.ts';
+import { setBaseLabel } from './support/labels.ts';
 import { markedText } from './support/marker.ts';
-import { pluginPanel } from './support/plugin.ts';
 import { forceSavedDocx, insertPortion, shownPortions, storedDocx, storedFile } from './support/portions.ts';
 import { demoAuthorityCertificate, verifyBindingSignature } from './support/signature.ts';
-import { sealedCopyFile, submitSealedCopy, uploadedDocumentId } from './support/uploads.ts';
+import { chooseUploadedFile, sealedCopyFile, UPLOAD_LABEL_PATH, UPLOAD_PATH, uploadButton, uploadedDocumentId, uploadSealedCopy } from './support/uploads.ts';
 
 const RELEASABLE_TO_NATO = 'DIFFUSION RESTREINTE – DIFFUSION OTAN';
 const SPECIAL_FRANCE = 'DIFFUSION RESTREINTE – SPÉCIAL FRANCE';
@@ -30,9 +30,10 @@ const CODES = {
 // A DOCX that the panel never labelled: the portal's template.
 const TEMPLATE = new URL('../../deploy/demo/documents/exercise-northwind.docx', import.meta.url);
 const REPORT_NAME = 'Fictional sealed report.docx';
-// The paths of the portal that the page's script reaches: the form's, and the
-// relay's address for the KAS's key request.
-const UPLOAD_PATH = '/documents/upload';
+// The paths of the portal through which a file leaves the browser: the one
+// that reads the label of the file chosen, and the form's.
+const FILE_PATHS = [UPLOAD_LABEL_PATH, UPLOAD_PATH];
+// The relay's address for the KAS's key request.
 const REWRAP_PATH = '/api/opentdf/kas.AccessService/Rewrap';
 
 // A document stored with a base label, as an upload leaves it: signed by the
@@ -67,12 +68,12 @@ async function copyBoundByOwnKey(copy: Buffer, labelXml: string, header: 'naming
   return Buffer.from(await envelopeWithLabelBoundByOwnKey(copy.toString('base64'), labelXml, header, { assertionId: DOCUMENT_LABEL_ASSERTION_ID }), 'base64');
 }
 
-// The paths of the requests that a page sends from now on to a path.
-function watchRequests(page: Page, path: string): string[] {
+// The paths of the requests that a page sends from now on to those paths.
+function watchRequests(page: Page, ...watched: string[]): string[] {
   const paths: string[] = [];
   page.on('request', (request) => {
     const { pathname } = new URL(request.url());
-    if (pathname === path) {
+    if (watched.includes(pathname)) {
       paths.push(pathname);
     }
   });
@@ -99,7 +100,7 @@ test(
     // and one for the allies: its sealed copy carries DIFFUSION RESTREINTE and
     // NATO, which the second reader's clearance allows.
     const documentId = await openNewDocument(page, 'exercise-northwind.docx');
-    await pluginPanel(page).getByLabel('Base label').selectOption({ label: RELEASABLE_TO_NATO });
+    await setBaseLabel(page, RELEASABLE_TO_NATO);
     const frenchOnly = markedText('Fictional French-only paragraph in a sealed copy');
     const releasable = markedText('Fictional releasable paragraph in a sealed copy');
     await insertPortion(page, { marking: SPECIAL_FRANCE, text: frenchOnly });
@@ -112,7 +113,7 @@ test(
     const copy = await exportedCopy(page, documentId);
     const bob = await signedInPage(browser, DEMO_ACCOUNTS.bob);
 
-    await submitSealedCopy(bob, sealedCopyFile(copy, REPORT_NAME));
+    await uploadSealedCopy(bob, sealedCopyFile(copy, REPORT_NAME));
 
     // The label authority signed the copy's label: nothing stops the upload.
     const uploadedId = await openedDocumentId(bob);
@@ -153,16 +154,17 @@ test('a person whose clearance does not allow the label of a sealed copy is refu
   const copy = await exportedCopy(page, await uploadedReport(page, CODES.diffusionRestreinte));
   const chloe = await signedInPage(browser, DEMO_ACCOUNTS.chloe);
   const since = new Date();
-  const uploads = watchRequests(chloe, UPLOAD_PATH);
+  const filesSent = watchRequests(chloe, ...FILE_PATHS);
   const keyRequests = watchRequests(chloe, REWRAP_PATH);
 
-  await submitSealedCopy(chloe, sealedCopyFile(copy, REPORT_NAME));
+  const form = await chooseUploadedFile(chloe, sealedCopyFile(copy, REPORT_NAME));
 
-  await expect(chloe.getByTestId('upload-status')).toHaveText('Access refused: your clearance does not allow the label of this sealed copy. Nothing was uploaded.');
-  // The KAS decided, on the copy's attribute values, and the file never left
-  // the browser.
+  await expect(form.getByTestId('upload-status')).toHaveText('Access refused: your clearance does not allow the label of this sealed copy. Nothing was uploaded.');
+  await expect(uploadButton(form)).toBeDisabled();
+  // The KAS decided, on the copy's attribute values, and no file left the
+  // browser.
   expect(keyRequests.length).toBeGreaterThan(0);
-  expect(uploads).toEqual([]);
+  expect(filesSent).toEqual([]);
   expect(uploadEntries(since)).toEqual([]);
   await chloe.context().close();
 });
@@ -173,12 +175,12 @@ test('a copy whose bound label gives other attribute values than the copy carrie
   const copy = await exportedCopy(page, await uploadedReport(page, CODES.specialFrance));
   const mislabelled = await copyBoundByOwnKey(copy, await labelXml(page, CODES.nato));
   const since = new Date();
-  const uploads = watchRequests(page, UPLOAD_PATH);
+  const filesSent = watchRequests(page, ...FILE_PATHS);
 
-  await submitSealedCopy(page, sealedCopyFile(mislabelled, REPORT_NAME));
+  const form = await chooseUploadedFile(page, sealedCopyFile(mislabelled, REPORT_NAME));
 
-  await expect(page.getByTestId('upload-status')).toHaveText("Not uploaded: the label bound to this sealed copy does not match the copy's access rules.");
-  expect(uploads).toEqual([]);
+  await expect(form.getByTestId('upload-status')).toHaveText("Not uploaded: the label bound to this sealed copy does not match the copy's access rules.");
+  expect(filesSent).toEqual([]);
   expect(uploadEntries(since)).toEqual([]);
 });
 
@@ -188,15 +190,17 @@ test('a copy whose label the label authority did not sign uploads, once the pers
   // The label is the copy's own: only its binding is another's.
   const unsigned = await copyBoundByOwnKey(copy, await boundLabelXml(copy));
   const since = new Date();
-  const uploads = watchRequests(page, UPLOAD_PATH);
+  const filesSent = watchRequests(page, ...FILE_PATHS);
 
-  await submitSealedCopy(page, sealedCopyFile(unsigned, REPORT_NAME));
+  const form = await chooseUploadedFile(page, sealedCopyFile(unsigned, REPORT_NAME));
 
-  const status = page.getByTestId('upload-status');
+  const status = form.getByTestId('upload-status');
   await expect(status).toContainText('The label authority did not sign the label bound to this sealed copy');
   await expect(status).toContainText(SPECIAL_FRANCE);
-  expect(uploads).toEqual([]);
-  await page.getByRole('button', { name: 'Upload anyway' }).click();
+  expect(filesSent).toEqual([]);
+  await form.getByRole('button', { name: 'Continue anyway' }).click();
+  await expect(form.getByTestId('carried-label')).toHaveText(SPECIAL_FRANCE);
+  await uploadButton(form).click();
 
   const uploadedId = await openedDocumentId(page);
   expect(uploadedId).not.toBe(documentId);
@@ -214,15 +218,17 @@ test("a copy whose file carries another document label than the copy's is refuse
   const copy = await exportedCopy(page, await uploadedReport(page, CODES.diffusionRestreinte));
   const another = await copyBoundByOwnKey(copy, await labelXml(page, CODES.diffusionRestreinteWithPortions));
   const since = new Date();
+  const uploads = watchRequests(page, UPLOAD_PATH);
 
-  await submitSealedCopy(page, sealedCopyFile(another, REPORT_NAME));
-  await expect(page.getByTestId('upload-status')).toContainText('The label authority did not sign the label bound to this sealed copy');
-  const answer = page.waitForResponse((candidate) => new URL(candidate.url()).pathname === UPLOAD_PATH);
-  await page.getByRole('button', { name: 'Upload anyway' }).click();
+  const form = await chooseUploadedFile(page, sealedCopyFile(another, REPORT_NAME));
+  await expect(form.getByTestId('upload-status')).toContainText('The label authority did not sign the label bound to this sealed copy');
+  const answer = page.waitForResponse((candidate) => new URL(candidate.url()).pathname === UPLOAD_LABEL_PATH);
+  await form.getByRole('button', { name: 'Continue anyway' }).click();
 
   expect((await answer).status()).toBe(422);
-  await expect(page.getByRole('heading', { name: 'Upload refused' })).toBeVisible();
-  await expect(page.getByText('The file inside the sealed copy does not carry the document label bound to the copy.')).toBeVisible();
+  await expect(form.getByTestId('upload-status')).toHaveText('The file inside the sealed copy does not carry the document label bound to the copy.');
+  await expect(uploadButton(form)).toBeDisabled();
+  expect(uploads).toEqual([]);
   expect(uploadEntries(since)).toEqual([]);
 });
 
@@ -230,13 +236,13 @@ test('a copy that names another KAS than the platform is refused before any key 
   const copy = await exportedCopy(page, await uploadedReport(page, CODES.diffusionRestreinte));
   const elsewhere = Buffer.from(await envelopeNamingKas(copy.toString('base64'), 'https://kas.elsewhere.example/kas'), 'base64');
   const keyRequests = watchRequests(page, REWRAP_PATH);
-  const uploads = watchRequests(page, UPLOAD_PATH);
+  const filesSent = watchRequests(page, ...FILE_PATHS);
 
-  await submitSealedCopy(page, sealedCopyFile(elsewhere, REPORT_NAME));
+  const form = await chooseUploadedFile(page, sealedCopyFile(elsewhere, REPORT_NAME));
 
-  await expect(page.getByTestId('upload-status')).toHaveText("The sealed copy was not uploaded (the sealed copy names a key service other than the platform's).");
+  await expect(form.getByTestId('upload-status')).toHaveText("The sealed copy was not uploaded (the sealed copy names a key service other than the platform's).");
   expect(keyRequests).toEqual([]);
-  expect(uploads).toEqual([]);
+  expect(filesSent).toEqual([]);
 });
 
 // The SDK would check a binding with the key its header names, which anyone
@@ -245,31 +251,31 @@ test('a copy whose label is bound with a key that the binding names is refused a
   const copy = await exportedCopy(page, await uploadedReport(page, CODES.diffusionRestreinte));
   const damaged = await copyBoundByOwnKey(copy, await boundLabelXml(copy), 'naming the key');
   const keyRequests = watchRequests(page, REWRAP_PATH);
-  const uploads = watchRequests(page, UPLOAD_PATH);
+  const filesSent = watchRequests(page, ...FILE_PATHS);
 
-  await submitSealedCopy(page, sealedCopyFile(damaged, REPORT_NAME));
+  const form = await chooseUploadedFile(page, sealedCopyFile(damaged, REPORT_NAME));
 
-  await expect(page.getByTestId('upload-status')).toHaveText('The sealed copy was not uploaded (the sealed copy is damaged).');
+  await expect(form.getByTestId('upload-status')).toHaveText('The sealed copy was not uploaded (the sealed copy is damaged).');
   expect(keyRequests).toEqual([]);
-  expect(uploads).toEqual([]);
+  expect(filesSent).toEqual([]);
 });
 
 test('a file with the extension of a sealed copy that is no sealed copy is not uploaded', async ({ page }) => {
-  const uploads = watchRequests(page, UPLOAD_PATH);
+  const filesSent = watchRequests(page, ...FILE_PATHS);
 
-  await submitSealedCopy(page, sealedCopyFile(Buffer.from('Fictional notes, not a sealed copy'), 'Fictional notes.docx'));
+  const form = await chooseUploadedFile(page, sealedCopyFile(Buffer.from('Fictional notes, not a sealed copy'), 'Fictional notes.docx'));
 
-  await expect(page.getByTestId('upload-status')).toContainText('The sealed copy was not uploaded (');
-  expect(uploads).toEqual([]);
+  await expect(form.getByTestId('upload-status')).toContainText('The sealed copy was not uploaded (');
+  expect(filesSent).toEqual([]);
 });
 
 test('a sealed copy larger than an upload may be is not opened', async ({ page }) => {
-  const uploads = watchRequests(page, UPLOAD_PATH);
+  const filesSent = watchRequests(page, ...FILE_PATHS);
   const keyRequests = watchRequests(page, REWRAP_PATH);
 
-  await submitSealedCopy(page, sealedCopyFile(Buffer.alloc(22 * 1024 * 1024), REPORT_NAME));
+  const form = await chooseUploadedFile(page, sealedCopyFile(Buffer.alloc(22 * 1024 * 1024), REPORT_NAME));
 
-  await expect(page.getByTestId('upload-status')).toHaveText('The sealed copy is larger than 20 MB, so nothing was uploaded.');
+  await expect(form.getByTestId('upload-status')).toHaveText('The sealed copy is larger than 20 MB, so nothing was uploaded.');
   expect(keyRequests).toEqual([]);
-  expect(uploads).toEqual([]);
+  expect(filesSent).toEqual([]);
 });

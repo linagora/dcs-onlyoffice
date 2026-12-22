@@ -2,6 +2,7 @@ import { DEMO_ACCOUNTS, signedInPage } from './support/accounts.ts';
 import { openDocument, openNewDocument } from './support/documents.ts';
 import { pageMarkingTexts } from './support/docx.ts';
 import { expect, test } from './support/fixtures.ts';
+import { chooseLabel, newPortionForm, setBaseLabel } from './support/labels.ts';
 import { markedText } from './support/marker.ts';
 import { pluginPanel } from './support/plugin.ts';
 import { forceSavedDocx, insertPortion } from './support/portions.ts';
@@ -20,7 +21,7 @@ test('portions and the document label reach a co-author without reloading', asyn
   await openDocument(bob, documentId);
   await expect(pluginPanel(bob).getByTestId('identity-name')).toHaveText('Bob Walker');
 
-  await pluginPanel(page).getByLabel('Base label').selectOption({ label: DIFFUSION_RESTREINTE });
+  await setBaseLabel(page, DIFFUSION_RESTREINTE);
   await expect(pluginPanel(bob).getByTestId('document-label-marking')).toHaveText(DIFFUSION_RESTREINTE);
 
   const secret = markedText('Fictional shared portion');
@@ -39,7 +40,7 @@ test('portions inserted at the same moment by two authors are both kept, with th
   await openDocument(bob, documentId);
   const alicePanel = pluginPanel(page);
   const bobPanel = pluginPanel(bob);
-  await alicePanel.getByLabel('Base label').selectOption({ label: DIFFUSION_RESTREINTE });
+  await setBaseLabel(page, DIFFUSION_RESTREINTE);
   await expect(bobPanel.getByTestId('document-label-marking')).toHaveText(DIFFUSION_RESTREINTE);
 
   // Alice's portion is no more restrictive than the base label; Bob's is.
@@ -51,7 +52,7 @@ test('portions inserted at the same moment by two authors are both kept, with th
   ];
   for (const draft of drafts) {
     await draft.author.frameLocator('iframe[name="frameEditor"]').locator('#editor_sdk').click({ position: draft.position });
-    await draft.panel.getByRole('radio', { name: draft.marking, exact: true }).check();
+    await chooseLabel(newPortionForm(draft.author), draft.marking);
     await draft.panel.getByRole('textbox', { name: 'Portion text' }).fill(draft.text);
   }
   await Promise.all(drafts.map((draft) => draft.panel.getByRole('button', { name: 'Insert protected portion' }).click()));

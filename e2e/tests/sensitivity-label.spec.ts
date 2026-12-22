@@ -4,6 +4,7 @@ import { documentLogEntries, storeDocument } from './support/deployment.ts';
 import { openDocument, openNewDocument } from './support/documents.ts';
 import { inspectDocx, sensitivityLabelProperties } from './support/docx.ts';
 import { expect, test } from './support/fixtures.ts';
+import { setBaseLabel } from './support/labels.ts';
 import { markedText } from './support/marker.ts';
 import { pluginPanel } from './support/plugin.ts';
 import { forceSavedDocx, insertPortion, storedFile } from './support/portions.ts';
@@ -18,7 +19,7 @@ const DIFFUSION_RESTREINTE_LABEL = '10000000-0000-4000-8000-000000000002';
 
 test('a saved document carries the sensitivity label of its document label, which the binding signature covers', async ({ page }) => {
   const documentId = await openNewDocument(page, 'exercise-northwind.docx');
-  await pluginPanel(page).getByLabel('Base label').selectOption({ label: DIFFUSION_RESTREINTE });
+  await setBaseLabel(page, DIFFUSION_RESTREINTE);
 
   // The SPECIAL FRANCE portion leaves the sensitivity label at DIFFUSION
   // RESTREINTE: the mapping leaves out the document label's informative
@@ -41,7 +42,7 @@ test('a saved document carries the sensitivity label of its document label, whic
 
 test('a sensitivity label keeps its date and its action id from one save to the next', async ({ page }) => {
   const documentId = await openNewDocument(page, 'exercise-northwind.docx');
-  await pluginPanel(page).getByLabel('Base label').selectOption({ label: DIFFUSION_RESTREINTE });
+  await setBaseLabel(page, DIFFUSION_RESTREINTE);
   const first = sensitivityLabelProperties(
     await forceSavedDocx(page, documentId, (docx) => docx.customProperties.length > 0),
     DIFFUSION_RESTREINTE_LABEL,
@@ -58,7 +59,7 @@ test('a sensitivity label keeps its date and its action id from one save to the 
 
 test('a file stored without its sensitivity label gets it back at its next save', async ({ page }) => {
   const documentId = await openNewDocument(page, 'exercise-northwind.docx');
-  await pluginPanel(page).getByLabel('Base label').selectOption({ label: DIFFUSION_RESTREINTE });
+  await setBaseLabel(page, DIFFUSION_RESTREINTE);
   await forceSavedDocx(page, documentId, (docx) => docx.customProperties.length > 0);
   // Someone with access to the portal's storage strips the custom properties.
   const zip = await JSZip.loadAsync(await storedFile(page, documentId));
@@ -75,7 +76,7 @@ test('a file stored without its sensitivity label gets it back at its next save'
 test('a stored file that holds a Sensitivity Label Information part is logged whenever it is served, and still opens', async ({ page }) => {
   const since = new Date();
   const signedId = await openNewDocument(page, 'exercise-northwind.docx');
-  await pluginPanel(page).getByLabel('Base label').selectOption({ label: DIFFUSION_RESTREINTE });
+  await setBaseLabel(page, DIFFUSION_RESTREINTE);
   await forceSavedDocx(page, signedId, (docx) => docx.customProperties.length > 0);
   // Someone with access to the portal's storage adds, as a new document, the
   // signed file with a label for Word that the signature does not cover.

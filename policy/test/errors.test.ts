@@ -51,18 +51,20 @@ describe('errors that the policy service does not handle', () => {
     await unavailable.close();
   });
 
-  // The labels Alice may choose, which the directory gives.
-  async function allowedLabels(server: FastifyInstance): Promise<{ statusCode: number; body: string; json: unknown }> {
+  // The first step of the label of a new portion of Alice's, which her
+  // clearance in the directory bounds.
+  async function firstPortionStep(server: FastifyInstance): Promise<{ statusCode: number; body: string; json: unknown }> {
     const response = await server.inject({
-      method: 'GET',
-      url: '/policies/DEMO-FR/labels/allowed',
+      method: 'POST',
+      url: '/policies/DEMO-FR/labels/steps',
       headers: relayHeaders({ id: 'alice', name: 'Alice Martin', email: 'alice.martin@dcs.test' }),
+      payload: { role: 'portion', current: null, choices: null },
     });
     return { statusCode: response.statusCode, body: response.body, json: response.json() };
   }
 
   it('answers 500 with a generic message and a request identifier, which the log holds with the detail', async () => {
-    const answer = await allowedLabels(failing);
+    const answer = await firstPortionStep(failing);
     const requestId = fieldOf(answer.json, 'requestId');
 
     assert.deepEqual([answer.statusCode, fieldOf(answer.json, 'error')], [500, GENERIC_ANSWER]);
@@ -76,7 +78,7 @@ describe('errors that the policy service does not handle', () => {
   });
 
   it('keeps the status that an error declares, with the generic message', async () => {
-    const answer = await allowedLabels(unavailable);
+    const answer = await firstPortionStep(unavailable);
 
     assert.deepEqual([answer.statusCode, fieldOf(answer.json, 'error')], [503, GENERIC_ANSWER]);
     assert.doesNotMatch(answer.body, /fictional-database/);

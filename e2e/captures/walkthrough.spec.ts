@@ -1,5 +1,6 @@
+import type { Page } from '@playwright/test';
 import { playDemo } from '../demo/scenario.ts';
-import { DEMO_ACCOUNTS, signedInPage } from '../tests/support/accounts.ts';
+import { DEMO_ACCOUNTS, type DemoAccount, signedInPage } from '../tests/support/accounts.ts';
 import { test } from '../tests/support/fixtures.ts';
 import { unmarkedText } from '../tests/support/marker.ts';
 import { capture, captureTopOfPage, screenshotPath } from './screenshots.ts';
@@ -18,7 +19,13 @@ const WALKTHROUGH_SCREENSHOTS = new URL('../../docs/screenshots/walkthrough/', i
 
 // alice, whom the fixture signs in, is the French officer.
 test('screenshots of the walkthrough', async ({ page, browser }) => {
-  const bob = await signedInPage(browser, DEMO_ACCOUNTS.bob);
+  const others: Page[] = [];
+  const signIn = async (account: DemoAccount): Promise<Page> => {
+    const signedIn = await signedInPage(browser, account);
+    others.push(signedIn);
+    return signedIn;
+  };
+  const bob = await signIn(DEMO_ACCOUNTS.bob);
   try {
     await playDemo(
       { alice: page, bob },
@@ -26,9 +33,12 @@ test('screenshots of the walkthrough', async ({ page, browser }) => {
         capture: (shown, name) => capture(shown, screenshotPath(WALKTHROUGH_SCREENSHOTS, name)),
         captureTopOfPage: (shown, name) => captureTopOfPage(shown, screenshotPath(WALKTHROUGH_SCREENSHOTS, name)),
         text: unmarkedText,
+        signInOutsider: () => signIn(DEMO_ACCOUNTS.chloe),
       },
     );
   } finally {
-    await bob.context().close();
+    for (const other of others) {
+      await other.context().close();
+    }
   }
 });

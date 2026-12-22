@@ -6,6 +6,7 @@ import type JSZip from 'jszip';
 import { escapeXml } from './adatp4774.ts';
 import { BINDING_NAMESPACE, bindablePartsOf, serializeDocumentBinding } from './adatp4778.ts';
 import { type LabelMapping, labelOfSensitivityLabel } from './label-mapping.ts';
+import { type PlaceRefusal, requestedMission } from './mission-profile/spaces.ts';
 import { appendRelationship, CONTENT_TYPES_PART, customXmlParts, declareContentType, declaredContentTypes, loadPackage, mainPartOf, type PackageKind, RELATIONSHIPS_NAMESPACE, xmlPartOf } from './opc.ts';
 import { bindingLabelXml, bindingVerdict, DOCX_TYPE, type DocumentLabelOf, type PackageLabels, packageBody, readPackageLabels, XLSX_TYPE } from './package-signing.ts';
 import type { BindingTrust } from './binding-signature.ts';
@@ -87,6 +88,10 @@ export interface UploadOptions {
   baseLabelOf: (code: string) => string;
   // Null without a label mapping, which leaves sensitivity labels unread.
   labelMapping: LabelMapping | null;
+  // Why the labels of an upload, by their codes, cannot be those of a
+  // document of that mission's space, or outside any mission when it is null
+  // (ADR 0022): its base label when it carries one, and its portion labels.
+  placeRefusalOf: (mission: string | null, baseCode: string | null, portionCodes: readonly string[]) => PlaceRefusal | null;
   now: () => Date;
 }
 
@@ -105,11 +110,18 @@ export interface UploadOptions {
 // neither a text document nor a workbook. The body parser comes from
 // acceptPackages.
 export function registerUploads(app: FastifyInstance, options: UploadOptions): void {
-  app.post('/uploads/read', async (request, reply) => {
+  // Into a mission's space with `?mission=`, outside any mission otherwise.
+  // Unchecked input: a repeated parameter arrives as an array.
+  app.post<{ Querystring: { mission?: unknown } }>('/uploads/read', async (request, reply) => {
     const received = packageBody(request, options.secret);
     if (!received.ok) {
       return reply.code(received.status).send({ error: received.error });
     }
+    const requested = requestedMission(request.query.mission);
+    if (!requested.ok) {
+      return reply.code(400).send({ error: requested.error });
+    }
+    const mission = requested.id;
     const uploaded = await uploadedPackage(received.body);
     if (!uploaded.ok) {
       return refuse(reply, uploaded.refusal);
@@ -117,6 +129,12 @@ export function registerUploads(app: FastifyInstance, options: UploadOptions): v
     const carried = await carriedLabel(uploaded.zip, uploaded.labels, options);
     if (carried !== null && !carried.ok) {
       return refuse(reply, carried.refusal);
+    }
+    // A file without a label gets the base label the person chooses, among
+    // those the place offers.
+    const misplaced = options.placeRefusalOf(mission, carried?.code ?? null, uploaded.labels.portionCodes);
+    if (misplaced !== null) {
+      return reply.code(422).send({ error: misplaced.error, reason: misplaced.reason });
     }
     const bound = boundLabelOf(uploaded.labels, options);
     return {

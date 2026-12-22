@@ -6,7 +6,7 @@
       "nationality": "FRA",
       "policy": "DEMO-FR",
       "classification": "DIFFUSION RESTREINTE",
-      "categories": ["Special Handling:SPECIAL FRANCE", "Releasable To:NATO"],
+      "categories": ["Special Handling:SPECIAL FRANCE", "Context:NATIONAL", "Context:NORTHWIND 26", "Releasable To:NATO", "Releasable To:FRA"],
       "validFrom": "2026-01-01T00:00:00Z",
       "validUntil": "2036-01-01T00:00:00Z"
     },
@@ -16,7 +16,7 @@
       "nationality": "GBR",
       "policy": "DEMO-FR",
       "classification": "DIFFUSION RESTREINTE",
-      "categories": ["Releasable To:NATO"],
+      "categories": ["Context:NORTHWIND 26", "Releasable To:NATO", "Releasable To:GBR"],
       "validFrom": "2026-01-01T00:00:00Z",
       "validUntil": "2036-01-01T00:00:00Z"
     },

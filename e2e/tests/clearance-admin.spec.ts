@@ -4,6 +4,7 @@ import { ALICE, ALICE_TERMS, BOB, CHLOE, CHLOE_TERMS, ERIN, entryCell, entryForm
 import { DOMAIN, deploymentSetting } from './support/deployment.ts';
 import { openDocument, openNewDocument, waitForEditorReady } from './support/documents.ts';
 import { expect, test } from './support/fixtures.ts';
+import { categoryChoice, chooseLabel, newPortionForm } from './support/labels.ts';
 import { markedText } from './support/marker.ts';
 import { bubble, pluginPanel } from './support/plugin.ts';
 import { documentWithPortion, insertPortion, leaveAndWaitForSave, shownPortions } from './support/portions.ts';
@@ -13,11 +14,11 @@ const DIFFUSION_RESTREINTE = 'DIFFUSION RESTREINTE';
 const SPECIAL_FRANCE = 'DIFFUSION RESTREINTE – SPÉCIAL FRANCE';
 // Alice's clearance without SPÉCIAL FRANCE, and without anything above NON
 // PROTÉGÉ.
-const ALICE_WITHOUT_SPECIAL_FRANCE = { ...ALICE_TERMS, categories: ['Releasable To:NATO'] };
+const ALICE_WITHOUT_SPECIAL_FRANCE = { ...ALICE_TERMS, categories: ['Context:NATIONAL', 'Context:NORTHWIND 26', 'Releasable To:NATO', 'Releasable To:FRA'] };
 const ALICE_NON_PROTEGE = { ...ALICE_TERMS, classification: 'NON PROTEGE', categories: [] };
 // How long the panel may take to apply a revocation: a few of the three-second
 // intervals at which it rereads the portion locks, and learns with them which
-// labels its person may read.
+// labels its person may read, and the choices of the label being chosen.
 const PANEL_REACTION_MS = 10_000;
 // How long a co-author's panel may take to see a released lock: two of those
 // intervals, well within the 20-second lease after which the lock would lapse
@@ -47,7 +48,7 @@ test('the administration page lists every clearance of the directory, with who i
   await expect(bob).toContainText('GBR');
   expect(await shownTerms(page, 'bob.walker@dcs.test')).toEqual({
     classification: 'DIFFUSION RESTREINTE',
-    categories: ['Releasable To:NATO'],
+    categories: ['Context:NORTHWIND 26', 'Releasable To:NATO', 'Releasable To:GBR'],
     validFrom: '2026-01-01',
     validThrough: '2035-12-31',
   });
@@ -86,8 +87,11 @@ test('the administration page words its choices as the markings do, and keeps th
   const chloe = entryForm(page, CHLOE);
 
   await expect(chloe.getByLabel('Highest classification').getByRole('option')).toHaveText([NON_PROTEGE, DIFFUSION_RESTREINTE]);
-  await expect(chloe.getByRole('checkbox')).toHaveCount(2);
+  // SPÉCIAL FRANCE, the three values of Context and the eleven of Releasable
+  // To.
+  await expect(chloe.getByRole('checkbox')).toHaveCount(15);
   await expect(chloe.getByRole('checkbox', { name: 'SPÉCIAL FRANCE', exact: true })).toHaveAttribute('value', 'Special Handling:SPECIAL FRANCE');
+  await expect(chloe.getByRole('checkbox', { name: 'NORTHWIND 26', exact: true })).toHaveAttribute('value', 'Context:NORTHWIND 26');
   await expect(chloe.getByRole('checkbox', { name: 'DIFFUSION OTAN', exact: true })).toHaveAttribute('value', 'Releasable To:NATO');
   expect(await shownTerms(page, CHLOE)).toEqual(CHLOE_TERMS);
 });
@@ -145,13 +149,13 @@ test.describe('signed in as bob', () => {
 // editor's language.
 async function expectErasureAtRevocation(page: Page, browser: Browser, texts: { textbox: string; message: string }): Promise<void> {
   const panel = pluginPanel(page);
-  await panel.getByRole('radio', { name: SPECIAL_FRANCE, exact: true }).check();
+  await chooseLabel(newPortionForm(page), SPECIAL_FRANCE);
   await panel.getByLabel(texts.textbox).fill(markedText('Fictional text typed before a revocation'));
 
   await withTerms(browser, ALICE, ALICE_WITHOUT_SPECIAL_FRANCE, ALICE_TERMS, async () => {
     await expect(panel.getByLabel(texts.textbox)).toHaveValue('', { timeout: PANEL_REACTION_MS });
     await expect(panel.getByTestId('insertion-failure')).toHaveText(texts.message);
-    await expect(panel.getByRole('radio', { name: SPECIAL_FRANCE, exact: true })).toHaveCount(0);
+    await expect(categoryChoice(newPortionForm(page), 'SPÉCIAL FRANCE')).toHaveCount(0);
   });
 }
 

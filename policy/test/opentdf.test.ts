@@ -15,7 +15,10 @@ const DEMO_SETTINGS = {
   policy: { name: 'DEMO-FR', oid: '2.25.166231019600111174217682845337071458325' },
   attributeNamespace: 'demo-fr.dcs.linagora.com',
   rollupIndicator: { tagSet: 'Composition', category: 'MORE RESTRICTIVE PORTIONS' },
+  defaultLabel: { classification: 'NON PROTEGE' },
 };
+// The nations of Releasable To, after NATO.
+const NATIONS = ['FRA', 'GBR', 'DEU', 'ITA', 'ESP', 'POL', 'NLD', 'BEL', 'CAN', 'USA'];
 
 // A folder holding SPIFs, the demo's changed as a test needs, each with the
 // settings beside it.
@@ -71,7 +74,8 @@ describe('OpenTDF state of the demo policy', () => {
       attributes: [
         { name: 'classification', rule: 'HIERARCHY', values: ['diffusion-restreinte', 'non-protege'] },
         { name: 'special-handling', rule: 'ALL_OF', values: ['special-france'] },
-        { name: 'releasable-to', rule: 'ANY_OF', values: ['nato'] },
+        { name: 'context', rule: 'ANY_OF', values: ['national', 'northwind-26', 'southern-cross-27'] },
+        { name: 'releasable-to', rule: 'ANY_OF', values: ['nato', 'fra', 'gbr', 'deu', 'ita', 'esp', 'pol', 'nld', 'bel', 'can', 'usa'] },
       ],
       subjectMappings: [
         {
@@ -89,11 +93,15 @@ describe('OpenTDF state of the demo policy', () => {
           selector: '.categories[]',
           claimValue: 'DEMO-FR:Special Handling:SPECIAL FRANCE',
         },
-        {
-          valueFqn: 'https://demo-fr.dcs.linagora.com/attr/releasable-to/value/nato',
+        { valueFqn: `${DEMO_ATTRIBUTES}/context/value/national`, selector: '.categories[]', claimValue: 'DEMO-FR:Context:NATIONAL' },
+        { valueFqn: `${DEMO_ATTRIBUTES}/context/value/northwind-26`, selector: '.categories[]', claimValue: 'DEMO-FR:Context:NORTHWIND 26' },
+        { valueFqn: `${DEMO_ATTRIBUTES}/context/value/southern-cross-27`, selector: '.categories[]', claimValue: 'DEMO-FR:Context:SOUTHERN CROSS 27' },
+        { valueFqn: `${DEMO_ATTRIBUTES}/releasable-to/value/nato`, selector: '.categories[]', claimValue: 'DEMO-FR:Releasable To:NATO' },
+        ...NATIONS.map((nation) => ({
+          valueFqn: `${DEMO_ATTRIBUTES}/releasable-to/value/${nation.toLowerCase()}`,
           selector: '.categories[]',
-          claimValue: 'DEMO-FR:Releasable To:NATO',
-        },
+          claimValue: `DEMO-FR:Releasable To:${nation}`,
+        })),
       ],
     });
   });
@@ -171,9 +179,16 @@ describe('policies OpenTDF cannot hold', () => {
     });
   });
 
+  // Another policy, which has an OID of its own: two SPIFs of one OID stop
+  // the service at its start.
   it('refuses two policies that declare the same attribute namespace', async () => {
-    const other = changed(DEMO_SPIF, 'securityPolicyId name="DEMO-FR"', 'securityPolicyId name="DEMO-FR-2"');
-    const otherSettings = { ...DEMO_SETTINGS, policy: { ...DEMO_SETTINGS.policy, name: 'DEMO-FR-2' } };
+    const otherOid = '2.25.166231019600111174217682845337071458326';
+    const other = changed(
+      DEMO_SPIF,
+      'securityPolicyId name="DEMO-FR" id="2.25.166231019600111174217682845337071458325"',
+      `securityPolicyId name="DEMO-FR-2" id="${otherOid}"`,
+    );
+    const otherSettings = { ...DEMO_SETTINGS, policy: { name: 'DEMO-FR-2', oid: otherOid } };
     const server = await policyServer({ spifDirectory: await spifFolder({ spif: DEMO_SPIF, settings: DEMO_SETTINGS }, { spif: other, settings: otherSettings }) });
     try {
       const first = await server.inject({ headers: asClient, method: 'GET', url: '/policies/DEMO-FR/opentdf' });

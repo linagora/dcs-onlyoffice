@@ -9,9 +9,9 @@ import { BINDING_NAMESPACE, DOCX_TYPE, inspectDocx, labelOfXml } from './support
 import { DOCUMENT_LABEL_ASSERTION_ID, envelopeManifestOf, labelBindingOf, sealedContentOf, sealedPayloadLength } from './support/envelopes.ts';
 import { expect, test } from './support/fixtures.ts';
 import { journalFields, journalRow } from './support/journal.ts';
+import { setBaseLabel } from './support/labels.ts';
 import { markedText } from './support/marker.ts';
 import { PLATFORM, platformBaseKey } from './support/opentdf.ts';
-import { pluginPanel } from './support/plugin.ts';
 import { forceSavedDocx, insertPortion, storedFile } from './support/portions.ts';
 import { demoRevocationList, serialNumberOf, staleDemoRevocationList } from './support/signature.ts';
 import { uploadedDocumentId } from './support/uploads.ts';
@@ -133,7 +133,7 @@ test("a sealed copy carries its document label's attribute values, informative c
   page,
 }) => {
   const documentId = await openNewDocument(page, 'exercise-northwind.docx');
-  await pluginPanel(page).getByLabel('Base label').selectOption({ label: RELEASABLE_TO_NATO });
+  await setBaseLabel(page, RELEASABLE_TO_NATO);
   await insertPortion(page, { marking: SPECIAL_FRANCE, text: markedText('Fictional French-only paragraph') });
   const saved = await forceSavedDocx(
     page,
