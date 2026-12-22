@@ -44,7 +44,8 @@ export interface PendingSignIn {
   expiresAt: number;
 }
 
-const PENDING_SIGN_IN_LIFETIME_MS = 10 * 60 * 1000;
+// How long the portal awaits a person's return from the provider.
+export const PENDING_SIGN_IN_LIFETIME_MS = 10 * 60 * 1000;
 
 // Sessions and their tokens stay in the portal's memory: the browser only gets
 // an opaque session id. A portal restart signs everyone out, which is fine for

@@ -38,12 +38,19 @@ oidc:
   # whose access tokens are JWTs with the audience below and a groups claim.
   clientId: dcs-maquette
   # How the portal authenticates at the token endpoint: private_key_jwt, with
-  # an assertion that its key, in the token of portal.token, signs; or, for a
-  # provider that cannot do better, client_secret_basic, or
-  # client_secret_post for a provider that does not decode the client ID and
-  # secret that HTTP Basic carries form-encoded, with the Secret's
-  # OIDC_CLIENT_SECRET (docs/hosting.md).
+  # an assertion that its key, in the token of portal.token, signs; or, with
+  # the Secret's OIDC_CLIENT_SECRET, client_secret_jwt for a provider that
+  # cannot verify a signature, with an assertion that the secret, at least 32
+  # bytes long, authenticates; or, for a provider that cannot do better,
+  # client_secret_basic, or client_secret_post for a provider that does not
+  # decode the client ID and secret that HTTP Basic carries form-encoded
+  # (docs/hosting.md).
   tokenEndpointAuthMethod: private_key_jwt
+  # Whether the portal sends the parameters of its authorization requests in a
+  # JWS, the request parameter (RFC 9101), which the browser that carries them
+  # cannot change. It needs private_key_jwt or client_secret_jwt: the portal
+  # does not start with another method.
+  signedAuthorizationRequest: false
   scopes: openid profile email groups
   # The resource the portal asks tokens for (RFC 8707); empty: OpenTDF's
   # audience below.

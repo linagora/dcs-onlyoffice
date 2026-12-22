@@ -108,8 +108,8 @@ starts() {
   fi
 }
 
-# sets <variable> <value>: the Document Server's environment sets the variable
-# to the value, as the manifest writes it.
+# sets <variable> <value>: the manifest's environment sets the variable to the
+# value, as the manifest writes it.
 sets() {
   local value
   value=$(grep -A 1 -- "- name: $1\$" <<< "$manifest" | sed -n 's/^ *value: \(.*\)$/\1/p' || true)
@@ -227,9 +227,18 @@ holds "claimName: portal-token" \
   "key: PORTAL_PKCS11_PIN" \
   "key: PORTAL_PKCS11_SO_PIN" \
   "fsGroup: 1000"
-render_template "the portal with a shared secret" portal.yaml oidc.tokenEndpointAuthMethod=client_secret_basic
-holds 'value: "client_secret_basic"' "key: OIDC_CLIENT_SECRET"
-lacks portal-token provision-portal-token PORTAL_PKCS11
+for method in client_secret_jwt client_secret_basic; do
+  render_template "the portal with a shared secret" portal.yaml "oidc.tokenEndpointAuthMethod=$method"
+  sets OIDC_TOKEN_ENDPOINT_AUTH_METHOD "\"$method\""
+  holds "key: OIDC_CLIENT_SECRET"
+  lacks portal-token provision-portal-token PORTAL_PKCS11
+done
+
+# The portal signs its authorization requests only when the values ask for it.
+render_template "the portal" portal.yaml
+sets OIDC_SIGNED_AUTHORIZATION_REQUEST '"false"'
+render_template "the portal" portal.yaml oidc.signedAuthorizationRequest=true
+sets OIDC_SIGNED_AUTHORIZATION_REQUEST '"true"'
 
 # The policy service fetches certificate status from the sources the PKI
 # publishes, anywhere unless the values narrow them, and not at all when the

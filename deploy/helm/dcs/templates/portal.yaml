@@ -165,6 +165,8 @@ spec:
             {{- include "dcs.secretEnv" (dict "root" $root "env" "OIDC_CLIENT_SECRET" "optional" $keyed) | nindent 12 }}
             - name: OIDC_TOKEN_ENDPOINT_AUTH_METHOD
               value: {{ .Values.oidc.tokenEndpointAuthMethod | quote }}
+            - name: OIDC_SIGNED_AUTHORIZATION_REQUEST
+              value: {{ .Values.oidc.signedAuthorizationRequest | quote }}
             {{- if $keyed }}
             {{- include "dcs.portalTokenEnv" . | nindent 12 }}
             {{- end }}

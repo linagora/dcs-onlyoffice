@@ -87,10 +87,12 @@ services:
       COPY_GUARD: ${COPY_GUARD:-true}
       OIDC_ISSUER: ${OIDC_ISSUER:?set OIDC_ISSUER in .env}
       OIDC_CLIENT_ID: ${OIDC_CLIENT_ID:?set OIDC_CLIENT_ID in .env}
-      # Needed with client_secret_basic or client_secret_post only.
+      # Needed with client_secret_jwt, client_secret_basic or
+      # client_secret_post only.
       OIDC_CLIENT_SECRET: ${OIDC_CLIENT_SECRET:-}
       OIDC_SCOPES: ${OIDC_SCOPES:-openid profile email}
       OIDC_TOKEN_ENDPOINT_AUTH_METHOD: ${OIDC_TOKEN_ENDPOINT_AUTH_METHOD:-private_key_jwt}
+      OIDC_SIGNED_AUTHORIZATION_REQUEST: ${OIDC_SIGNED_AUTHORIZATION_REQUEST:-false}
       # The audience that OpenTDF expects, which the tokens are for.
       OIDC_RESOURCE: ${OIDC_RESOURCE:-${OIDC_AUDIENCE:-https://tdf.${DOMAIN}}}
       OIDC_CLAIM_NAMES: ${OIDC_CLAIM_NAMES:-standard}
@@ -397,8 +399,14 @@ services:
       LOGGER: stderr
       USERLOGGER: stderr
       FORWARDED_BY: 172.16.0.0/12
+      # Settings that the seed script refuses stop the IdP, which would
+      # otherwise start with its previous configuration.
+      S6_BEHAVIOUR_IF_STAGE2_FAILS: "2"
       DCS_OIDC_CLIENT_SECRET: ${OIDC_CLIENT_SECRET:-}
       DCS_OIDC_TOKEN_ENDPOINT_AUTH_METHOD: ${OIDC_TOKEN_ENDPOINT_AUTH_METHOD:-private_key_jwt}
+      # The IdP requires signed authorization requests when the portal signs
+      # them.
+      DCS_OIDC_SIGNED_AUTHORIZATION_REQUEST: ${OIDC_SIGNED_AUTHORIZATION_REQUEST:-false}
       # The labels of the portal's published keys: a change of key restarts the
       # IdP, which reads their public key set at its start.
       DCS_PORTAL_KEY_LABELS: ${CLIENT_ASSERTION_KEY_LABEL:-portal-client} ${CLIENT_ASSERTION_PUBLISHED_KEY_LABELS:-} ${TOKEN_DECRYPTION_KEY_LABEL:-portal-decryption}

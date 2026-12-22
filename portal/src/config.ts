@@ -147,21 +147,48 @@ function readCopyGuard(env: NodeJS.ProcessEnv): boolean {
   return setting === 'true';
 }
 
+// The output size of SHA-256, below which RFC 7518 forbids a key for HS256.
+const HS256_MINIMUM_KEY_BYTES = 32;
+
 // Unset or empty, private_key_jwt: the portal's keys, which its token keeps
 // (PKCS11_MODULE, PKCS11_TOKEN_LABEL, PKCS11_PIN) under the labels that the
 // settings give (portalKeyLabelsFrom), sign its assertions and decrypt the ID
-// tokens that a provider encrypts to it. client_secret_basic or
-// client_secret_post send OIDC_CLIENT_SECRET instead, to a provider that
-// cannot do better; the portal then decrypts nothing.
+// tokens that a provider encrypts to it. For a provider that cannot verify a
+// signature, client_secret_jwt authenticates the assertions with an HMAC
+// keyed by OIDC_CLIENT_SECRET; for one that cannot do better,
+// client_secret_basic or client_secret_post send that secret. With a secret,
+// the portal decrypts nothing.
 function readClientCredentials(env: NodeJS.ProcessEnv): ClientCredentials {
   const method = env.OIDC_TOKEN_ENDPOINT_AUTH_METHOD || 'private_key_jwt';
   if (!isTokenEndpointAuthMethod(method)) {
     throw new Error(`OIDC_TOKEN_ENDPOINT_AUTH_METHOD must be one of ${TOKEN_ENDPOINT_AUTH_METHODS.join(', ')}`);
   }
+  const signsRequests = readSignedAuthorizationRequest(env);
   if (method === 'private_key_jwt') {
-    return { method, token: tokenSettingsFrom(env, 'portal'), keys: portalKeyLabelsFrom(env) };
+    return { method, token: tokenSettingsFrom(env, 'portal'), keys: portalKeyLabelsFrom(env), signsRequests };
   }
-  return { method, secret: requireEnv(env, 'OIDC_CLIENT_SECRET') };
+  const secret = requireEnv(env, 'OIDC_CLIENT_SECRET');
+  if (method === 'client_secret_jwt') {
+    if (Buffer.byteLength(secret, 'utf8') < HS256_MINIMUM_KEY_BYTES) {
+      throw new Error(`OIDC_CLIENT_SECRET must hold at least ${HS256_MINIMUM_KEY_BYTES} bytes with client_secret_jwt, whose HMAC it keys (RFC 7518, section 3.2)`);
+    }
+    return { method, secret, signsRequests };
+  }
+  // A password authenticates the portal, not what it sends.
+  if (signsRequests) {
+    throw new Error(`OIDC_SIGNED_AUTHORIZATION_REQUEST needs private_key_jwt or client_secret_jwt: with ${method}, the portal has no key to sign its requests with`);
+  }
+  return { method, secret };
+}
+
+// Unset or empty, the authorization requests are not signed: every provider
+// takes them so, where some do not read a signed one.
+function readSignedAuthorizationRequest(env: NodeJS.ProcessEnv): boolean {
+  const setting = env.OIDC_SIGNED_AUTHORIZATION_REQUEST || 'false';
+  if (setting !== 'true' && setting !== 'false') {
+    throw new Error('OIDC_SIGNED_AUTHORIZATION_REQUEST must be true or false');
+  }
+  return setting === 'true';
 }
 
 // The names of the claims the portal reads: those OIDC_CLAIM_NAMES gives,

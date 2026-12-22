@@ -985,6 +985,43 @@ people sign in, VERIFIED by the end-to-end tests):
 
 ---
 
+## 12. Signed authorization requests and hashed sessions
+
+Added with the portal's signed authorization requests, on 2026-12-20, on the
+development version of 2.24.0 (image `dev`), and on 2.23.4-1 where said. Each
+point was VERIFIED with sign-ins of the portal's client at a container seeded
+as the stack's, unless it says that it was read in the source.
+
+- `oidcRPMetaDataOptionsAuthRequiredForAuthorize: 1` refuses a request without
+  the `request` parameter, or one whose JWS is not of the method that
+  `oidcRPMetaDataOptionsAuthMethod` names (the latter read in the source). `oidcRPMetaDataOptionsAuthnRequireState`
+  and `oidcRPMetaDataOptionsAuthnRequireNonce` refuse a request without either.
+  2.24 answers the portal with `error=invalid_request` in the query; 2.23.4
+  with `error=server_error` in the fragment, which the portal never sees.
+- The parameters of the JWS replace those of the query, where the IdP still
+  reads those that the JWS lacks: `response_mode=fragment` added to the query
+  sends the code back in the fragment (tried on 2.23.4). The IdP verifies the
+  JWS only once the person has signed in. The core of both versions checks no
+  `exp`: a request that expired ten minutes before still signs in. The
+  `OIDCJar` plugin, which the stack does not load, refuses it (tried on 2.24),
+  and a second use of its `jti`.
+- The login form lives `formTimeout`, and the request it keeps
+  `issuersTimeout`, two minutes each by default: a person who signs in after
+  that is not sent back to the portal, whether the request is signed or not.
+  The stack sets both to ten minutes.
+- `oidcRPMetaDataOptionsUserinfoRequireHeaderToken: 1` refuses, at UserInfo, an
+  access token in the body or in the query.
+- With `hashedSessionStore: 1`, neither the codes, looked for before their use,
+  nor the refresh tokens nor the identifiers of the access tokens are found in
+  the session files; the records of the tokens still hold the SSO session's identifier, in clear, as
+  `user_session_id`. Sign-in, refresh, UserInfo, logout, the password grant of
+  `dcs-tests` and the client credentials of `dcs-provisioner` work as before.
+- 2.24 checks the audience of a client assertion, its lifetime, an hour at
+  most, and refuses a `jti` used twice, which 2.23.4 does not (read in the
+  source): the portal's assertions pass.
+
+---
+
 ## Appendix: validation script
 
 Condensed, stdlib-only version of the Python harness used for section 8.6
