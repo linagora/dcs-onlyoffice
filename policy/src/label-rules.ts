@@ -1,4 +1,4 @@
-import { isRollupIndicator } from './labels.ts';
+import { isChoosable } from './labels.ts';
 import { sameName, tagSetNamed } from './spif/lookup.ts';
 import type { CategoryGroup, CategoryTagSet, RequiredCategoryRule, SecurityClassification, SecurityPolicy, TagCategory } from './spif/model.ts';
 
@@ -10,18 +10,23 @@ import type { CategoryGroup, CategoryTagSet, RequiredCategoryRule, SecurityClass
 // Why a label must hold one of some categories: its classification or a
 // category it holds requires it, the label it replaces holds it and may not
 // be lowered, the mission of the document's space has it, or the caller's
-// clearance holds it.
-export type RequirementRule = 'required' | 'kept' | 'mission' | 'clearance';
+// clearance holds it; or how many values of a tag set every label holds, at
+// least.
+export type RequirementRule = 'required' | 'kept' | 'mission' | 'clearance' | 'at-least';
 
-// How many of some categories a label must hold, and why.
-export interface Requirement {
-  rule: RequirementRule;
+interface RequirementOf<Rule extends RequirementRule, By> {
+  rule: Rule;
   // What requires them, for a rule of the policy.
-  by: SecurityClassification | TagCategory | null;
+  by: By;
   among: ReadonlySet<TagCategory>;
-  least: 0 | 1;
+  least: number;
   most: number;
 }
+
+// How many of some categories a label must hold, and why.
+export type Requirement =
+  | RequirementOf<Exclude<RequirementRule, 'at-least'>, SecurityClassification | TagCategory | null>
+  | RequirementOf<'at-least', CategoryTagSet>;
 
 // What bounds the labels a person may give, beyond the rules of the policy:
 // the hierarchy of their classification, the categories they never hold, and
@@ -78,10 +83,12 @@ export class LabelRules {
   readonly #excludedAt: ReadonlyMap<TagCategory, ReadonlySet<SecurityClassification>>;
   readonly #excludedBeside: ReadonlyMap<TagCategory, ReadonlySet<TagCategory>>;
   readonly #requirements: ReadonlyMap<SecurityClassification | TagCategory, readonly Requirement[]>;
+  // The minimums of the tag sets, which bear on every label.
+  readonly #minimums: readonly Requirement[];
 
   constructor(policy: SecurityPolicy) {
     const all = policy.tagSets.flatMap((tagSet) => tagSet.categories);
-    this.categories = policy.tagSets.flatMap((tagSet) => tagSet.categories.filter((category) => !category.obsolete && !isRollupIndicator(policy, tagSet, category)));
+    this.categories = policy.tagSets.flatMap((tagSet) => tagSet.categories.filter((category) => isChoosable(policy, tagSet, category)));
     this.classifications = policy.classifications.filter((classification) => !classification.obsolete).sort((left, right) => left.hierarchy - right.hierarchy);
     this.#choosable = new Set(this.categories);
     this.#tagSets = new Map(policy.tagSets.flatMap((tagSet) => tagSet.categories.map((category) => [category, tagSet] as const)));
@@ -92,6 +99,9 @@ export class LabelRules {
     this.#requirements = new Map(
       [...policy.classifications, ...all].map((owner) => [owner, owner.requiredCategories.flatMap((rule) => requirementsOf(policy, rule, owner))]),
     );
+    this.#minimums = policy.tagSets
+      .filter(({ minSelection }) => minSelection > 0)
+      .map((tagSet): Requirement => ({ rule: 'at-least', by: tagSet, among: new Set(tagSet.categories.filter((category) => this.#choosable.has(category))), least: tagSet.minSelection, most: Infinity }));
   }
 
   tagSetOf(category: TagCategory): CategoryTagSet {
@@ -128,6 +138,7 @@ export class LabelRules {
     return [
       ...bounds.requirements,
       ...(this.#requirements.get(classification) ?? []),
+      ...this.#minimums,
       ...[...categories].flatMap((category) => [...(this.#requirements.get(category) ?? []), ...(bounds.requirementsBeside.get(category) ?? [])]),
     ];
   }
@@ -148,12 +159,12 @@ export class LabelRules {
     }
     let fewest: TagCategory[] | null = null;
     for (const { among, least, most } of this.requirementsOn({ classification, categories }, bounds)) {
-      const held = [...among].filter((category) => categories.has(category)).length;
+      const held = heldAmong(among, categories);
       if (held > most) {
         return null;
       }
       if (held < least) {
-        const candidates = [...among].filter((category) => this.#fits(category, classification, categories, barred));
+        const candidates = [...among].filter((category) => !categories.has(category) && this.#fits(category, classification, categories, barred));
         fewest = fewest === null || candidates.length < fewest.length ? candidates : fewest;
       }
     }
@@ -217,6 +228,11 @@ export class LabelRules {
     }
     return chosen;
   }
+}
+
+// How many of some categories those given hold.
+export function heldAmong(among: ReadonlySet<TagCategory>, categories: ReadonlySet<TagCategory>): number {
+  return [...among].filter((category) => categories.has(category)).length;
 }
 
 // How many values of a tag set a label holds at most.

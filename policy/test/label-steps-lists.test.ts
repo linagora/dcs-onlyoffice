@@ -7,6 +7,7 @@ import { listableDemoSpifs } from './demo-policy.ts';
 import { type Asked, type Choices, offeredLabels, stepOf } from './label-step.ts';
 import { ALICE, BOB, folderWithLargeSpif, largePolicyServer, LARGE_SETTINGS, withThreeNations } from './large-policy.ts';
 import { imported, missionFixtures, type MissionFixtures } from './missions.ts';
+import { folderWithPactSpif, pactPolicyServer } from './pact-policy.ts';
 
 // Under a policy whose labels can be listed, the steps offer what the list
 // of its labels does, once the rules on whole labels have kept those offered
@@ -75,10 +76,12 @@ describe('the steps of a label under a policy whose labels can be listed', () =>
   let demo: FastifyInstance;
   let three: FastifyInstance;
   let nation: FastifyInstance;
+  let pact: FastifyInstance;
 
   before(async () => {
     demo = await policyServer({ spifDirectory: await listableDemoSpifs(), clearanceDirectory: await demoClearanceDirectory() });
     three = await largePolicyServer(await folderWithLargeSpif({ ...LARGE_SETTINGS, defaultLabel: undefined }, withThreeNations));
+    pact = await pactPolicyServer(await folderWithPactSpif());
     fixtures = await missionFixtures([
       { person: ALICE, categories: ['Context:NATIONAL', 'Context:NORTHWIND 26', 'Releasable To:XFR'] },
       { person: BOB, categories: ['Context:NORTHWIND 26', 'Releasable To:XDE'] },
@@ -99,11 +102,11 @@ describe('the steps of a label under a policy whose labels can be listed', () =>
     assert.equal((await imported(nation, fixtures.profile())).status, 201);
   });
   after(async () => {
-    await Promise.all([demo.close(), three.close()]);
+    await Promise.all([demo.close(), three.close(), pact.close()]);
     await fixtures.close();
   });
 
-  const serverOf = { 'DEMO-FR': () => demo, 'DEMO-LARGE': () => three, 'DEMO-NATION': () => nation };
+  const serverOf = { 'DEMO-FR': () => demo, 'DEMO-LARGE': () => three, 'DEMO-NATION': () => nation, PACT: () => pact };
 
   // Who asks, for which part of a document, in place of which label.
   const questions: (Asked & { policy: keyof typeof serverOf })[] = [
@@ -131,6 +134,11 @@ describe('the steps of a label under a policy whose labels can be listed', () =>
     { person: ALICE, policy: 'DEMO-LARGE', role: 'upload' },
     { person: ALICE, policy: 'DEMO-NATION', role: 'upload', mission: 'northwind' },
     { person: BOB, policy: 'DEMO-NATION', role: 'upload', mission: 'northwind', current: 'DEMO-NATION:1/1.2/2.1+2' },
+    { person: ALICE, policy: 'PACT', role: 'portion' },
+    { person: BOB, policy: 'PACT', role: 'base' },
+    { person: BOB, policy: 'PACT', role: 'portion', current: 'PACT:2/1.1/2.1+2' },
+    { person: ALICE, policy: 'PACT', role: 'base', current: 'PACT:3/1.2+3/2.1+3' },
+    { person: BOB, policy: 'PACT', role: 'upload' },
   ];
   for (const { policy, ...asked } of questions) {
     const who = `${asked.person.id}${asked.administrator === true ? ', an administrator' : ''}`;

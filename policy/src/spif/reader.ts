@@ -3,7 +3,7 @@ import { readdir, readFile } from 'node:fs/promises';
 import path from 'node:path';
 import type { Element } from '@xmldom/xmldom';
 import { ancestorNamed, SIGNATURE_NAMESPACE } from '../binding-signature.ts';
-import { type Label, type LabelRequest, validateLabel, valuesIn } from '../labels.ts';
+import { countedValues, isChoosable, type Label, type LabelRequest, validateLabel, valuesIn } from '../labels.ts';
 import { childrenNamed, parseXml } from '../xml.ts';
 import { categoryNamed, classificationNamed, sameName, tagSetNamed } from './lookup.ts';
 import { readPolicySettings, settingsFileOf } from './policy-settings.ts';
@@ -98,12 +98,14 @@ function withSettings(policy: SecurityPolicy, text: string, settingsFile: string
     if (indicator !== null && policy.rollupIndicator !== null && !sameIndicator(indicator, policy.rollupIndicator)) {
       throw new SpifError(`the settings give the rollup indicator ${described(indicator)}, where the SPIF's extensions give ${described(policy.rollupIndicator)}`);
     }
-    const configured: SecurityPolicy = {
+    // Checked again: the rollup indicator that the settings name is a value
+    // that no label may be given.
+    const configured = checkSelectionLimits({
       ...policy,
       attributeNamespace: namespace ?? policy.attributeNamespace,
       rollupIndicator: informativeRollupIndicator(policy, indicator ?? policy.rollupIndicator),
       nationalContext: settings.nationalContext === null ? null : grantingNationalContext(policy, settings.nationalContext),
-    };
+    });
     return settings.defaultLabel === null ? configured : { ...configured, defaultLabel: allowedDefaultLabel(configured, settings.defaultLabel) };
   });
 }
@@ -143,6 +145,12 @@ function grantingNationalContext(policy: SecurityPolicy, given: NationalContext)
   }
   if (category.obsolete) {
     throw new SpifError(`the national context ${described(given)} is an obsolete category of ${policy.name}`);
+  }
+  // Outside a mission's space, a label holds no value of that tag set.
+  if (tagSet.minSelection > 0) {
+    throw new SpifError(
+      `the national context ${described(given)} is a category of ${tagSet.name}, which requires at least ${countedValues(tagSet.minSelection)}: no label outside a mission's space may hold one`,
+    );
   }
   return { tagSet: tagSet.name, category: category.name };
 }
@@ -199,12 +207,12 @@ function readPolicy(root: Element, sourceFile: string, issued: IssuedSpif): Secu
     attributeNamespace: readAttributeNamespace(root),
     classifications,
     tagSets,
-    policyPhrase: readPolicyPhrase(root),
+    markings: readMarkings(root),
     qualifiers: readQualifiers(root),
     sourceFile,
   };
   checkConsistency(policy);
-  return { ...policy, rollupIndicator: informativeRollupIndicator(policy, policy.rollupIndicator) };
+  return checkSelectionLimits({ ...policy, rollupIndicator: informativeRollupIndicator(policy, policy.rollupIndicator) });
 }
 
 function readClassification(element: Element): SecurityClassification {
@@ -229,13 +237,16 @@ function readTagSet(element: Element): CategoryTagSet {
   const tag = tags[0];
   const oid = requiredAttribute(element, 'id');
   const maxSelection = tag.getAttribute('maxSelection');
+  const minSelection = tag.getAttribute('minSelection');
   return {
     name,
     oid,
     codeArc: oid.slice(oid.lastIndexOf('.') + 1),
     type: categoryType(tag, name),
     singleSelection: tag.getAttribute('singleSelection') === 'true',
-    maxSelection: maxSelection === null || maxSelection === '' ? null : parseInteger(maxSelection, 'maxSelection', tag),
+    // The schema's "unbounded" sets no maximum.
+    maxSelection: maxSelection === null || maxSelection === '' || maxSelection === 'unbounded' ? null : parseInteger(maxSelection, 'maxSelection', tag),
+    minSelection: minSelection === null ? 0 : parseInteger(minSelection, 'minSelection', tag),
     categories: children(tag, 'tagCategory').map(readTagCategory),
     qualifiers: readQualifiers(tag),
   };
@@ -295,7 +306,7 @@ function readCategoryGroup(element: Element): CategoryGroup {
 
 function readMarkings(element: Element): MarkingPhrase[] {
   return children(element, 'markingData').map((marking) => ({
-    phrase: marking.getAttribute('phrase') ?? '',
+    phrase: marking.getAttribute('phrase'),
     language: languageOf(marking),
     codes: children(marking, 'code').map((code) => (code.textContent ?? '').trim()),
   }));
@@ -327,13 +338,6 @@ function isQualifierCode(value: string): value is QualifierCode {
 
 function languageOf(element: Element): string | null {
   return element.getAttributeNS(XML_NAMESPACE, 'lang') || null;
-}
-
-// SPIF-level markingData with the replacePolicy code replaces the policy name in
-// markings; an empty phrase removes it, as French markings do.
-function readPolicyPhrase(root: Element): string | null {
-  const replacement = readMarkings(root).find((marking) => marking.codes.includes('replacePolicy'));
-  return replacement === undefined ? null : replacement.phrase;
 }
 
 function readRollupIndicator(root: Element): RollupIndicator | null {
@@ -407,6 +411,27 @@ function checkConsistency(policy: SecurityPolicy): SecurityPolicy {
           throw new SpifError(`category ${category.name} refers to unknown tag set ${group.tagSet}`);
         }
       }
+    }
+  }
+  return policy;
+}
+
+// A tag set's minimum must leave a label some way to reach it: no more than
+// its maximum, nor than the values a label may hold, neither obsolete nor the
+// rollup indicator, which only a document label holds.
+function checkSelectionLimits(policy: SecurityPolicy): SecurityPolicy {
+  for (const tagSet of policy.tagSets) {
+    const { name, minSelection, maxSelection } = tagSet;
+    const required = `tag set ${name} requires at least ${countedValues(minSelection)}`;
+    if (tagSet.singleSelection && minSelection > 1) {
+      throw new SpifError(`${required} but allows a single one`);
+    }
+    if (maxSelection !== null && minSelection > maxSelection) {
+      throw new SpifError(`${required} but allows at most ${maxSelection}`);
+    }
+    const holdable = tagSet.categories.filter((category) => isChoosable(policy, tagSet, category)).length;
+    if (minSelection > holdable) {
+      throw new SpifError(`${required} but a label may hold ${holdable} of them`);
     }
   }
   return policy;

@@ -8,7 +8,9 @@ export type CategoryType = 'RESTRICTIVE' | 'PERMISSIVE' | 'INFORMATIVE';
 export type RuleOperation = 'onlyOne' | 'oneOrMore' | 'all';
 
 export interface MarkingPhrase {
-  phrase: string;
+  // Null when the markingData gives none: its element's name then stands for
+  // it, as the SPIF schema says.
+  phrase: string | null;
   language: string | null;
   codes: string[];
 }
@@ -63,6 +65,8 @@ export interface CategoryTagSet {
   type: CategoryType;
   singleSelection: boolean;
   maxSelection: number | null;
+  // The least number of its values that every label holds, 0 for none.
+  minSelection: number;
   categories: TagCategory[];
   qualifiers: MarkingQualifier[];
 }
@@ -109,7 +113,9 @@ export interface SecurityPolicy {
   attributeNamespace: string | null;
   classifications: SecurityClassification[];
   tagSets: CategoryTagSet[];
-  policyPhrase: string | null;
+  // The SPIF's own markingData, whose replacePolicy phrases replace the
+  // policy's name in markings.
+  markings: MarkingPhrase[];
   qualifiers: MarkingQualifier[];
   sourceFile: string;
 }

@@ -12,6 +12,7 @@ import JSZip from 'jszip';
 import { bindingSigner, type PemSigner, selfSigned } from './certificates.ts';
 import { asClient, CLIENT_SECRET, policyServer } from './client.ts';
 import { minimalDocx } from './packages.ts';
+import { folderWithPactSpif } from './pact-policy.ts';
 import { verifyWithXmlsec } from './xmlsec.ts';
 
 const DEMO_SPIFS = path.join(import.meta.dirname, '..', '..', 'deploy', 'spif');
@@ -314,6 +315,28 @@ describe('uploads', () => {
 
       assert.equal(statusCode, 422);
       assert.equal(reasonOf(json), 'unknown-label');
+    });
+
+    it('refuses a base label that holds fewer values of a tag set than its minimum', async () => {
+      const pact = await policyServer({ spifDirectory: await folderWithPactSpif(), bindingSignature: await signatureSettings(), now: () => new Date('2026-12-22T08:00:00.000Z') });
+      try {
+        const preparing = async (code: string): Promise<{ statusCode: number; json: unknown }> => {
+          const response = await pact.inject({
+            method: 'POST',
+            url: `/uploads/prepare${base(code)}`,
+            headers: { 'content-type': DOCX_TYPE, authorization: `Bearer ${SECRET}` },
+            payload: Buffer.from(await minimalDocx()),
+          });
+          return { statusCode: response.statusCode, json: response.headers['content-type'] === DOCX_TYPE ? null : response.json() };
+        };
+
+        const belowMinimum = await preparing('PACT:3/1.1/2.1');
+        assert.equal(belowMinimum.statusCode, 422);
+        assert.equal(reasonOf(belowMinimum.json), 'unknown-label');
+        assert.equal((await preparing('PACT:3/1.1/2.1+2')).statusCode, 200);
+      } finally {
+        await pact.close();
+      }
     });
 
     for (const [kind, query] of [

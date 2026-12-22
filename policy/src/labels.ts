@@ -88,7 +88,7 @@ export function namedParts(
 export function enumerateValidLabels(policy: SecurityPolicy): LabelEnumeration {
   const candidates: SelectedCategory[] = policy.tagSets.flatMap((tagSet) =>
     tagSet.categories
-      .filter((category) => !category.obsolete && !isRollupIndicator(policy, tagSet, category))
+      .filter((category) => isChoosable(policy, tagSet, category))
       .map((category) => ({ tagSet, category })),
   );
   if (candidates.length > MAX_ENUMERATED_CATEGORIES) {
@@ -180,11 +180,16 @@ export function parseLabelCode(policy: SecurityPolicy, code: string): LabelReque
   return { classification: classification.name, categories };
 }
 
-// Whether a category is the policy's rollup indicator, which only a document
-// label holds.
-export function isRollupIndicator(policy: SecurityPolicy, tagSet: CategoryTagSet, category: TagCategory): boolean {
+// Whether a label may be given a category: neither obsolete nor the policy's
+// rollup indicator, which only a document label holds.
+export function isChoosable(policy: SecurityPolicy, tagSet: CategoryTagSet, category: TagCategory): boolean {
   const indicator = policy.rollupIndicator;
-  return indicator !== null && sameName(indicator.tagSet, tagSet.name) && sameName(indicator.category, category.name);
+  return !category.obsolete && !(indicator !== null && sameName(indicator.tagSet, tagSet.name) && sameName(indicator.category, category.name));
+}
+
+// "1 value", "2 values", as a reason counts them.
+export function countedValues(count: number): string {
+  return `${count} ${count === 1 ? 'value' : 'values'}`;
 }
 
 function ruleViolations(
@@ -203,6 +208,9 @@ function ruleViolations(
     }
     if (tagSet.maxSelection !== null && count > tagSet.maxSelection) {
       violations.push(`${tagSet.name} allows at most ${tagSet.maxSelection} values`);
+    }
+    if (count < tagSet.minSelection) {
+      violations.push(`${tagSet.name} requires at least ${countedValues(tagSet.minSelection)}`);
     }
   }
   for (const rule of classification.requiredCategories) {
