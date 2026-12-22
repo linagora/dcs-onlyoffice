@@ -532,6 +532,14 @@ describe("The portal's sign-in client", () => {
     assert.equal(refreshed.idToken?.split('.').length, 3);
   });
 
+  it('refuses a key that signs its assertions as the key it decrypts with', async () => {
+    const provider = await FakeProvider.forClient(CLIENT_ID);
+
+    for (const labels of [{ decryptionKey: KEY_LABEL }, { publishedAssertionKeys: [NEXT_KEY_LABEL], decryptionKey: NEXT_KEY_LABEL }]) {
+      assert.throws(() => clientFacing(provider, { credentials: keyedCredentials(labels) }), /a key that the portal signs its client assertions with/);
+    }
+  });
+
   it('checks the signature of the ID token it decrypts', async () => {
     const provider = await FakeProvider.forClient(CLIENT_ID);
     const client = clientFacing(provider);

@@ -53,9 +53,13 @@ try {
     heldOnAnotherCurve: null,
   };
   writeCertificates(await provisionedCertificates({ ...token, keys: [...signingKeys, decryptionKey], ...provisioningSettingsFrom(process.env) }));
+  // Refuses, whether or not a file takes the set, a key to encrypt to that
+  // also signs, under another label. A previous key may have signed: the
+  // portal still decrypts with it while the deployment leaves such a key.
+  const keySet = portalKeySet(token, labels);
   const keySetFile = process.env.PUBLIC_KEY_SET ?? '';
   if (keySetFile !== '') {
-    await writeFile(keySetFile, `${JSON.stringify(portalKeySet(token, labels), null, 2)}\n`);
+    await writeFile(keySetFile, `${JSON.stringify(keySet, null, 2)}\n`);
   }
 } catch (error) {
   process.stderr.write(`${error instanceof Error ? error.message : String(error)}\n`);
