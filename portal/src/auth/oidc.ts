@@ -170,21 +170,22 @@ export class OidcClient {
       tokens: {
         accessToken: tokens.access_token,
         refreshToken: tokens.refresh_token ?? null,
-        idToken: tokens.id_token ?? null,
+        idToken: logoutHint(tokens, null),
         accessTokenExpiresAt: expiryOf(tokens.access_token, tokens.expires_in),
       },
     };
   }
 
   // The IdP may leave out the refresh token or the ID token when it does not
-  // renew them: the previous ones then stay valid.
+  // renew them: the previous ones then stay valid. The ID token given is the
+  // one the session keeps as the hint of its logout, null for none.
   async refreshTokens(refreshToken: string, idToken: string | null): Promise<SessionTokens> {
     const configuration = await this.#getConfiguration();
     const tokens = await client.refreshTokenGrant(configuration, refreshToken, this.#resourceParameters());
     return {
       accessToken: tokens.access_token,
       refreshToken: tokens.refresh_token ?? refreshToken,
-      idToken: tokens.id_token ?? idToken,
+      idToken: logoutHint(tokens, idToken),
       accessTokenExpiresAt: expiryOf(tokens.access_token, tokens.expires_in),
     };
   }
@@ -255,6 +256,23 @@ function clientAuthentication(credentials: ClientCredentials): ClientAuthenticat
   }
 }
 
+// The member that the portal adds to a token response whose ID token came
+// encrypted, for logoutHint to read.
+const CAME_ENCRYPTED = 'dcs_id_token_came_encrypted';
+
+// The ID token that the session keeps for its logout, which sends it to the
+// provider in a URL, through the browser: it would then be left, in clear, in
+// the browser's history and in the logs on the way. One that the provider
+// encrypted, for the portal alone to read, is therefore not kept: the logout
+// goes without a hint, and the provider may ask the person to confirm it. The
+// previous one stays when the response brings none.
+function logoutHint(tokens: client.TokenEndpointResponse, previous: string | null): string | null {
+  if (tokens.id_token === undefined) {
+    return previous;
+  }
+  return tokens[CAME_ENCRYPTED] === true ? null : tokens.id_token;
+}
+
 // The fetch that carries the requests to the provider, and decrypts the ID
 // token of a token response that the provider encrypted to the portal, before
 // openid-client checks it as any other: openid-client decrypts with a key it
@@ -293,7 +311,7 @@ function decryptingFetch(keys: readonly KeyAgreement[], fetch: client.CustomFetc
     }
     const headers = new Headers(response.headers);
     headers.delete('content-length');
-    return new Response(JSON.stringify({ ...body, id_token: signedIdToken }), { status: response.status, statusText: response.statusText, headers });
+    return new Response(JSON.stringify({ ...body, id_token: signedIdToken, [CAME_ENCRYPTED]: true }), { status: response.status, statusText: response.statusText, headers });
   };
 }
 
