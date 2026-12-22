@@ -149,6 +149,13 @@ interface CallerOffer extends LabelOffer {
   readable: (label: Label) => boolean;
 }
 
+// What a label is chosen for: its role in a document, or the base label of
+// an uploaded file, which plays that role, but which the uploader's clearance
+// must allow, as a portion's label, and which nothing chooses in advance for
+// a file that carries no label. A question names it `role`, as the panel's
+// questions always did.
+type LabelPurpose = LabelRole | 'upload';
+
 interface PolicyParams {
   policy: string;
 }
@@ -250,10 +257,10 @@ export async function buildPolicyServer(options: PolicyServerOptions): Promise<F
     return policy === undefined || label === null ? null : { policy, label };
   };
 
-  // The views of a policy's valid labels that `keep` keeps.
-  const labelViews = (policy: SecurityPolicy, language: string, keep: (label: Label) => boolean): LabelViews => {
+  // The views of a policy's valid labels.
+  const labelViews = (policy: SecurityPolicy, language: string): LabelViews => {
     const enumeration = enumerateValidLabels(policy);
-    return enumeration.ok ? { ok: true, views: enumeration.labels.filter(keep).map((label) => toView(policy, label, language)) } : enumeration;
+    return enumeration.ok ? { ok: true, views: enumeration.labels.map((label) => toView(policy, label, language)) } : enumeration;
   };
 
   // The ADatP-4774 originator label of a label, with the dates it keeps, or
@@ -359,7 +366,7 @@ export async function buildPolicyServer(options: PolicyServerOptions): Promise<F
     if (policy === null) {
       return reply.code(404).send({ error: `Unknown policy ${request.params.policy}` });
     }
-    const views = labelViews(policy, request.query.lang ?? defaultLanguage, () => true);
+    const views = labelViews(policy, request.query.lang ?? defaultLanguage);
     return views.ok ? views.views : reply.code(422).send({ error: views.error });
   });
 
@@ -396,56 +403,69 @@ export async function buildPolicyServer(options: PolicyServerOptions): Promise<F
   const placeRefusalOf = (mission: string | null, base: PolicyLabel | null, portionCodes: readonly string[]): PlaceRefusal | null =>
     placeRefusal(missionProfiles?.openMissions() ?? [], mission, base, portionCodes.flatMap((code) => labelOfCode(code) ?? []));
 
-  // The labels the caller's clearance allows, for new portions: an author
-  // never writes what they could not read.
-  app.get<{ Params: PolicyParams; Querystring: LanguageQuery & MissionQuery }>('/policies/:policy/labels/allowed', async (request, reply) => {
-    const policy = findPolicy(request.params.policy);
-    if (policy === null) {
-      return reply.code(404).send({ error: `Unknown policy ${request.params.policy}` });
-    }
-    if (clearanceDirectory === undefined) {
-      return reply.code(503).send({ error: 'The policy service keeps no clearance directory' });
-    }
-    const place = await missionOfChoices(request, policy);
-    if (!place.ok) {
-      return reply.code(place.status).send({ error: place.error });
-    }
-    const { allows } = await offerFor(request, policy, 'portion', place.mission, null);
-    const views = labelViews(policy, request.query.lang ?? defaultLanguage, allows);
-    return views.ok ? views.views : reply.code(422).send({ error: views.error });
-  });
-
-  // What the caller may give for that role in a document of the mission's
+  // What the caller may give for that purpose in a document of the mission's
   // space, or outside any mission, instead of `current`, the label in force,
   // null when there is none: raising it only, since lowering it shows what it
   // covers to more readers, unless the caller is an administrator whose
-  // clearance allows it; and for a portion, only what the caller's clearance
-  // allows.
-  const offerFor = async (request: FastifyRequest, policy: SecurityPolicy, role: LabelRole, mission: OpenMission | null, current: Label | null): Promise<CallerOffer> => {
+  // clearance allows it; and, for a portion or an upload, only what the
+  // caller's clearance allows.
+  const offerFor = async (request: FastifyRequest, policy: SecurityPolicy, purpose: LabelPurpose, mission: OpenMission | null, current: Label | null): Promise<CallerOffer> => {
+    const role: LabelRole = purpose === 'portion' ? 'portion' : 'base';
+    const withinClearance = purpose !== 'base';
     const clearance = await callerClearance(request, policy);
     const readable = (label: Label): boolean => accessDecision(policy, clearance, label);
     const mayLower = current === null || (callerIsAdministrator(request, administratorsGroup) && readable(current));
     const raising = mayLower ? null : raisingBounds(policy, current);
-    const allows = (label: Label): boolean =>
-      (mayLower || !isMoreRestrictive(policy, current, label)) && (role === 'base' || readable(label)) && offeredFor(policy, mission, role, label, current);
     const rules = labelRulesOf(policy);
-    const asItIs = current === null || !allows(current) ? null : partsOf(policy, current);
+    // An author chooses no obsolete value, nor the rollup indicator, which
+    // only a document label holds.
+    const choosable = (label: Label): boolean => [...partsOf(policy, label).categories].every((category) => rules.categories.includes(category));
+    const allows = (label: Label): boolean =>
+      choosable(label) && (mayLower || !isMoreRestrictive(policy, current, label)) && (!withinClearance || readable(label)) && offeredFor(policy, mission, role, label, current);
     return {
       rules,
-      bounds: allBounds([placeBounds(policy, mission, role), ...(role === 'portion' ? [clearanceBounds(policy, clearance)] : []), ...(raising === null ? [] : [raising])]),
-      asItIs: asItIs !== null && [...asItIs.categories].every((category) => rules.categories.includes(category)) ? asItIs : null,
+      bounds: allBounds([placeBounds(policy, mission, role), ...(withinClearance ? [clearanceBounds(policy, clearance)] : []), ...(raising === null ? [] : [raising])]),
+      asItIs: current === null || !allows(current) ? null : partsOf(policy, current),
       allows,
       raisingOnly: raising !== null,
       readable,
     };
   };
 
+  // The label in force for that purpose instead of `current`: the default
+  // label, outside any mission, for a document without a base label or a
+  // file that carries no label; a mission's space has none.
+  const labelInForce = (policy: SecurityPolicy, purpose: LabelPurpose, mission: OpenMission | null, current: Label | null): Label | null =>
+    purpose !== 'portion' && mission === null && current === null ? defaultLabelUnder(policy) : current;
+
+  // What answers a question, a step's or one on whole labels: what the caller
+  // may give for that purpose, in the place the request names, instead of the
+  // label in force, which it gives too; or why the policy service cannot
+  // answer.
+  const offerOfQuestion = async (
+    request: FastifyRequest<{ Querystring: MissionQuery }>,
+    policy: SecurityPolicy,
+    purpose: LabelPurpose,
+    current: Label | null,
+  ): Promise<{ ok: true; offer: CallerOffer; inForce: Label | null } | { ok: false; status: number; error: string }> => {
+    if (purpose !== 'base' && clearanceDirectory === undefined) {
+      return { ok: false, status: 503, error: 'The policy service keeps no clearance directory' };
+    }
+    const place = await missionOfChoices(request, policy);
+    if (!place.ok) {
+      return place;
+    }
+    const inForce = labelInForce(policy, purpose, place.mission, current);
+    return { ok: true, offer: await offerFor(request, policy, purpose, place.mission, inForce), inForce };
+  };
+
   // A label chosen step by step, whatever the number of categories (ADR
   // 0023): what the caller may still choose beside the choices so far, and
   // the label they form. Without choices, it starts from the label in force,
-  // the default label for a document without a base label; from the least
-  // restrictive one of its mission's space, for a new document there; or from
-  // nothing, for a new portion.
+  // the default label for a document without a base label; from the label
+  // an uploaded file carries; from the least restrictive one of its mission's
+  // space, for a new document there; or from nothing, for a new portion and
+  // a file that carries no label, whose label is chosen explicitly (ADR 0024).
   app.post<{ Params: PolicyParams; Querystring: LanguageQuery & MissionQuery }>('/policies/:policy/labels/steps', async (request, reply) => {
     const policy = findPolicy(request.params.policy);
     if (policy === null) {
@@ -453,10 +473,7 @@ export async function buildPolicyServer(options: PolicyServerOptions): Promise<F
     }
     const asked = readStepRequest(request.body);
     if (asked === null) {
-      return reply.code(400).send({ error: 'Expected { role: "base" | "portion", current: label code or null, choices: { classification: name or null, categories: [{ tagSet, values }] } or null }' });
-    }
-    if (asked.role === 'portion' && clearanceDirectory === undefined) {
-      return reply.code(503).send({ error: 'The policy service keeps no clearance directory' });
+      return reply.code(400).send({ error: `Expected { ${QUESTION_FIELDS}, choices: { classification: name or null, categories: [{ tagSet, values }] } or null }` });
     }
     const current = asked.current === null ? null : labelFromCode(policy, asked.current);
     if (asked.current !== null && current === null) {
@@ -466,14 +483,15 @@ export async function buildPolicyServer(options: PolicyServerOptions): Promise<F
     if (named !== null && named.errors.length > 0) {
       return reply.code(422).send({ error: named.errors.join('; ') });
     }
-    const place = await missionOfChoices(request, policy);
-    if (!place.ok) {
-      return reply.code(place.status).send({ error: place.error });
+    const answered = await offerOfQuestion(request, policy, asked.role, current);
+    if (!answered.ok) {
+      return reply.code(answered.status).send({ error: answered.error });
     }
-    const isUnlabelled = asked.role === 'base' && place.mission === null && current === null;
-    const inForce = isUnlabelled ? defaultLabelUnder(policy) : current;
-    const offer = await offerFor(request, policy, asked.role, place.mission, inForce);
+    const { offer, inForce } = answered;
     const start = (): LabelParts | null => {
+      if (asked.role === 'upload' && current === null) {
+        return null;
+      }
       if (inForce !== null) {
         return partsOf(policy, inForce);
       }
@@ -490,59 +508,35 @@ export async function buildPolicyServer(options: PolicyServerOptions): Promise<F
     };
   });
 
-  // The base labels the caller may give a document: any label.
-  app.get<{ Params: PolicyParams; Querystring: LanguageQuery & MissionQuery & { current?: unknown } }>(
-    '/policies/:policy/labels/base-choices',
-    async (request, reply) => {
-      const policy = findPolicy(request.params.policy);
-      if (policy === null) {
-        return reply.code(404).send({ error: `Unknown policy ${request.params.policy}` });
-      }
-      const currentCode: unknown = request.query.current ?? null;
-      if (currentCode !== null && typeof currentCode !== 'string') {
-        return reply.code(400).send({ error: 'Expected at most one current label' });
-      }
-      const current = currentCode === null ? null : labelFromCode(policy, currentCode);
-      if (currentCode !== null && current === null) {
-        return reply.code(422).send({ error: `${currentCode} is not a valid label of ${policy.name}` });
-      }
-      const place = await missionOfChoices(request, policy);
-      if (!place.ok) {
-        return reply.code(place.status).send({ error: place.error });
-      }
-      const { allows } = await offerFor(request, policy, 'base', place.mission, current);
-      const views = labelViews(policy, request.query.lang ?? defaultLanguage, allows);
-      return views.ok ? views.views : reply.code(422).send({ error: views.error });
-    },
-  );
-
-  // The labels the caller may give a portion instead of its current one:
-  // those their clearance allows, as for a new portion, since an author never
-  // writes what they could not read.
-  app.get<{ Params: PolicyParams; Querystring: LanguageQuery & MissionQuery & { current?: unknown } }>(
-    '/policies/:policy/labels/portion-choices',
-    async (request, reply) => {
-      const policy = findPolicy(request.params.policy);
-      if (policy === null) {
-        return reply.code(404).send({ error: `Unknown policy ${request.params.policy}` });
-      }
-      const currentCode: unknown = request.query.current ?? null;
-      if (typeof currentCode !== 'string') {
-        return reply.code(400).send({ error: 'Expected the current label' });
-      }
-      const current = labelFromCode(policy, currentCode);
-      if (current === null) {
-        return reply.code(422).send({ error: `${currentCode} is not a valid label of ${policy.name}` });
-      }
-      const place = await missionOfChoices(request, policy);
-      if (!place.ok) {
-        return reply.code(place.status).send({ error: place.error });
-      }
-      const { allows } = await offerFor(request, policy, 'portion', place.mission, current);
-      const views = labelViews(policy, request.query.lang ?? defaultLanguage, allows);
-      return views.ok ? views.views : reply.code(422).send({ error: views.error });
-    },
-  );
+  // Whether the caller may give each of these whole labels, for the same
+  // question as a step's, whatever the number of categories: the rules on
+  // whole labels, which have the last word on the label a step forms. The
+  // portal checks with it the base label of an upload (ADR 0024).
+  app.post<{ Params: PolicyParams; Querystring: MissionQuery }>('/policies/:policy/labels/offered', async (request, reply) => {
+    const policy = findPolicy(request.params.policy);
+    if (policy === null) {
+      return reply.code(404).send({ error: `Unknown policy ${request.params.policy}` });
+    }
+    const asked = readOfferRequest(request.body);
+    if (asked === null) {
+      return reply.code(400).send({ error: `Expected { ${QUESTION_FIELDS}, codes: [label code] }` });
+    }
+    const current = asked.current === null ? null : labelFromCode(policy, asked.current);
+    const invalid = [...(asked.current !== null && current === null ? [asked.current] : []), ...asked.codes.filter((code) => labelFromCode(policy, code) === null)];
+    if (invalid.length > 0) {
+      return reply.code(422).send({ error: invalid.map((code) => `${code} is not a valid label of ${policy.name}`).join('; ') });
+    }
+    const answered = await offerOfQuestion(request, policy, asked.role, current);
+    if (!answered.ok) {
+      return reply.code(answered.status).send({ error: answered.error });
+    }
+    return {
+      offered: asked.codes.map((code) => {
+        const label = labelFromCode(policy, code);
+        return label !== null && answered.offer.allows(label);
+      }),
+    };
+  });
 
   // Whether a new label, of a document's base label or of a portion, lowers
   // the previous one: a reader it allows may be refused the previous one. The
@@ -934,25 +928,51 @@ function moreRestrictiveCodes(policy: SecurityPolicy, base: Label, portionCodes:
   });
 }
 
-interface StepRequest {
-  role: LabelRole;
+// What a label is asked for, and instead of which label in force, by its
+// code: a step's question, and that of the rules on whole labels.
+interface LabelQuestion {
+  role: LabelPurpose;
   current: string | null;
+}
+
+// The question's fields, as a refusal of a request names them.
+const QUESTION_FIELDS = 'role: "base" | "portion" | "upload", current: label code or null';
+
+function readQuestion(body: unknown): LabelQuestion | null {
+  const role = readTextField(body, 'role');
+  const current = readField(body, 'current');
+  if ((role !== 'base' && role !== 'portion' && role !== 'upload') || (current !== null && typeof current !== 'string')) {
+    return null;
+  }
+  return { role, current };
+}
+
+interface StepRequest extends LabelQuestion {
   choices: NamedChoices | null;
 }
 
 function readStepRequest(body: unknown): StepRequest | null {
-  const role = readTextField(body, 'role');
-  const current = readField(body, 'current');
+  const question = readQuestion(body);
   const choices = readField(body, 'choices');
-  if ((role !== 'base' && role !== 'portion') || (current !== null && typeof current !== 'string')) {
+  if (question === null) {
     return null;
   }
   if (choices === null) {
-    return { role, current, choices: null };
+    return { ...question, choices: null };
   }
   const classification = readField(choices, 'classification');
   const categories = readNamedCategories(choices);
-  return categories === null || (classification !== null && typeof classification !== 'string') ? null : { role, current, choices: { classification, categories } };
+  return categories === null || (classification !== null && typeof classification !== 'string') ? null : { ...question, choices: { classification, categories } };
+}
+
+interface OfferRequest extends LabelQuestion {
+  codes: string[];
+}
+
+function readOfferRequest(body: unknown): OfferRequest | null {
+  const question = readQuestion(body);
+  const codes = readField(body, 'codes');
+  return question === null || !isStringList(codes) ? null : { ...question, codes };
 }
 
 interface DecisionRequest {

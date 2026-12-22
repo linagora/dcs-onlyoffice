@@ -13,6 +13,7 @@ import { buildPolicyServer } from '../src/server.ts';
 import { MemoryClearanceStore } from './clearance-store.ts';
 import { asClient, DEMO_ISSUER, type Person, policyServer, relayHeaders } from './client.ts';
 import { demoClearanceDirectory } from './demo-directory.ts';
+import { offeredCodes } from './label-step.ts';
 
 const run = promisify(execFile);
 const DEMO_SPIFS = path.join(import.meta.dirname, '..', '..', 'deploy', 'spif');
@@ -141,19 +142,10 @@ async function seededClearances(folder: string): Promise<Clearance[]> {
   return store.added.map(({ id: _, ...clearance }) => clearance);
 }
 
-// The codes of the labels a route answers a call with.
-async function labelCodes(server: FastifyInstance, url: string, headers: Record<string, string>): Promise<string[]> {
-  const response = await server.inject({ method: 'GET', url, headers });
-  assert.equal(response.statusCode, 200);
-  const labels: unknown = response.json();
-  assert.ok(Array.isArray(labels), 'expected a label list');
-  return labels.map((label: unknown) => (typeof label === 'object' && label !== null && 'code' in label ? String(label.code) : ''));
-}
-
 // The codes of the labels of the demo policy that the caller's clearance
-// allows.
+// allows, for a new portion.
 async function allowedCodes(server: FastifyInstance, headers: Record<string, string>): Promise<string[]> {
-  return labelCodes(server, '/policies/DEMO-FR/labels/allowed', headers);
+  return offeredCodes(server, 'DEMO-FR', { role: 'portion' }, headers);
 }
 
 // Names written in another case than the SPIF's.
@@ -281,7 +273,7 @@ describe('labels a clearance allows', () => {
 
   it('names the labels of nobody to a caller without the client secret', async () => {
     const { authorization: _, ...named } = relayHeaders(ALICE);
-    const response = await server.inject({ method: 'GET', url: '/policies/DEMO-FR/labels/allowed', headers: named });
+    const response = await server.inject({ method: 'POST', url: '/policies/DEMO-FR/labels/steps', headers: named, payload: { role: 'portion', current: null, choices: null } });
 
     assert.deepEqual([response.statusCode, response.json()], [401, { error: 'Only the components of the stack may call the policy service' }]);
   });
@@ -353,19 +345,18 @@ describe('labels a caller may give a document or a portion', () => {
     await server.close();
   });
 
-  // The codes of the labels a route offers the caller instead of `current`.
-  async function choices(route: 'base-choices' | 'portion-choices', current: string | null, person: Person, groups: string[]): Promise<string[]> {
-    const headers = { ...relayHeaders(person), 'x-user-groups': groups.map(encodeURIComponent).join(',') };
-    const query = current === null ? '' : `?current=${encodeURIComponent(current)}`;
-    return labelCodes(server, `/policies/DEMO-FR/labels/${route}${query}`, headers);
+  // The codes of the labels offered to the caller for that role instead of
+  // `current`.
+  async function choices(role: 'base' | 'portion', current: string | null, person: Person, groups: string[]): Promise<string[]> {
+    return offeredCodes(server, 'DEMO-FR', { role, current }, { ...relayHeaders(person), 'x-user-groups': groups.map(encodeURIComponent).join(',') });
   }
 
   async function baseChoices(current: string | null, person: Person, groups: string[] = []): Promise<string[]> {
-    return choices('base-choices', current, person, groups);
+    return choices('base', current, person, groups);
   }
 
   async function portionChoices(current: string, person: Person, groups: string[] = []): Promise<string[]> {
-    return choices('portion-choices', current, person, groups);
+    return choices('portion', current, person, groups);
   }
 
   async function lowering(from: string, to: string): Promise<{ statusCode: number; body: unknown }> {
@@ -416,9 +407,10 @@ describe('labels a caller may give a document or a portion', () => {
   });
 
   it('refuses portion choices without a valid current label', async () => {
-    const headers = relayHeaders(ALICE);
-    assert.equal((await server.inject({ method: 'GET', url: '/policies/DEMO-FR/labels/portion-choices', headers })).statusCode, 400);
-    assert.equal((await server.inject({ method: 'GET', url: '/policies/DEMO-FR/labels/portion-choices?current=DEMO-FR%3A9', headers })).statusCode, 422);
+    const offered = async (payload: Record<string, unknown>): Promise<number> =>
+      (await server.inject({ method: 'POST', url: '/policies/DEMO-FR/labels/offered', headers: relayHeaders(ALICE), payload })).statusCode;
+    assert.equal(await offered({ role: 'portion', current: 3, codes: ['DEMO-FR:1'] }), 400);
+    assert.equal(await offered({ role: 'portion', current: 'DEMO-FR:9', codes: ['DEMO-FR:1'] }), 422);
   });
 
   it("decides who opens a document from its base label and the caller's clearance", async () => {
@@ -468,8 +460,7 @@ describe('administrators of the group a deployment names', () => {
 
   // The codes of the base labels offered to Alice instead of `current`.
   async function baseChoices(current: string, groups: string[]): Promise<string[]> {
-    const headers = { ...relayHeaders(ALICE), 'x-user-groups': groups.map(encodeURIComponent).join(',') };
-    return labelCodes(server, `/policies/DEMO-FR/labels/base-choices?current=${encodeURIComponent(current)}`, headers);
+    return offeredCodes(server, 'DEMO-FR', { role: 'base', current }, { ...relayHeaders(ALICE), 'x-user-groups': groups.map(encodeURIComponent).join(',') });
   }
 
   it('offers lower labels to the members of that group', async () => {

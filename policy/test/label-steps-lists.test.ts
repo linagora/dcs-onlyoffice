@@ -4,13 +4,14 @@ import { after, before, describe, it } from 'node:test';
 import type { FastifyInstance } from 'fastify';
 import { policyServer, relayHeaders } from './client.ts';
 import { demoClearanceDirectory } from './demo-directory.ts';
-import { type Asked, type Choices, stepOf } from './label-step.ts';
+import { type Asked, type Choices, offeredLabels, stepOf } from './label-step.ts';
 import { ALICE, BOB, folderWithLargeSpif, largePolicyServer, LARGE_SETTINGS, withThreeNations } from './large-policy.ts';
 import { imported, missionFixtures, type MissionFixtures } from './missions.ts';
 
-// Under a policy whose labels can be listed, the steps offer what the lists
-// do: from any part of a listed label, the values that another listed label
-// holds beside it, and the same labels once complete.
+// Under a policy whose labels can be listed, the steps offer what the list
+// of its labels does, once the rules on whole labels have kept those offered
+// for the same question: from any part of a listed label, the values that
+// another listed label holds beside it, and the same labels once complete.
 
 const DEMO_SPIFS = path.join(import.meta.dirname, '..', '..', 'deploy', 'spif');
 
@@ -21,18 +22,11 @@ interface Listed {
   categories: string[];
 }
 
-// The labels that a list route offers for the same question.
+// The labels of the policy that the rules on whole labels offer for the same
+// question.
 async function listed(server: FastifyInstance, asked: Asked): Promise<Listed[]> {
-  const current = asked.current ?? null;
-  const route = asked.role === 'base' ? 'base-choices' : current === null ? 'allowed' : 'portion-choices';
-  const query = new URLSearchParams({ ...(current === null ? {} : { current }), ...(asked.mission === undefined ? {} : { mission: asked.mission }) });
-  const response = await server.inject({
-    method: 'GET',
-    url: `/policies/${asked.policy}/labels/${route}?${query.toString()}`,
-    headers: { ...relayHeaders(asked.person), ...(asked.administrator === true ? { 'x-user-groups': 'dcs-maquette-admin' } : {}) },
-  });
-  assert.equal(response.statusCode, 200, response.body);
-  const labels: { code: string; classification: string; categories: { tagSet: string; values: string[] }[] }[] = response.json();
+  const headers = { ...relayHeaders(asked.person), ...(asked.administrator === true ? { 'x-user-groups': 'dcs-maquette-admin' } : {}) };
+  const labels = await offeredLabels(server, asked.policy, { role: asked.role, current: asked.current ?? null, ...(asked.mission === undefined ? {} : { mission: asked.mission }) }, headers);
   return labels.map(({ code, classification, categories }) => ({ code, classification, categories: categories.flatMap(({ tagSet, values }) => values.map((value) => `${tagSet}:${value}`)) }));
 }
 
@@ -132,6 +126,12 @@ describe('the steps of a label under a policy whose labels can be listed', () =>
     { person: BOB, policy: 'DEMO-NATION', role: 'portion', mission: 'northwind' },
     { person: BOB, policy: 'DEMO-NATION', role: 'base', mission: 'northwind', current: 'DEMO-NATION:1/1.2/2.1+2' },
     { person: ALICE, policy: 'DEMO-NATION', role: 'portion', mission: 'northwind', current: 'DEMO-NATION:1/1.1' },
+    { person: BOB, policy: 'DEMO-FR', role: 'upload' },
+    { person: BOB, policy: 'DEMO-FR', role: 'upload', current: 'DEMO-FR:2/2.1+3' },
+    { person: ALICE, administrator: true, policy: 'DEMO-FR', role: 'upload', current: 'DEMO-FR:2/4.1/2.2' },
+    { person: ALICE, policy: 'DEMO-LARGE', role: 'upload' },
+    { person: ALICE, policy: 'DEMO-NATION', role: 'upload', mission: 'northwind' },
+    { person: BOB, policy: 'DEMO-NATION', role: 'upload', mission: 'northwind', current: 'DEMO-NATION:1/1.2/2.1+2' },
   ];
   for (const { policy, ...asked } of questions) {
     const who = `${asked.person.id}${asked.administrator === true ? ', an administrator' : ''}`;

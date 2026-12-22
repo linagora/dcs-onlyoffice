@@ -3,6 +3,7 @@ import { after, before, describe, it } from 'node:test';
 import type { FastifyInstance } from 'fastify';
 import { bindingSigner, selfSigned } from './certificates.ts';
 import { type Person, relayHeaders } from './client.ts';
+import { type OfferQuestion, offeredCodes } from './label-step.ts';
 import { ALICE, BOB, imported, missionFixtures, type MissionFixtures } from './missions.ts';
 import { minimalDocx } from './packages.ts';
 
@@ -69,18 +70,15 @@ describe('mission spaces', () => {
     await fixtures.close();
   });
 
-  // The codes of the labels a route gives a person, in the order given.
-  async function codesOf(person: Person, url: string): Promise<string[]> {
-    const response = await server.inject({ method: 'GET', url, headers: relayHeaders(person) });
-    assert.equal(response.statusCode, 200, response.body);
-    const labels: unknown = response.json();
-    assert.ok(Array.isArray(labels));
-    return labels.map((label: unknown) => (typeof label === 'object' && label !== null && 'code' in label ? String(label.code) : ''));
+  // The codes of the labels of DEMO-NATION that a person may give for that
+  // question, in the order of the list.
+  async function codesOf(person: Person, question: OfferQuestion): Promise<string[]> {
+    return offeredCodes(server, 'DEMO-NATION', question, relayHeaders(person));
   }
 
   describe('the base labels offered in a space', () => {
     it("are the labels that hold the mission's context value alone and release to the profile's nations only", async () => {
-      assert.deepEqual((await codesOf(ALICE, '/policies/DEMO-NATION/labels/base-choices?mission=northwind')).sort(), [
+      assert.deepEqual((await codesOf(ALICE, { role: 'base', mission: 'northwind' })).sort(), [
         'DEMO-NATION:1/1.2',
         'DEMO-NATION:1/1.2/2.1',
         'DEMO-NATION:1/1.2/2.1+2',
@@ -95,7 +93,7 @@ describe('mission spaces', () => {
 
   describe('the labels offered for a new portion in a space', () => {
     it("hold the mission's context value or the national context, for a member who holds both", async () => {
-      assert.deepEqual((await codesOf(ALICE, '/policies/DEMO-NATION/labels/allowed?mission=northwind')).sort(), [
+      assert.deepEqual((await codesOf(ALICE, { role: 'portion', mission: 'northwind' })).sort(), [
         'DEMO-NATION:1/1.1',
         'DEMO-NATION:1/1.1/2.1',
         'DEMO-NATION:1/1.1/2.1+2',
@@ -112,7 +110,7 @@ describe('mission spaces', () => {
     });
 
     it("hold the mission's context value only, for a member who does not hold the national context", async () => {
-      assert.deepEqual((await codesOf(BOB, '/policies/DEMO-NATION/labels/allowed?mission=northwind')).sort(), [
+      assert.deepEqual((await codesOf(BOB, { role: 'portion', mission: 'northwind' })).sort(), [
         'DEMO-NATION:1/1.2',
         'DEMO-NATION:1/1.2/2.1+2',
         'DEMO-NATION:1/1.2/2.2',
@@ -123,27 +121,52 @@ describe('mission spaces', () => {
     });
   });
 
-  describe('the choices of a space', () => {
-    for (const route of ['labels/allowed', 'labels/base-choices', 'labels/portion-choices?current=DEMO-NATION:1/1.2']) {
-      const url = `/policies/DEMO-NATION/${route}${route.includes('?') ? '&' : '?'}`;
+  describe('the base labels offered for an upload into a space', () => {
+    it("are the space's base labels that the uploader's clearance allows", async () => {
+      assert.deepEqual((await codesOf(ALICE, { role: 'upload', mission: 'northwind' })).sort(), [
+        'DEMO-NATION:1/1.2',
+        'DEMO-NATION:1/1.2/2.1',
+        'DEMO-NATION:1/1.2/2.1+2',
+        'DEMO-NATION:2/1.2',
+        'DEMO-NATION:2/1.2/2.1',
+        'DEMO-NATION:2/1.2/2.1+2',
+      ]);
+    });
+  });
 
-      it(`are refused, by ${route}, to a person whose clearance does not hold the mission's context value`, async () => {
-        const response = await server.inject({ method: 'GET', url: `${url}mission=northwind`, headers: relayHeaders(CHLOE) });
-        assert.equal(response.statusCode, 403);
-        assert.deepEqual(response.json(), { error: 'The mission northwind is not open to you' });
+  describe('the choices of a space', () => {
+    const questions = [
+      ['a new portion', { role: 'portion', current: null }],
+      ['a base label', { role: 'base', current: null }],
+      ['a portion label', { role: 'portion', current: 'DEMO-NATION:1/1.2' }],
+      ['an upload', { role: 'upload', current: null }],
+    ] as const;
+    // The answer on the whole labels of a question in the space of a mission,
+    // under a policy.
+    const offer = async (person: Person, question: { role: string; current: string | null }, mission: string, policy = 'DEMO-NATION'): Promise<{ status: number; body: unknown }> => {
+      const response = await server.inject({
+        method: 'POST',
+        url: `/policies/${policy}/labels/offered?mission=${mission}`,
+        headers: relayHeaders(person),
+        payload: { ...question, codes: [] },
+      });
+      return { status: response.statusCode, body: response.json() };
+    };
+    for (const [what, question] of questions) {
+      it(`are refused, for ${what}, to a person whose clearance does not hold the mission's context value`, async () => {
+        assert.deepEqual(await offer(CHLOE, question, 'northwind'), { status: 403, body: { error: 'The mission northwind is not open to you' } });
       });
 
-      it(`are refused, by ${route}, for a mission that is not open`, async () => {
-        const response = await server.inject({ method: 'GET', url: `${url}mission=southern-cross`, headers: relayHeaders(ALICE) });
-        assert.equal(response.statusCode, 403);
-        assert.deepEqual(response.json(), { error: 'The mission southern-cross is not open to you' });
+      it(`are refused, for ${what}, for a mission that is not open`, async () => {
+        assert.deepEqual(await offer(ALICE, question, 'southern-cross'), { status: 403, body: { error: 'The mission southern-cross is not open to you' } });
       });
     }
 
     it('are refused under a policy that does not govern the mission', async () => {
-      const response = await server.inject({ method: 'GET', url: '/policies/DEMO-ALLIANCE/labels/base-choices?mission=northwind', headers: relayHeaders(ALICE) });
-      assert.equal(response.statusCode, 422);
-      assert.deepEqual(response.json(), { error: 'The mission northwind is governed by DEMO-NATION, not DEMO-ALLIANCE' });
+      assert.deepEqual(await offer(ALICE, { role: 'base', current: null }, 'northwind', 'DEMO-ALLIANCE'), {
+        status: 422,
+        body: { error: 'The mission northwind is governed by DEMO-NATION, not DEMO-ALLIANCE' },
+      });
     });
   });
 
@@ -301,7 +324,7 @@ describe('mission spaces', () => {
 
   describe('the choices outside any mission', () => {
     it('offer no value of the tag set of the national context', async () => {
-      assert.deepEqual((await codesOf(CHLOE, '/policies/DEMO-NATION/labels/base-choices')).sort(), [
+      assert.deepEqual((await codesOf(CHLOE, { role: 'base' })).sort(), [
         'DEMO-NATION:1',
         'DEMO-NATION:1/2.1',
         'DEMO-NATION:1/2.1+2',
@@ -339,18 +362,19 @@ describe('mission spaces', () => {
       // her read.
       const releasableToXfr = ['', '/2.1', '/2.1+2', '/2.1+2+3', '/2.1+2+3+4', '/2.1+2+4', '/2.1+3', '/2.1+3+4', '/2.1+4'];
       assert.deepEqual(
-        (await codesOf(ALICE, '/policies/DEMO-NATION/labels/allowed')).sort(),
+        (await codesOf(ALICE, { role: 'portion' })).sort(),
         ['1', '2'].flatMap((classification) => releasableToXfr.map((release) => `DEMO-NATION:${classification}${release}`)),
       );
     });
 
     it('keep a current label in the national context, which a document outside any mission may hold', async () => {
-      assert.ok((await codesOf(ALICE, '/policies/DEMO-NATION/labels/portion-choices?current=DEMO-NATION%3A2%2F1.1')).includes('DEMO-NATION:2/1.1'));
-      assert.ok((await codesOf(ALICE, '/policies/DEMO-NATION/labels/base-choices?current=DEMO-NATION%3A2%2F1.1')).includes('DEMO-NATION:2/1.1'));
+      for (const role of ['portion', 'base', 'upload'] as const) {
+        assert.ok((await codesOf(ALICE, { role, current: 'DEMO-NATION:2/1.1' })).includes('DEMO-NATION:2/1.1'), role);
+      }
     });
 
     it("keep no current label in a mission's context value", async () => {
-      assert.ok(!(await codesOf(ALICE, '/policies/DEMO-NATION/labels/portion-choices?current=DEMO-NATION%3A2%2F1.2')).includes('DEMO-NATION:2/1.2'));
+      assert.ok(!(await codesOf(ALICE, { role: 'portion', current: 'DEMO-NATION:2/1.2' })).includes('DEMO-NATION:2/1.2'));
     });
   });
 });

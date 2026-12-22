@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { after, before, describe, it } from 'node:test';
 import type { FastifyInstance } from 'fastify';
 import type { Person } from './client.ts';
-import { type Asked, askedStep, categoriesOf, choosing, classificationsOf, missingOf, stepOf } from './label-step.ts';
+import { type Asked, askedOffer, askedStep, categoriesOf, choosing, classificationsOf, missingOf, offeredAmong, stepOf } from './label-step.ts';
 import { ALICE, BOB, DAN, folderWithLargeSpif, LARGE_NATIONS, LARGE_SETTINGS, largePolicyServer } from './large-policy.ts';
 import { designationOf, imported, missionFixtures, type MissionFixtures } from './missions.ts';
 
@@ -279,6 +279,87 @@ describe('a label chosen step by step under a policy too large to list its label
 
       assert.equal(step.raisingOnly, false);
       assert.equal(step.label?.code, 'DEMO-LARGE:1');
+    });
+  });
+
+  // The base label of an uploaded file: one that the uploader's clearance
+  // allows, as a portion's label is, instead of the label the file carries,
+  // or of the default label for a file that carries none.
+  describe('the base label of an uploaded file', () => {
+    const upload = (person: Person, current: string | null = null): Asked => ({ person, policy: 'DEMO-LARGE', role: 'upload', current });
+    let restricted: FastifyInstance;
+    before(async () => {
+      restricted = await largePolicyServer(await folderWithLargeSpif({ ...LARGE_SETTINGS, defaultLabel: { classification: 'RESTRICTED' } }));
+    });
+    after(async () => {
+      await restricted.close();
+    });
+
+    it('starts with nothing chosen for a file that carries no label, and leaves out what the clearance does not allow', async () => {
+      const step = await stepOf(server, upload(BOB), null);
+
+      assert.deepEqual(step.choices, choosing(null));
+      assert.deepEqual(classificationsOf(step), ['OPEN', 'RESTRICTED']);
+      assert.equal(step.label, null);
+      assert.deepEqual(categoriesOf(await stepOf(server, upload(BOB), choosing('RESTRICTED'))), {
+        'Releasable To': LARGE_NATIONS,
+        Administrative: ['STAFF', 'MEDICAL', 'LEGAL'],
+      });
+    });
+
+    it('may not go below the default label for a file that carries none, but for an administrator whose clearance allows it', async () => {
+      const step = await stepOf(restricted, upload(BOB), null);
+      assert.deepEqual(step.choices, choosing(null));
+      assert.equal(step.raisingOnly, true);
+      assert.deepEqual(classificationsOf(step), ['RESTRICTED']);
+
+      const lowered = await stepOf(restricted, { ...upload(ALICE), administrator: true }, choosing('OPEN'));
+      assert.equal(lowered.raisingOnly, false);
+      assert.equal(lowered.label?.code, 'DEMO-LARGE:1');
+    });
+
+    it('starts from the label the file carries, which it only raises, within the clearance', async () => {
+      const current = 'DEMO-LARGE:2/1.1/2.1+3';
+      const step = await stepOf(server, upload(ALICE, current), null);
+
+      assert.equal(step.label?.code, current);
+      assert.equal(step.raisingOnly, true);
+      assert.deepEqual(classificationsOf(step), ['RESTRICTED', 'CONFIDENTIAL']);
+    });
+
+    it('tells which whole labels the uploader may give, and that a base label may go beyond the clearance', async () => {
+      const codes = ['DEMO-LARGE:1', 'DEMO-LARGE:2', 'DEMO-LARGE:2/2.3', 'DEMO-LARGE:3/3.1'];
+      assert.deepEqual(await offeredAmong(server, upload(BOB), codes), ['DEMO-LARGE:1', 'DEMO-LARGE:2', 'DEMO-LARGE:2/2.3']);
+      assert.deepEqual(await offeredAmong(server, { ...base, person: BOB }, codes), codes);
+      assert.deepEqual(await offeredAmong(restricted, upload(BOB), codes), ['DEMO-LARGE:2', 'DEMO-LARGE:2/2.3']);
+      assert.deepEqual(await offeredAmong(restricted, { ...upload(ALICE), administrator: true }, codes), codes);
+      assert.deepEqual(await offeredAmong(server, upload(ALICE, 'DEMO-LARGE:2/1.1/2.1+3'), ['DEMO-LARGE:2/1.1/2.1+3', 'DEMO-LARGE:2/1.1/2.1', 'DEMO-LARGE:2']), [
+        'DEMO-LARGE:2/1.1/2.1+3',
+        'DEMO-LARGE:2/1.1/2.1',
+      ]);
+    });
+
+    // MORE RESTRICTIVE PORTIONS, lacv 4 of Administrative, beside STAFF.
+    it('never offers, on whole labels, the rollup indicator, which only a document label holds', async () => {
+      const codes = ['DEMO-LARGE:1/4.1', 'DEMO-LARGE:1/4.1+4'];
+      assert.deepEqual(await offeredAmong(server, upload(BOB), codes), ['DEMO-LARGE:1/4.1']);
+      assert.deepEqual(await offeredAmong(server, { ...base, person: BOB }, codes), ['DEMO-LARGE:1/4.1']);
+    });
+
+    const refusals: [string, Asked, unknown, number, string][] = [
+      ['an unknown policy', { ...upload(BOB), policy: 'OTHER' }, ['DEMO-LARGE:1'], 404, 'Unknown policy OTHER'],
+      ['a code that designates no valid label', upload(BOB), ['DEMO-LARGE:1/1.1'], 422, 'DEMO-LARGE:1/1.1 is not a valid label of DEMO-LARGE'],
+    ];
+    for (const [what, asked, codes, expected, error] of refusals) {
+      it(`is refused, on whole labels, for ${what}`, async () => {
+        const { status, body } = await askedOffer(server, asked, codes);
+        assert.equal(status, expected);
+        assert.deepEqual(body, { error });
+      });
+    }
+
+    it('is refused, on whole labels, for codes that are no list', async () => {
+      assert.equal((await askedOffer(server, upload(BOB), 'DEMO-LARGE:1')).status, 400);
     });
   });
 

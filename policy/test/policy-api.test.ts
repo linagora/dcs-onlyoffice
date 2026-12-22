@@ -81,8 +81,8 @@ function xmlOf(body: unknown): string {
 const ROUTES: { method: 'GET' | 'POST'; url: string }[] = [
   { method: 'GET', url: '/policies' },
   { method: 'GET', url: '/policies/DEMO-FR/labels' },
-  { method: 'GET', url: '/policies/DEMO-FR/labels/allowed' },
-  { method: 'GET', url: '/policies/DEMO-FR/labels/base-choices' },
+  { method: 'POST', url: '/policies/DEMO-FR/labels/steps' },
+  { method: 'POST', url: '/policies/DEMO-FR/labels/offered' },
   { method: 'GET', url: '/policies/DEMO-FR/clearance-choices' },
   { method: 'GET', url: '/policies/DEMO-FR/opentdf' },
   { method: 'POST', url: '/policies/DEMO-FR/access-decision' },
