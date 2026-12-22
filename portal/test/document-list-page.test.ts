@@ -19,12 +19,8 @@ const ALICE: UserIdentity = {
 const OPEN: DocumentDecision = { open: true };
 const RESTRICTED: DocumentDecision = { open: false, reason: 'clearance', marking: { text: 'RESTRICTED / SOUTHERN CROSS 27', color: null } };
 const TEMPLATES = [{ id: 'exercise-northwind', format: 'docx' as const, fileName: 'exercise-northwind.docx' }];
-const UPLOAD: UploadForm = { labels: [{ code: 'DEMO-NATION:1', marking: { text: 'UNPROTECTED', color: null } }], limitMegabytes: 20, opentdfUrl: 'https://opentdf.dcs.test' };
-const NORTHWIND: MissionSpace = {
-  id: 'northwind',
-  name: 'Fictional Northwind exercise',
-  uploadLabels: [{ code: 'DEMO-NATION:1/1.2', marking: { text: 'UNPROTECTED / NORTHWIND 26', color: null } }],
-};
+const UPLOAD: UploadForm = { limitMegabytes: 20, opentdfUrl: 'https://opentdf.dcs.test' };
+const NORTHWIND: MissionSpace = { id: 'northwind', name: 'Fictional Northwind exercise' };
 
 function listed(id: string, mission: string | null, decision: DocumentDecision = OPEN): ListedDocument {
   const document: StoredDocument = { id, format: 'docx', fileName: `${id}.docx`, filePath: `/documents/${id}.docx`, key: `${id}-0-1`, latestSignature: null, mission };
@@ -53,8 +49,8 @@ describe('the document list', () => {
     assert.match(space, /<a href="\/documents\/briefing-0001\/edit">briefing-0001\.docx<\/a>/);
     assert.doesNotMatch(space, /notes-0002/);
     assert.match(space, /<input type="hidden" name="mission" value="northwind">\s*<input type="hidden" name="template" value="exercise-northwind">/);
-    assert.match(space, /<option value="DEMO-NATION:1\/1\.2">UNPROTECTED \/ NORTHWIND 26<\/option>/);
-    assert.doesNotMatch(space, /value="DEMO-NATION:1"/);
+    assert.match(space, /<form class="upload"[^>]*>\s*<input type="hidden" name="mission" value="northwind">/);
+    assert.match(space, /<div class="upload-label"><\/div>/);
 
     const outside = section(html, '<section class="outside-missions"');
     assert.match(outside, /<h2 id="outside-missions">Documents outside any mission<\/h2>/);
