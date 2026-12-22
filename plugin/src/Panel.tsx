@@ -123,7 +123,7 @@ export function Panel({ pluginReady }: PanelProps): JSX.Element {
   // may no longer read: a revocation applies at once.
   const { othersLocks, unreadable } = usePortionLocks(documentId, userId, portionLabelCodes);
   const edit = usePortionEdit(documentId, mission, envelopes.status === 'loaded' ? envelopes.value : null, refresh, baseLabelCode, editorType, unreadable);
-  const readings = usePortionReadings(portions, reader, unreadable);
+  const { current: readings, last: lastReadings } = usePortionReadings(portions, reader, unreadable);
 
   const activePortion = portions.find((portion) => portion.id === activePortionId) ?? null;
   usePortionBubble(
@@ -143,9 +143,10 @@ export function Panel({ pluginReady }: PanelProps): JSX.Element {
   useScreenMarking(documentLabel, editorType);
 
   // The portions whose text a copy in clear would expose: those more
-  // restrictive than the base label, whose text this panel holds. With the
-  // guard off, nothing is looked for.
-  const watched = useMemo(() => watchedTextsOf(portions, readings, moreRestrictiveLabels), [portions, readings, moreRestrictiveLabels]);
+  // restrictive than the base label, whose text this panel holds, the one it
+  // last read while a changed portion's new envelope opens. With the guard
+  // off, nothing is looked for.
+  const watched = useMemo(() => watchedTextsOf(portions, lastReadings, moreRestrictiveLabels), [portions, lastReadings, moreRestrictiveLabels]);
   const { copies, show } = useCopiesInClear(copyGuard ? editorType : null, watched);
   // The label that a copy's warning names is that of the portion it copies,
   // which a protection of the copy is made under, and the portal's journal

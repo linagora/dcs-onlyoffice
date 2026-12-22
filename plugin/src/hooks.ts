@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'preact/hooks';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'preact/hooks';
 import type { BubbleContent } from './bubble-channel.ts';
 import { PortionBubble } from './bubble.ts';
 import { type CopyInClear, CopyReports, findCopiesInClear, sameCells, sameCopies, SHORTEST_COPIED_PORTION_LENGTH, type WatchedText } from './copies.ts';
@@ -48,7 +48,7 @@ import {
   writeDocumentLabel,
   type WriteResult,
 } from './portions.ts';
-import type { KnownLabels, PortionReader, PortionReading } from './readings.ts';
+import { currentReadings, type KnownLabels, type PortionReader, type PortionReading, type ReadingWithContent, withReading } from './readings.ts';
 import { REFRESH_INTERVAL_MS } from './time.ts';
 
 export type Loadable<T> = { status: 'loading' } | { status: 'failed'; reason: string } | { status: 'loaded'; value: T };
@@ -355,13 +355,23 @@ export function useKnownLabels(policy: string | null, labelCodes: readonly strin
   return labels;
 }
 
-// What the panel can show of each portion, by portion id, each portion shown
-// as soon as it is read. A document that does not change re-renders nothing,
-// so failures worth retrying get their own timer.
+// What the panel read of the portions, by portion id.
+export interface PortionReadings {
+  // The readings of what the portions hold now, which the panel shows.
+  current: ReadonlyMap<string, PortionReading>;
+  // The last reading of each portion, that of its previous envelope while
+  // its new one opens: the copy guard keeps looking for the text it read
+  // until then, so that a copy that stays is not told to the journal again.
+  last: ReadonlyMap<string, PortionReading>;
+}
+
+// What the panel can show of each portion, each portion shown as soon as it
+// is read. A document that does not change re-renders nothing, so failures
+// worth retrying get their own timer.
 // Texts whose bound labels are among `unreadable` are forgotten, and shown as
-// refused.
-export function usePortionReadings(portions: StoredPortion[], reader: PortionReader | null, unreadable: ReadonlySet<string>): ReadonlyMap<string, PortionReading> {
-  const [readings, setReadings] = useState<ReadonlyMap<string, PortionReading>>(new Map());
+// refused. A changed portion shows as being read until its new envelope opens.
+export function usePortionReadings(portions: StoredPortion[], reader: PortionReader | null, unreadable: ReadonlySet<string>): PortionReadings {
+  const [kept, setKept] = useState<ReadonlyMap<string, ReadingWithContent>>(new Map());
   const [attempt, setAttempt] = useState(0);
   useEffect(() => {
     if (reader === null) {
@@ -372,13 +382,13 @@ export function usePortionReadings(portions: StoredPortion[], reader: PortionRea
     reader.forget(unreadable);
     reader.retain(portions);
     const ids = new Set(portions.map((portion) => portion.id));
-    setReadings((previous) => new Map([...previous].filter(([id]) => ids.has(id))));
+    setKept((previous) => new Map([...previous].filter(([id]) => ids.has(id))));
     const readOne = async (portion: StoredPortion): Promise<void> => {
       const reading = await reader.read(portion);
       if (cancelled) {
         return;
       }
-      setReadings((previous) => new Map(previous).set(portion.id, reading));
+      setKept((previous) => withReading(previous, portion, reading));
       if (needsRetry(reading) && retry === null) {
         retry = setTimeout(() => {
           setAttempt((count) => count + 1);
@@ -397,7 +407,9 @@ export function usePortionReadings(portions: StoredPortion[], reader: PortionRea
       }
     };
   }, [portions, reader, attempt, unreadable]);
-  return readings;
+  const current = useMemo(() => currentReadings(portions, kept), [portions, kept]);
+  const last = useMemo(() => new Map([...kept].map(([id, { reading }]): [string, PortionReading] => [id, reading])), [kept]);
+  return { current, last };
 }
 
 // What showing a copy in clear came to: the editor selected the paragraph or

@@ -3,7 +3,17 @@ import { describe, it } from 'node:test';
 import type { BoundLabel, EnvelopeOpener, LabelBinding, OpenedEnvelope } from '../src/envelopes.ts';
 import type { LabelView, PolicyService } from '../src/policy.ts';
 import type { StoredPortion } from '../src/portions.ts';
-import { type KnownLabels, labelsAgree, type PortionReading, PortionReader, type ShownLabel, shownLabelOf } from '../src/readings.ts';
+import {
+  currentReadings,
+  type KnownLabels,
+  labelsAgree,
+  type PortionReading,
+  PortionReader,
+  type ReadingWithContent,
+  type ShownLabel,
+  shownLabelOf,
+  withReading,
+} from '../src/readings.ts';
 
 // A label of the demo policy, as the policy service describes it, with the
 // attribute values an envelope carries for it and a stand-in for its
@@ -462,5 +472,52 @@ describe("the panel's reading of portions", () => {
     release();
 
     assert.deepEqual([lowered.status, (await restored).status], ['mislabelled', 'mislabelled']);
+  });
+});
+
+describe('the readings that the panel shows', () => {
+  // What the panel keeps once it read a portion, OpenTDF opening the
+  // envelope that it holds, if any, as `opening` says.
+  async function keptOnceRead(portion: StoredPortion, opening: OpenedEnvelope | null = null): Promise<ReadonlyMap<string, ReadingWithContent>> {
+    const { reader, openTdf } = newReader();
+    if (opening !== null && portion.content?.encoding === 'ztdf') {
+      openTdf.answer(portion.content.envelope, opening);
+    }
+    return withReading(new Map(), portion, await reader.read(portion));
+  }
+
+  // An author raises the portion: its label in clear and its envelope change
+  // together, and the panel opens the new envelope.
+  it('shows a changed portion as being read, without the text or the label bound to its previous envelope, until its new envelope opens', async () => {
+    const kept = await keptOnceRead(storedPortion(DIFFUSION_RESTREINTE), opened(DIFFUSION_RESTREINTE, boundBy('label-authority', DIFFUSION_RESTREINTE.xml)));
+    const raised = storedPortion(SPECIAL_FRANCE, CHANGED_ENVELOPE);
+
+    const shown = currentReadings([raised], kept);
+
+    assert.equal(shown.get(raised.id), undefined);
+    assert.deepEqual(shownLabelOf(raised, shown.get(raised.id) ?? null, KNOWN_LABELS), {
+      label: SPECIAL_FRANCE.view,
+      marking: SPECIAL_FRANCE.view.marking,
+      warning: null,
+    });
+  });
+
+  it('keeps the reading of a portion whose label in clear changed without its envelope, and its warning', async () => {
+    const kept = await keptOnceRead(storedPortion(SPECIAL_FRANCE), opened(SPECIAL_FRANCE, boundBy('label-authority', SPECIAL_FRANCE.xml)));
+    const relabelled = { ...storedPortion(SPECIAL_FRANCE), labelCode: DIFFUSION_RESTREINTE.view.code };
+
+    const reading = currentReadings([relabelled], kept).get(relabelled.id) ?? null;
+
+    assert.equal(reading?.status === 'opened' ? reading.text : reading?.status, TEXT);
+    assert.equal(shownLabelOf(relabelled, reading, KNOWN_LABELS).warning, LABEL_MISMATCH);
+  });
+
+  it('shows a text written before encryption as read only while the portion holds it', async () => {
+    const written = { ...storedPortion(DIFFUSION_RESTREINTE), content: { encoding: 'base64', text: TEXT } as const };
+    const kept = await keptOnceRead(written);
+    const rewritten = { ...written, content: { encoding: 'base64', text: 'Another text' } as const };
+
+    assert.deepEqual(currentReadings([written], kept).get(written.id), { status: 'unencrypted', text: TEXT });
+    assert.equal(currentReadings([rewritten], kept).get(rewritten.id), undefined);
   });
 });

@@ -1,9 +1,10 @@
 import type { EnvelopeOpener, OpenedEnvelope } from './envelopes.ts';
+import { sameJson } from './json.ts';
 import { logProblem } from './log.ts';
 import { messages } from './messages.ts';
 import { type LabelView, type Marking, type PolicyService, UNKNOWN_MARKING } from './policy.ts';
 import { givesEnvelopeAttributes, PolicyAnswers } from './policy-answers.ts';
-import { envelopeBytes, type StoredPortion } from './portions.ts';
+import { envelopeBytes, type PortionContent, type StoredPortion } from './portions.ts';
 
 // What the panel knows of an ADatP-4774 label once the policy service has read
 // it: the label it designates, or none when it designates no valid label.
@@ -167,6 +168,36 @@ export class PortionReader {
   async #labelOf(xml: string | null): Promise<LabelReading> {
     return xml === null ? { status: 'invalid' } : this.#labels.of(xml);
   }
+}
+
+// A portion's reading, with the content it read: the envelope, or the text
+// written before encryption.
+export interface ReadingWithContent {
+  content: PortionContent | null;
+  reading: PortionReading;
+}
+
+// The readings that the panel keeps by portion id, with a portion's new one.
+export function withReading(
+  kept: ReadonlyMap<string, ReadingWithContent>,
+  portion: StoredPortion,
+  reading: PortionReading,
+): ReadonlyMap<string, ReadingWithContent> {
+  return new Map(kept).set(portion.id, { content: portion.content, reading });
+}
+
+// The readings of what the portions hold now, by portion id. The reading of
+// a content that a portion no longer holds counts as none: while a changed
+// portion's new envelope opens, the panel neither compares the label bound to
+// the previous one with the new label in clear, nor shows the text of the
+// previous one, which the person may no longer read.
+export function currentReadings(portions: readonly StoredPortion[], kept: ReadonlyMap<string, ReadingWithContent>): ReadonlyMap<string, PortionReading> {
+  return new Map(
+    portions.flatMap((portion): [string, PortionReading][] => {
+      const read = kept.get(portion.id);
+      return read !== undefined && sameJson(read.content, portion.content) ? [[portion.id, read.reading]] : [];
+    }),
+  );
 }
 
 // The labels that codes designate, as far as the policy service has said:
