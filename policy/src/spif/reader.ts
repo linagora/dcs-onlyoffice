@@ -207,7 +207,7 @@ function readPolicy(root: Element, sourceFile: string, issued: IssuedSpif): Secu
     attributeNamespace: readAttributeNamespace(root),
     classifications,
     tagSets,
-    policyPhrase: readPolicyPhrase(root),
+    markings: readMarkings(root),
     qualifiers: readQualifiers(root),
     sourceFile,
   };
@@ -306,7 +306,7 @@ function readCategoryGroup(element: Element): CategoryGroup {
 
 function readMarkings(element: Element): MarkingPhrase[] {
   return children(element, 'markingData').map((marking) => ({
-    phrase: marking.getAttribute('phrase') ?? '',
+    phrase: marking.getAttribute('phrase'),
     language: languageOf(marking),
     codes: children(marking, 'code').map((code) => (code.textContent ?? '').trim()),
   }));
@@ -338,13 +338,6 @@ function isQualifierCode(value: string): value is QualifierCode {
 
 function languageOf(element: Element): string | null {
   return element.getAttributeNS(XML_NAMESPACE, 'lang') || null;
-}
-
-// SPIF-level markingData with the replacePolicy code replaces the policy name in
-// markings; an empty phrase removes it, as French markings do.
-function readPolicyPhrase(root: Element): string | null {
-  const replacement = readMarkings(root).find((marking) => marking.codes.includes('replacePolicy'));
-  return replacement === undefined ? null : replacement.phrase;
 }
 
 function readRollupIndicator(root: Element): RollupIndicator | null {

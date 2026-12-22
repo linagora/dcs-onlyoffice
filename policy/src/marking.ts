@@ -1,4 +1,4 @@
-import { requireCategory, requireClassification, requireTagSet, type Label } from './labels.ts';
+import { requireCategory, requireClassification, requireTagSet, type Label, valuesIn } from './labels.ts';
 import type {
   CategoryTagSet,
   MarkingPhrase,
@@ -19,7 +19,7 @@ export interface Marking {
 export function renderMarking(policy: SecurityPolicy, label: Label, language: string): Marking {
   const classification = requireClassification(policy, label.classification);
   const parts: string[] = [];
-  const policyPart = policy.policyPhrase ?? policy.name;
+  const policyPart = replacementPhrase(policy, classification, label, language) ?? policy.name;
   if (policyPart !== '') {
     parts.push(policyPart);
   }
@@ -71,18 +71,51 @@ function shownPhrase(category: TagCategory, language: string): string {
   return hasCode(category.markings, 'noMarkingDisplay') ? '' : phraseFor(category.markings, category.name, language);
 }
 
+// The phrase that replaces the policy's name in the marking of a label: the
+// classification's, else that of the first category in the SPIF's order that
+// the label holds and that carries one, else the SPIF's own, which spiffing
+// puts first; null when none does.
+function replacementPhrase(policy: SecurityPolicy, classification: SecurityClassification, label: Label, language: string): string | null {
+  const held = policy.tagSets.flatMap((tagSet) => {
+    const values = valuesIn(label, tagSet.name).map((value) => requireCategory(tagSet, value));
+    return tagSet.categories.filter((category) => values.includes(category));
+  });
+  for (const { markings, name } of [classification, ...held]) {
+    const phrase = replacementFor(markings, name, language);
+    if (phrase !== null) {
+      return phrase;
+    }
+  }
+  return replacementFor(policy.markings, policy.name, language);
+}
+
+// The replacement phrase in the requested language, else the one without a
+// language, never one in another language; null when there is none. An empty
+// phrase removes the policy's name, an absent one stands for the element's.
+function replacementFor(markings: MarkingPhrase[], name: string, language: string): string | null {
+  const replacements = markings.filter(replacesPolicy);
+  const chosen = replacements.find(inLanguage(language)) ?? replacements.find((marking) => marking.language === null);
+  return chosen === undefined ? null : (chosen.phrase ?? name);
+}
+
 // A phrase in the requested language wins, then a language-neutral phrase, then
-// the name itself; phrases in other languages are never used.
+// the name itself; phrases in other languages are never used, nor those that
+// replace the policy's name, which are no phrase of the element's own.
 function phraseFor(markings: MarkingPhrase[], name: string, language: string): string {
   if (hasCode(markings, 'noNameDisplay')) {
     return '';
   }
-  const localized = markings.find(inLanguage(language));
-  if (localized !== undefined && localized.phrase !== '') {
-    return localized.phrase;
+  const own = markings.filter((marking) => !replacesPolicy(marking));
+  const localized = own.find(inLanguage(language))?.phrase ?? '';
+  if (localized !== '') {
+    return localized;
   }
-  const neutral = markings.find((marking) => marking.language === null && marking.phrase !== '');
+  const neutral = own.find((marking) => marking.language === null && (marking.phrase ?? '') !== '');
   return neutral?.phrase ?? name;
+}
+
+function replacesPolicy(marking: MarkingPhrase): boolean {
+  return marking.codes.includes('replacePolicy');
 }
 
 // A qualifier in the requested language wins, then a language-neutral one,

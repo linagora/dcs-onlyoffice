@@ -1,6 +1,10 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <!-- A fictional security policy whose labels hold at least one context value
-     and two nations. -->
+     and two nations, and whose markings replace its name, as a pact of
+     nations may: its highest classification carries a replacement phrase in
+     every language, PARTNERS one in every language and MISSION one in English
+     only; those two context values, like PACT, never show among the
+     categories of a marking. -->
 <spif:SPIF xmlns:spif="http://www.xmlspif.org/spif"
     schemaVersion="2.1" version="1" creationDate="20261222120000Z"
     originatorDN="CN=Fictional Pact Policy Authority,O=Fictional Pact,C=XX"
@@ -19,16 +23,42 @@
       </spif:markingData>
     </spif:securityClassification>
     <spif:securityClassification name="SECRET" lacv="3" hierarchy="3" color="red"/>
-    <spif:securityClassification name="TOP SECRET" lacv="4" hierarchy="4" color="#8B0000"/>
+    <spif:securityClassification name="TOP SECRET" lacv="4" hierarchy="4" color="#8B0000">
+      <spif:markingData phrase="APEX">
+        <spif:code>pageTopBottom</spif:code>
+        <spif:code>replacePolicy</spif:code>
+      </spif:markingData>
+    </spif:securityClassification>
   </spif:securityClassifications>
   <spif:securityCategoryTagSets>
     <spif:securityCategoryTagSet name="Context"
         id="2.25.232505754085851540970076950476589271081.1">
       <spif:securityCategoryTag name="Context" tagType="enumerated"
           enumType="permissive" minSelection="1" maxSelection="2">
-        <spif:tagCategory name="PACT" lacv="1"/>
-        <spif:tagCategory name="PARTNERS" lacv="2"/>
-        <spif:tagCategory name="MISSION" lacv="3"/>
+        <spif:tagCategory name="PACT" lacv="1">
+          <spif:markingData>
+            <spif:code>pageTopBottom</spif:code>
+            <spif:code>noNameDisplay</spif:code>
+          </spif:markingData>
+        </spif:tagCategory>
+        <spif:tagCategory name="PARTNERS" lacv="2">
+          <spif:markingData phrase="PACT/PARTNERS">
+            <spif:code>pageTopBottom</spif:code>
+            <spif:code>noNameDisplay</spif:code>
+            <spif:code>replacePolicy</spif:code>
+          </spif:markingData>
+        </spif:tagCategory>
+        <spif:tagCategory name="MISSION" lacv="3">
+          <spif:markingData>
+            <spif:code>pageTopBottom</spif:code>
+            <spif:code>noNameDisplay</spif:code>
+          </spif:markingData>
+          <spif:markingData xml:lang="en" phrase="PACT/MISSION">
+            <spif:code>pageTopBottom</spif:code>
+            <spif:code>noNameDisplay</spif:code>
+            <spif:code>replacePolicy</spif:code>
+          </spif:markingData>
+        </spif:tagCategory>
       </spif:securityCategoryTag>
     </spif:securityCategoryTagSet>
     <spif:securityCategoryTagSet name="Releasable To"

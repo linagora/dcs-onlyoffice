@@ -8,7 +8,11 @@ import { asClient, DEMO_ISSUER, policyServer } from './client.ts';
 import { ALICE, BOB } from './large-policy.ts';
 
 // A fictional policy, PACT, whose labels hold at least one value of Context
-// (minSelection 1, at most 2) and two of Releasable To (minSelection 2).
+// (minSelection 1, at most 2) and two of Releasable To (minSelection 2), and
+// whose markings replace its name: TOP SECRET carries the replacement phrase
+// APEX in every language, the context value PARTNERS PACT/PARTNERS in every
+// language, MISSION PACT/MISSION in English only. The context values never
+// show among a marking's categories.
 const PACT_SPIF = path.join(import.meta.dirname, 'fixtures', 'pact', 'pact.spif.xml');
 
 const PACT_SETTINGS = {
@@ -52,7 +56,7 @@ export async function pactPolicyServer(spifDirectory: string): Promise<FastifyIn
   return policyServer({ spifDirectory, clearanceDirectory: { store: new MemoryClearanceStore(), seedFolder: seeds, issuer: DEMO_ISSUER } });
 }
 
-interface LabelRequest {
+export interface LabelRequest {
   classification: string;
   categories: { tagSet: string; values: string[] }[];
 }
@@ -60,12 +64,13 @@ interface LabelRequest {
 export interface Validation {
   valid: boolean;
   errors?: string[];
-  label?: { code: string };
+  label?: { code: string; marking: { text: string } };
 }
 
-// The policy service's validation of a label under PACT.
-export async function validatedUnderPact(server: FastifyInstance, label: LabelRequest): Promise<Validation> {
-  const response = await server.inject({ headers: asClient, method: 'POST', url: '/policies/PACT/labels/validate', payload: label });
+// The policy service's validation of a label under PACT, with its marking in
+// the language given.
+export async function validatedUnderPact(server: FastifyInstance, label: LabelRequest, language = 'en'): Promise<Validation> {
+  const response = await server.inject({ headers: asClient, method: 'POST', url: `/policies/PACT/labels/validate?lang=${language}`, payload: label });
   assert.equal(response.statusCode, 200);
   return response.json<Validation>();
 }
