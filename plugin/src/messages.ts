@@ -43,6 +43,8 @@ const ENGLISH = {
   notAllowedWithOthers: (values: string): string => `Not allowed with the other choices: ${values}.`,
   onlyAsItIs: (values: string): string => `Allowed only in the current label as it is: ${values}.`,
   atMost: (count: number, values: string): string => `No more than ${count.toLocaleString('en')} at once: ${values}.`,
+  atLeast: (count: number, tagSet: string, values: string): string =>
+    `At least ${count.toLocaleString('en')} ${count === 1 ? 'value' : 'values'} of ${tagSet}: ${values}.`,
   // What asks for values, then the values.
   requiredBy: (by: string, values: string): string => `${by} requires: ${values}.`,
   requiredByPolicy: (values: string): string => `The policy requires: ${values}.`,
@@ -197,6 +199,8 @@ const FRENCH: Messages = {
   notAllowedWithOthers: (values: string): string => `Impossible avec les autres choix : ${values}.`,
   onlyAsItIs: (values: string): string => `Possible seulement dans l’étiquette actuelle, telle quelle : ${values}.`,
   atMost: (count: number, values: string): string => `Pas plus de ${count.toLocaleString('fr')} à la fois : ${values}.`,
+  atLeast: (count: number, tagSet: string, values: string): string =>
+    `Au moins ${count.toLocaleString('fr')} ${count === 1 ? 'valeur' : 'valeurs'} de ${tagSet} : ${values}.`,
   requiredBy: (by: string, values: string): string => `${by} exige : ${values}.`,
   requiredByPolicy: (values: string): string => `La politique de sécurité exige : ${values}.`,
   requiredByMission: (values: string): string => `L’espace de cette mission exige : ${values}.`,

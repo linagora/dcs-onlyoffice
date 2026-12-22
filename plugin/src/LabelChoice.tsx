@@ -64,7 +64,7 @@ export function LabelChoice({ title, steps }: LabelChoiceProps): JSX.Element {
             </p>
           )}
           {step.missing.map((missing) => {
-            const text = reasonText(missing, oneOf(missing));
+            const text = reasonText(missing, missingValues(missing));
             return (
               <p key={text} class="hint" data-testid="label-missing">
                 {text}
@@ -262,25 +262,29 @@ function refusalText(refusal: Refusal, values: string): string {
   }
 }
 
-function reasonText({ rule, by }: Reason, values: string): string {
-  switch (rule) {
+function reasonText(reason: Reason, values: string): string {
+  switch (reason.rule) {
     case 'required':
     // The current label stays as it is, whole, or loses the value that `by`
     // names.
     case 'as-it-is':
-      return by === null ? messages.requiredByPolicy(values) : messages.requiredBy(by, values);
+      return reason.by === null ? messages.requiredByPolicy(values) : messages.requiredBy(reason.by, values);
     case 'kept':
       return messages.requiredNotToLower(values);
     case 'mission':
       return messages.requiredByMission(values);
     case 'clearance':
       return messages.requiredByClearance(values);
+    case 'at-least':
+      return messages.atLeast(reason.count, reason.by, values);
   }
 }
 
-// What a label still has to hold one of.
-function oneOf({ tagSet, values }: LabelStep['missing'][number]): string {
-  return values.length > VALUES_NAMED && tagSet !== null ? messages.aValueOf(tagSet) : either(values);
+// The values that a line on what the label still lacks names: those it has to
+// hold one of, in words, or, for a tag set's minimum, those that count.
+function missingValues(missing: LabelStep['missing'][number]): string {
+  const { tagSet, values } = missing;
+  return values.length > VALUES_NAMED && tagSet !== null && missing.rule !== 'at-least' ? messages.aValueOf(tagSet) : either(values);
 }
 
 function either(values: readonly string[]): string {

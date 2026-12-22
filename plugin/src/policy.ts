@@ -105,12 +105,10 @@ export type Refusal =
 
 // Why the label must hold a value: another choice requires it, or the policy
 // itself when `by` is null; the label may only be raised; the mission's space
-// or the person's clearance requires it; or it goes with a value that the
-// label may only hold as it is.
-export interface Reason {
-  rule: 'required' | 'kept' | 'mission' | 'clearance' | 'as-it-is';
-  by: string | null;
-}
+// or the person's clearance requires it; it goes with a value that the label
+// may only hold as it is; or the tag set `by` names takes at least `count` of
+// its values.
+export type Reason = { rule: 'required' | 'kept' | 'mission' | 'clearance' | 'as-it-is'; by: string | null } | { rule: 'at-least'; by: string; count: number };
 
 export interface ClassificationChoice {
   name: string;
@@ -145,8 +143,9 @@ export interface LabelStep {
   classifications: ClassificationChoice[];
   // None before a classification is chosen.
   tagSets: TagSetChoice[];
-  // What the label still has to hold: one of these values, all of that tag
-  // set when it is not null.
+  // What the label still has to hold: one of these values, or, for a tag
+  // set's minimum, as many of them as its reason counts, those it holds
+  // included; all of that tag set when it is not null.
   missing: (Reason & { tagSet: string | null; values: string[] })[];
   // The label formed, null while the choices form none, and whether the
   // person's clearance allows it.
