@@ -129,6 +129,10 @@ spec:
             # mapping (ADR 0020).
             - name: SPIF_DIR
               value: {{ if .Values.policy.spifs }}/spif{{ else }}/repo/deploy/spif{{ end }}
+            # The policy that governs outside missions (ADR 0025): the one the
+            # values name, else the demo policy among those of the image.
+            - name: GOVERNING_POLICY
+              value: {{ if .Values.policy.governingPolicy }}{{ .Values.policy.governingPolicy | quote }}{{ else if not .Values.policy.spifs }}"DEMO-FR"{{ else }}""{{ end }}
             - name: MARKING_LANGUAGE
               value: {{ .Values.policy.markingLanguage | quote }}
             - name: ROLLUP_RULE

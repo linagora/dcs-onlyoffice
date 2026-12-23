@@ -68,6 +68,7 @@ describe('mission profile import', () => {
   async function service(store: MemoryMissionProfileStore, revocationLists: string = lists, extra: Partial<PolicyServerOptions> = {}): Promise<FastifyInstance> {
     const server = await policyServer({
       spifDirectory: DEMO_SPIFS,
+      governingPolicy: 'DEMO-FR',
       clearanceDirectory: await demoClearanceDirectory(),
       directoryAdministrationSecret: SECRET,
       missionProfiles: {
@@ -321,7 +322,7 @@ describe('mission profile import', () => {
   });
 
   it('answers that it imports no profile without the anchors of both roles', async () => {
-    const server = await policyServer({ spifDirectory: DEMO_SPIFS, directoryAdministrationSecret: SECRET });
+    const server = await policyServer({ spifDirectory: DEMO_SPIFS, governingPolicy: 'DEMO-FR', directoryAdministrationSecret: SECRET });
     servers.push(server);
 
     const response = await server.inject({ method: 'GET', url: '/missions/profiles', headers: asAdministrator(ALICE) });

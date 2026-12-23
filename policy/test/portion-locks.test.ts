@@ -59,6 +59,7 @@ describe('portion locks', () => {
   before(async () => {
     server = await policyServer({
       spifDirectory: DEMO_SPIFS,
+      governingPolicy: 'DEMO-FR',
       clearanceDirectory: await demoClearanceDirectory(store),
       portionLockLeaseMs: LEASE_MS,
       now: () => clock,

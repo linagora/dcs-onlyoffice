@@ -21,6 +21,16 @@
       "validUntil": "2036-01-01T00:00:00Z"
     },
     {
+      "email": "bob.walker@dcs.test",
+      "name": "Bob Walker",
+      "nationality": "GBR",
+      "policy": "DEMO-ALLIANCE",
+      "classification": "ALLIANCE UNCLASSIFIED",
+      "categories": [],
+      "validFrom": "2026-01-01T00:00:00Z",
+      "validUntil": "2036-01-01T00:00:00Z"
+    },
+    {
       "email": "chloe.bernard@dcs.test",
       "name": "Chloe Bernard",
       "nationality": "FRA",
@@ -39,6 +49,16 @@
       "categories": ["Special Handling:SPECIAL FRANCE", "Releasable To:NATO"],
       "validFrom": "2025-01-01T00:00:00Z",
       "validUntil": "2026-01-01T00:00:00Z"
+    },
+    {
+      "email": "dan.moreau@dcs.test",
+      "name": "Dan Moreau",
+      "nationality": "BEL",
+      "policy": "DEMO-ALLIANCE",
+      "classification": "ALLIANCE RESTRICTED",
+      "categories": ["Special Handling:EYES ONLY", "Releasable To:ALLIANCE"],
+      "validFrom": "2026-01-01T00:00:00Z",
+      "validUntil": "2036-01-01T00:00:00Z"
     }
   ]
 }

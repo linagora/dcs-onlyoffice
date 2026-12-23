@@ -10,8 +10,9 @@
 # module the values name, and gives the service no private key; the portal's
 # manifest readies the portal's token alike, unless it uses a shared secret.
 # The policy service reads the SPIFs and policy settings that the values give,
-# else the image's, and the trust anchors of mission profiles and of policy
-# authorities from the Secret when it holds them. The policy service, the
+# else the image's, the policy that governs outside missions that they name,
+# else the image's demo policy, and the trust anchors of mission profiles and
+# of policy authorities from the Secret when it holds them. The policy service, the
 # portal and the provisioning job hold the secret of the service's clients. The network policies let the
 # policy service reach the sources of certificate status, unless the values
 # forbid fetching it.
@@ -96,6 +97,17 @@ lacks() {
       exit 1
     fi
   done
+}
+
+# governs <value>: the policy service's GOVERNING_POLICY has that value, as
+# the manifest writes it.
+governs() {
+  local value
+  value=$(grep -A 1 -e '- name: GOVERNING_POLICY' <<< "$manifest" | sed -n 's/^ *value: //p')
+  if [ "$value" != "$1" ]; then
+    echo "$label has the governing policy ${value:-unset}, not: $1" >&2
+    exit 1
+  fi
 }
 
 # starts <command>: the startup probe runs that shell command.
@@ -256,12 +268,18 @@ holds "claimName: label-authority-token" "mountPath: /var/lib/softhsm/tokens" "c
 
 # With the deployment's SPIFs and the policy settings beside them, the policy
 # service reads them in place of the image's (ADR 0020); without them, the
-# image's.
+# image's. The policy that governs outside missions is the one the values
+# name, else the demo policy among the image's, else the only one of the
+# deployment's (ADR 0025).
 render_policy 'policy.spifs.national\.spif\.json=settings'
 holds "name: policy-spifs" "national.spif.json: settings" "mountPath: /spif" 'value: /spif'
+governs '""'
+render_policy 'policy.spifs.national\.spif\.json=settings' policy.governingPolicy=NATIONAL
+governs '"NATIONAL"'
 render_policy
 holds 'value: /repo/deploy/spif'
 lacks "mountPath: /spif" "policy-spifs"
+governs '"DEMO-FR"'
 
 # The policy service reads the trust anchors of each role of mission
 # profiles, and those of the policy authorities, from the Secret when it

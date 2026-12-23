@@ -101,6 +101,7 @@ describe('the trust in a binding signature', () => {
     const boundLabel = trust.boundLabelSigner ?? boundLabelSigner;
     return policyServer({
       spifDirectory: DEMO_SPIFS,
+      governingPolicy: 'DEMO-FR',
       bindingSignature: {
         secret: SECRET,
         signer: bindingSigner(signer),

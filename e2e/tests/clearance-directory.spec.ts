@@ -36,7 +36,12 @@ function stringsOf(claims: unknown, name: string): string[] {
   return Array.isArray(value) ? value.filter((item): item is string => typeof item === 'string').sort() : [];
 }
 
-test("OpenTDF resolves each person's clearance from the clearance directory", async ({ page, browser }) => {
+// Under DEMO-ALLIANCE, alice and chloe hold the clearances their DEMO-FR ones
+// derive through its equivalences (ADR 0025): ALLIANCE RESTRICTED released to
+// the alliance, without EYES ONLY, to which SPÉCIAL FRANCE is equivalent only
+// when a label is issued, and ALLIANCE UNCLASSIFIED. bob and dan hold theirs, which
+// bob's DEMO-FR clearance derives nothing over; erin's has ended.
+test("OpenTDF resolves each person's clearance from the clearance directory, held or derived", async ({ page, browser }) => {
   const accounts = [DEMO_ACCOUNTS.alice, DEMO_ACCOUNTS.bob, DEMO_ACCOUNTS.chloe, DEMO_ACCOUNTS.dan, DEMO_ACCOUNTS.erin];
   // OpenTDF finds a clearance by the subject that a sign-in attaches it to.
   await signInEach(browser, accounts);
@@ -52,8 +57,9 @@ test("OpenTDF resolves each person's clearance from the clearance directory", as
   expect(answer.status).toBe(200);
   expect(resolvedClearances(answer.body)).toEqual({
     alice: {
-      classifications: ['DEMO-FR:DIFFUSION RESTREINTE'],
+      classifications: ['DEMO-ALLIANCE:ALLIANCE RESTRICTED', 'DEMO-FR:DIFFUSION RESTREINTE'],
       categories: [
+        'DEMO-ALLIANCE:Releasable To:ALLIANCE',
         'DEMO-FR:Context:NATIONAL',
         'DEMO-FR:Context:NORTHWIND 26',
         'DEMO-FR:Releasable To:FRA',
@@ -62,11 +68,14 @@ test("OpenTDF resolves each person's clearance from the clearance directory", as
       ],
     },
     bob: {
-      classifications: ['DEMO-FR:DIFFUSION RESTREINTE'],
+      classifications: ['DEMO-ALLIANCE:ALLIANCE UNCLASSIFIED', 'DEMO-FR:DIFFUSION RESTREINTE'],
       categories: ['DEMO-FR:Context:NORTHWIND 26', 'DEMO-FR:Releasable To:GBR', 'DEMO-FR:Releasable To:NATO'],
     },
-    chloe: { classifications: ['DEMO-FR:NON PROTEGE'], categories: [] },
-    dan: { classifications: [], categories: [] },
+    chloe: { classifications: ['DEMO-ALLIANCE:ALLIANCE UNCLASSIFIED', 'DEMO-FR:NON PROTEGE'], categories: [] },
+    dan: {
+      classifications: ['DEMO-ALLIANCE:ALLIANCE RESTRICTED'],
+      categories: ['DEMO-ALLIANCE:Releasable To:ALLIANCE', 'DEMO-ALLIANCE:Special Handling:EYES ONLY'],
+    },
     erin: { classifications: [], categories: [] },
   });
 });

@@ -138,7 +138,7 @@ async function seedFolder(clearances: unknown[]): Promise<string> {
 // gives them.
 async function seededClearances(folder: string): Promise<Clearance[]> {
   const store = new MemoryClearanceStore();
-  const server = await policyServer({ spifDirectory: DEMO_SPIFS, clearanceDirectory: { store, seedFolder: folder, issuer: DEMO_ISSUER } });
+  const server = await policyServer({ spifDirectory: DEMO_SPIFS, governingPolicy: 'DEMO-FR', clearanceDirectory: { store, seedFolder: folder, issuer: DEMO_ISSUER } });
   await server.close();
   return store.added.map(({ id: _, ...clearance }) => clearance);
 }
@@ -174,8 +174,10 @@ describe('clearance directory seeding', () => {
           ['Special Handling/SPECIAL FRANCE', 'Context/NATIONAL', 'Context/NORTHWIND 26', 'Releasable To/NATO', 'Releasable To/FRA'],
         ],
         ['bob.walker@dcs.test', 'DIFFUSION RESTREINTE', ['Context/NORTHWIND 26', 'Releasable To/NATO', 'Releasable To/GBR']],
+        ['bob.walker@dcs.test', 'ALLIANCE UNCLASSIFIED', []],
         ['chloe.bernard@dcs.test', 'NON PROTEGE', []],
         ['erin.petit@dcs.test', 'DIFFUSION RESTREINTE', ['Special Handling/SPECIAL FRANCE', 'Releasable To/NATO']],
+        ['dan.moreau@dcs.test', 'ALLIANCE RESTRICTED', ['Special Handling/EYES ONLY', 'Releasable To/ALLIANCE']],
       ],
     );
   });
@@ -260,6 +262,7 @@ describe('labels a clearance allows', () => {
   before(async () => {
     server = await policyServer({
       spifDirectory: await listableDemoSpifs(),
+      governingPolicy: 'DEMO-FR',
       clearanceDirectory: await demoClearanceDirectory(),
       now: (): Date => new Date('2026-09-26T12:00:00Z'),
     });
@@ -311,6 +314,7 @@ describe('people of two identity issuers', () => {
     ]);
     server = await policyServer({
       spifDirectory: await listableDemoSpifs(),
+      governingPolicy: 'DEMO-FR',
       clearanceDirectory: { store: new MemoryClearanceStore(), seedFolder: folder, issuer: DEMO_ISSUER },
       now: (): Date => new Date('2026-09-26T12:00:00Z'),
     });
@@ -338,6 +342,7 @@ describe('labels a caller may give a document or a portion', () => {
   before(async () => {
     server = await policyServer({
       spifDirectory: await listableDemoSpifs(),
+      governingPolicy: 'DEMO-FR',
       clearanceDirectory: await demoClearanceDirectory(),
       now: (): Date => new Date('2026-09-26T12:00:00Z'),
     });
@@ -450,6 +455,7 @@ describe('administrators of the group a deployment names', () => {
   before(async () => {
     server = await policyServer({
       spifDirectory: await listableDemoSpifs(),
+      governingPolicy: 'DEMO-FR',
       clearanceDirectory: await demoClearanceDirectory(),
       administratorsGroup: 'platform-admins',
       now: (): Date => new Date('2026-09-26T12:00:00Z'),
@@ -498,6 +504,7 @@ describe('pending clearances', () => {
     ]);
     const server = await policyServer({
       spifDirectory: await listableDemoSpifs(),
+      governingPolicy: 'DEMO-FR',
       clearanceDirectory: { store: new MemoryClearanceStore(), seedFolder: folder, issuer: DEMO_ISSUER },
       directoryAdministrationSecret: SECRET,
       now: (): Date => new Date('2026-09-26T12:00:00Z'),
@@ -597,15 +604,17 @@ describe('clearance directory administration', () => {
   let server: FastifyInstance;
   const SECRET = 'fictional-administration-secret';
   const admin = { authorization: `Bearer ${SECRET}` };
-  // The address of Bob's entry, by the identifier the directory gives it.
+  // The address of Bob's entry under DEMO-FR, by the identifier the
+  // directory gives it.
   let bobUrl = '';
   before(async () => {
     server = await policyServer({
       spifDirectory: DEMO_SPIFS,
+      governingPolicy: 'DEMO-FR',
       clearanceDirectory: { store: new MemoryClearanceStore(), seedFolder: DEMO_SEEDS, issuer: DEMO_ISSUER },
       directoryAdministrationSecret: SECRET,
     });
-    const bob = (await listedEntries()).find((entry) => entry.email === BOB.email);
+    const bob = (await listedEntries()).find((entry) => entry.email === BOB.email && entry.policy === 'DEMO-FR');
     bobUrl = `/directory/clearances/${encodeURIComponent(String(bob?.id))}`;
   });
   after(async () => {
@@ -632,13 +641,20 @@ describe('clearance directory administration', () => {
     const clearances = await listedEntries();
 
     assert.deepEqual(
-      clearances.map((clearance) => clearance.email),
-      [ALICE.email, BOB.email, CHLOE.email, ERIN.email],
+      clearances.map((clearance) => [clearance.email, clearance.policy]),
+      [
+        [ALICE.email, 'DEMO-FR'],
+        [BOB.email, 'DEMO-ALLIANCE'],
+        [BOB.email, 'DEMO-FR'],
+        [CHLOE.email, 'DEMO-FR'],
+        [DAN.email, 'DEMO-ALLIANCE'],
+        [ERIN.email, 'DEMO-FR'],
+      ],
     );
     const ids = clearances.map((clearance) => clearance.id);
     assert.ok(ids.every((id) => typeof id === 'string' && id !== ''), 'every entry has an identifier');
     assert.equal(new Set(ids).size, ids.length, 'each its own');
-    const { id: _, ...bob } = clearances[1] ?? {};
+    const { id: _, ...bob } = clearances[2] ?? {};
     assert.deepEqual(bob, {
       issuer: DEMO_ISSUER,
       subject: null,
@@ -657,10 +673,10 @@ describe('clearance directory administration', () => {
   it('finds the entries of people by part of their name or e-mail address, whatever its case', async () => {
     const found = async (search: string): Promise<unknown[]> => (await listedEntries(search)).map((entry) => entry.email);
 
-    assert.deepEqual(await found('walker'), [BOB.email]);
+    assert.deepEqual(await found('walker'), [BOB.email, BOB.email]);
     assert.deepEqual(await found('Chloe B'), [CHLOE.email]);
     assert.deepEqual(await found('ALICE.MARTIN@'), [ALICE.email]);
-    assert.deepEqual(await found('@dcs.test'), [ALICE.email, BOB.email, CHLOE.email, ERIN.email]);
+    assert.deepEqual(await found('@dcs.test'), [ALICE.email, BOB.email, BOB.email, CHLOE.email, DAN.email, ERIN.email]);
     // Searched as written: no character stands for others.
     assert.deepEqual(await found('%'), []);
     assert.deepEqual(await found('_'), []);
@@ -731,7 +747,7 @@ describe('clearance directory administration', () => {
       validFrom: '2026-01-01T00:00:00Z',
       validUntil: '2030-01-01T00:00:00Z',
     };
-    const { id } = (await listedEntries())[1] ?? {};
+    const { id } = (await listedEntries())[2] ?? {};
     const bob = { id, issuer: DEMO_ISSUER, subject: null, email: BOB.email, name: 'Bob Walker', nationality: 'GBR', policy: 'DEMO-FR' };
 
     const response = await server.inject({ method: 'PUT', url: bobUrl, headers: admin, payload: terms });
@@ -755,7 +771,7 @@ describe('clearance directory administration', () => {
         source: 'administrator',
       },
     });
-    assert.deepEqual((await listedEntries())[1], response.json().after);
+    assert.deepEqual((await listedEntries())[2], response.json().after);
   });
 
   const period = { validFrom: '2026-01-01T00:00:00Z', validUntil: '2030-01-01T00:00:00Z' };
@@ -792,6 +808,7 @@ describe('clearance directory administration', () => {
       buildPolicyServer({
         clientSecret: SECRET,
         spifDirectory: DEMO_SPIFS,
+        governingPolicy: 'DEMO-FR',
         clearanceDirectory: { store: new MemoryClearanceStore(), seedFolder: DEMO_SEEDS, issuer: DEMO_ISSUER },
         directoryAdministrationSecret: SECRET,
       }),

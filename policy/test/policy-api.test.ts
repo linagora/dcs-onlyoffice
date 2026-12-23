@@ -101,7 +101,7 @@ const ROUTES: { method: 'GET' | 'POST'; url: string }[] = [
 describe('the callers of the policy service', () => {
   let server: FastifyInstance;
   before(async () => {
-    server = await policyServer({ spifDirectory: DEMO_SPIFS });
+    server = await policyServer({ spifDirectory: DEMO_SPIFS, governingPolicy: 'DEMO-FR' });
   });
   after(async () => {
     await server.close();
@@ -135,18 +135,30 @@ describe('policy API with the demo SPIF', () => {
   // listed.
   let listable: FastifyInstance;
   before(async () => {
-    server = await policyServer({ spifDirectory: DEMO_SPIFS, markingLanguage: 'fr' });
-    listable = await policyServer({ spifDirectory: await listableDemoSpifs(), markingLanguage: 'fr' });
+    server = await policyServer({ spifDirectory: DEMO_SPIFS, governingPolicy: 'DEMO-FR', markingLanguage: 'fr' });
+    listable = await policyServer({ spifDirectory: await listableDemoSpifs(), governingPolicy: 'DEMO-FR', markingLanguage: 'fr' });
   });
   after(async () => {
     await server.close();
     await listable.close();
   });
 
-  it('lists the demo policy, with its default label, which governs outside missions', async () => {
+  it('lists the demo policies, each with its default label, the national one governing outside missions', async () => {
     const response = await server.inject({ headers: asClient, method: 'GET', url: '/policies' });
     assert.equal(response.statusCode, 200);
     assert.deepEqual(response.json(), [
+      {
+        name: 'DEMO-ALLIANCE',
+        oid: '2.25.262009453715340211736487108547298361412',
+        defaultLabel: {
+          code: 'DEMO-ALLIANCE:1',
+          policy: 'DEMO-ALLIANCE',
+          classification: 'ALLIANCE UNCLASSIFIED',
+          categories: [],
+          marking: { text: 'ALLIANCE SANS CLASSIFICATION', color: '#1565C0' },
+        },
+        governing: false,
+      },
       {
         name: 'DEMO-FR',
         oid: '2.25.166231019600111174217682845337071458325',
@@ -277,7 +289,7 @@ describe('policy API with the demo SPIF in English', () => {
   // listed.
   let server: FastifyInstance;
   before(async () => {
-    server = await policyServer({ spifDirectory: await listableDemoSpifs(), markingLanguage: 'en' });
+    server = await policyServer({ spifDirectory: await listableDemoSpifs(), governingPolicy: 'DEMO-FR', markingLanguage: 'en' });
   });
   after(async () => {
     await server.close();
@@ -376,7 +388,7 @@ describe('ADatP-4774 serialization', () => {
   let demoServer: FastifyInstance;
   before(async () => {
     exampleServer = await policyServer({ ...EXAMPLE_POLICIES, now: FIXED_NOW, reviewPeriodYears: 5 });
-    demoServer = await policyServer({ spifDirectory: DEMO_SPIFS, now: FIXED_NOW, reviewPeriodYears: 5 });
+    demoServer = await policyServer({ spifDirectory: DEMO_SPIFS, governingPolicy: 'DEMO-FR', now: FIXED_NOW, reviewPeriodYears: 5 });
   });
   after(async () => {
     await exampleServer.close();
@@ -436,7 +448,7 @@ describe('ADatP-4774 reading', () => {
   let demoServer: FastifyInstance;
   before(async () => {
     exampleServer = await policyServer({ ...EXAMPLE_POLICIES, markingLanguage: 'en' });
-    demoServer = await policyServer({ spifDirectory: DEMO_SPIFS, markingLanguage: 'fr' });
+    demoServer = await policyServer({ spifDirectory: DEMO_SPIFS, governingPolicy: 'DEMO-FR', markingLanguage: 'fr' });
   });
   after(async () => {
     await exampleServer.close();
@@ -530,7 +542,7 @@ describe('document label rollup with the demo SPIF', () => {
   let highWaterMark: FastifyInstance;
   let clearPartsInEnglish: FastifyInstance;
   before(async () => {
-    clearParts = await policyServer({ spifDirectory: DEMO_SPIFS, markingLanguage: 'fr', now: FIXED_NOW });
+    clearParts = await policyServer({ spifDirectory: DEMO_SPIFS, governingPolicy: 'DEMO-FR', markingLanguage: 'fr', now: FIXED_NOW });
     // A national context needs the clear-parts rule: the high-water-mark
     // server loads the demo SPIF with settings that declare none.
     const withoutNationalContext = await mkdtemp(path.join(tmpdir(), 'dcs-demo-spif-'));
@@ -544,7 +556,7 @@ describe('document label rollup with the demo SPIF', () => {
       now: FIXED_NOW,
       rollupRule: 'high-water-mark',
     });
-    clearPartsInEnglish = await policyServer({ spifDirectory: DEMO_SPIFS, markingLanguage: 'en', now: FIXED_NOW });
+    clearPartsInEnglish = await policyServer({ spifDirectory: DEMO_SPIFS, governingPolicy: 'DEMO-FR', markingLanguage: 'en', now: FIXED_NOW });
   });
   after(async () => {
     await clearParts.close();
@@ -700,7 +712,7 @@ describe('document label rollup with the demo SPIF', () => {
   });
 
   it('never offers the rollup indicator as a label an author can pick', async () => {
-    const listable = await policyServer({ spifDirectory: await listableDemoSpifs(), markingLanguage: 'fr', now: FIXED_NOW });
+    const listable = await policyServer({ spifDirectory: await listableDemoSpifs(), governingPolicy: 'DEMO-FR', markingLanguage: 'fr', now: FIXED_NOW });
     try {
       const labels = await listLabels(listable, 'DEMO-FR');
       assert.equal(labels.some((label) => label.code.includes('/3.')), false);

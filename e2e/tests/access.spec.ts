@@ -62,16 +62,18 @@ test('a portion is read only by the people whose clearance allows its label, as 
   }
 });
 
-// A document without a base label counts as NON PROTÉGÉ, so without a
-// clearance no document opens. OpenTDF refuses such a person every portion
-// key too (access-decisions.spec.ts).
-test('someone without a clearance opens no document', async ({ page, browser }) => {
+// A document without a base label counts as NON PROTÉGÉ, the default label of
+// DEMO-FR, which governs outside missions, so without a clearance under it,
+// held or derived, no such document opens: dan holds one under DEMO-ALLIANCE
+// alone, which declares no equivalence. OpenTDF refuses such a person every
+// portion key of DEMO-FR too (access-decisions.spec.ts).
+test('someone without a clearance under the demo policy opens no document of it', async ({ page, browser }) => {
   const documentId = await openNewDocument(page, 'exercise-northwind.docx');
   const dan = await signedInPage(browser, DEMO_ACCOUNTS.dan);
 
   expect((await browserFetch(dan, `/documents/${documentId}/edit`)).status).toBe(403);
   await dan.goto('/');
   await expect(dan.locator('tr.restricted-document').first()).toBeVisible();
-  await expect(dan.locator('main a[href^="/documents/"]')).toHaveCount(0);
+  await expect(dan.locator(`main a[href^="/documents/${documentId}/"]`)).toHaveCount(0);
   await dan.context().close();
 });

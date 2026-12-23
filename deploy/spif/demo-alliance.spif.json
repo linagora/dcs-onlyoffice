@@ -1,0 +1,6 @@
+{
+  "policy": { "name": "DEMO-ALLIANCE", "oid": "2.25.262009453715340211736487108547298361412" },
+  "attributeNamespace": "demo-alliance.dcs.linagora.com",
+  "rollupIndicator": { "tagSet": "Composition", "category": "MORE RESTRICTIVE PORTIONS" },
+  "defaultLabel": { "classification": "ALLIANCE UNCLASSIFIED" }
+}

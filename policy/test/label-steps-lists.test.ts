@@ -79,7 +79,7 @@ describe('the steps of a label under a policy whose labels can be listed', () =>
   let pact: FastifyInstance;
 
   before(async () => {
-    demo = await policyServer({ spifDirectory: await listableDemoSpifs(), clearanceDirectory: await demoClearanceDirectory() });
+    demo = await policyServer({ spifDirectory: await listableDemoSpifs(), governingPolicy: 'DEMO-FR', clearanceDirectory: await demoClearanceDirectory() });
     three = await largePolicyServer(await folderWithLargeSpif({ ...LARGE_SETTINGS, defaultLabel: undefined }, withThreeNations));
     pact = await pactPolicyServer(await folderWithPactSpif());
     fixtures = await missionFixtures([

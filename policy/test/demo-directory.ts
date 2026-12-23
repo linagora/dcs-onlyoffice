@@ -13,6 +13,7 @@ const DEMO_SEED = path.join(import.meta.dirname, '..', '..', 'deploy', 'director
 const DEMO_SUBJECTS: Record<string, string> = {
   'alice.martin@dcs.test': 'alice',
   'bob.walker@dcs.test': 'bob',
+  'dan.moreau@dcs.test': 'dan',
   'chloe.bernard@dcs.test': 'chloe',
   'erin.petit@dcs.test': 'erin',
 };

@@ -98,6 +98,7 @@ describe('the sealed copies that the portal asks the label authority for', () =>
   async function signingServer(name: string): Promise<FastifyInstance> {
     return policyServer({
       spifDirectory: DEMO_SPIFS,
+      governingPolicy: 'DEMO-FR',
       bindingSignature: { secret: SECRET, signer: await keySigner(name), boundLabelSigner: await keySigner('bound-label-signer') },
       now: () => NOW,
     });

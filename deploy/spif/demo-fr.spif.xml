@@ -3,15 +3,22 @@
   Fictitious demonstration policy, built only from public French markings,
   each with an English phrase too. It is not an official security policy. The OID sits under the 2.25 UUID
   arc so that it cannot collide with a real policy.
+  Since version 4, it says how it reads the labels of the fictional alliance
+  DEMO-ALLIANCE (ADatP-4774.1 section 3.6), both ways: NON PROTÉGÉ as ALLIANCE
+  UNCLASSIFIED, DIFFUSION RESTREINTE as ALLIANCE RESTRICTED releasable to the
+  alliance, and the release to NATO as the release to the alliance. SPÉCIAL
+  FRANCE is equivalent to EYES ONLY only when a label is issued under the
+  alliance.
 -->
 <spif:SPIF xmlns:spif="http://www.xmlspif.org/spif"
-    schemaVersion="2.1" version="3" creationDate="20261222000000Z"
+    schemaVersion="2.1" version="4" creationDate="20261223000000Z"
     originatorDN="CN=DCS ONLYOFFICE demo policy authority,O=DCS ONLYOFFICE demo,C=FR"
     keyIdentifier="00"
     privilegeId="1.3.26.0.4774.5.24.1" rbacId="1.3.26.0.4774.5.24.1">
   <spif:securityPolicyId name="DEMO-FR" id="2.25.166231019600111174217682845337071458325"/>
   <spif:securityClassifications>
     <spif:securityClassification name="NON PROTEGE" lacv="1" hierarchy="1" color="#2E7D32">
+      <spif:equivalentClassification policyRef="DEMO-ALLIANCE" lacv="1" applied="both"/>
       <spif:markingData xml:lang="fr" phrase="NON PROTÉGÉ">
         <spif:code>pageTopBottom</spif:code>
       </spif:markingData>
@@ -20,6 +27,11 @@
       </spif:markingData>
     </spif:securityClassification>
     <spif:securityClassification name="DIFFUSION RESTREINTE" lacv="2" hierarchy="2" color="#E8590C">
+      <spif:equivalentClassification policyRef="DEMO-ALLIANCE" lacv="2" applied="both">
+        <spif:requiredCategory operation="oneOrMore">
+          <spif:categoryGroup tagSetRef="Releasable To" tagType="enumerated" enumType="permissive" lacv="1"/>
+        </spif:requiredCategory>
+      </spif:equivalentClassification>
       <spif:markingData xml:lang="fr" phrase="DIFFUSION RESTREINTE">
         <spif:code>pageTopBottom</spif:code>
       </spif:markingData>
@@ -34,6 +46,8 @@
       <spif:securityCategoryTag name="Special Handling" tagType="restrictive">
         <!-- A national caveat: never below DIFFUSION RESTREINTE, never releasable. -->
         <spif:tagCategory name="SPECIAL FRANCE" lacv="1">
+          <spif:equivalentSecCategoryTag policyRef="DEMO-ALLIANCE" tagSetId="2.25.262009453715340211736487108547298361412.1"
+              tagType="restrictive" lacv="1" applied="encrypt"/>
           <spif:markingData xml:lang="fr" phrase="SPÉCIAL FRANCE">
             <spif:code>pageTopBottom</spif:code>
           </spif:markingData>
@@ -86,6 +100,8 @@
       <spif:securityCategoryTag name="Releasable To" tagType="enumerated" enumType="permissive">
         <!-- Releasing to NATO only means something for protected information. -->
         <spif:tagCategory name="NATO" lacv="1">
+          <spif:equivalentSecCategoryTag policyRef="DEMO-ALLIANCE" tagSetId="2.25.262009453715340211736487108547298361412.2"
+              tagType="enumerated" enumType="permissive" lacv="1" applied="both"/>
           <spif:markingData xml:lang="fr" phrase="OTAN">
             <spif:code>pageTopBottom</spif:code>
           </spif:markingData>
@@ -209,6 +225,9 @@
       </spif:securityCategoryTag>
     </spif:securityCategoryTagSet>
   </spif:securityCategoryTagSets>
+  <spif:equivalentPolicies>
+    <spif:equivalentPolicy name="DEMO-ALLIANCE" id="2.25.262009453715340211736487108547298361412"/>
+  </spif:equivalentPolicies>
   <!-- The markings do not print the policy name, in either language. -->
   <spif:markingData phrase="">
     <spif:code>replacePolicy</spif:code>

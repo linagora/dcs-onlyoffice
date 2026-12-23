@@ -59,7 +59,7 @@ async function attributesOf(server: FastifyInstance, policy: string, code: strin
 describe('OpenTDF state of the demo policy', () => {
   let server: FastifyInstance;
   before(async () => {
-    server = await policyServer({ spifDirectory: DEMO_SPIFS });
+    server = await policyServer({ spifDirectory: DEMO_SPIFS, governingPolicy: 'DEMO-FR' });
   });
   after(async () => {
     await server.close();

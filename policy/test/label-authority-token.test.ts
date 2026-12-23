@@ -191,6 +191,7 @@ describe('The label authority keys in a PKCS#11 token', () => {
     const token: TokenSettings = { module, tokenLabel, pin: PIN, holder: 'label authority' };
     return policyServer({
       spifDirectory: DEMO_SPIFS,
+      governingPolicy: 'DEMO-FR',
       clearanceDirectory: await demoClearanceDirectory(),
       bindingSignature: {
         secret: SECRET,
@@ -217,6 +218,7 @@ describe('The label authority keys in a PKCS#11 token', () => {
         BINDING_SIGNATURE_SECRET: SECRET,
         POLICY_CLIENT_SECRET: CLIENT_SECRET,
         SPIF_DIR: DEMO_SPIFS,
+        GOVERNING_POLICY: 'DEMO-FR',
         DIRECTORY_DB_HOST: '',
         PORT: '0',
         ...settings,
