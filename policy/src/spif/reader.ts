@@ -7,10 +7,16 @@ import { countedValues, isChoosable, type Label, type LabelRequest, validateLabe
 import { childrenNamed, parseXml } from '../xml.ts';
 import { categoryNamed, classificationNamed, sameName, tagSetNamed } from './lookup.ts';
 import { readPolicySettings, settingsFileOf } from './policy-settings.ts';
+import { checkEquivalences } from './equivalences.ts';
+import { SpifError } from './spif-error.ts';
 import type {
   CategoryGroup,
   CategoryTagSet,
   CategoryType,
+  EquivalenceApplied,
+  EquivalentCategory,
+  EquivalentClassification,
+  EquivalentPolicy,
   IssuedSpif,
   MarkingPhrase,
   MarkingQualifier,
@@ -31,6 +37,7 @@ const XML_NAMESPACE = 'http://www.w3.org/XML/1998/namespace';
 const SUPPORTED_SCHEMA_VERSIONS: readonly string[] = ['2.0', '2.1'];
 const RULE_OPERATIONS: readonly string[] = ['onlyOne', 'oneOrMore', 'all'] satisfies RuleOperation[];
 const QUALIFIER_CODES: readonly string[] = ['prefix', 'separator', 'suffix'] satisfies QualifierCode[];
+const APPLIED_VALUES: readonly string[] = ['encrypt', 'decrypt', 'both'] satisfies EquivalenceApplied[];
 
 // The W3C colour names allowed by the SPIF 2.1 schema, which misspells fuchsia.
 const NAMED_COLORS: Readonly<Record<string, string>> = {
@@ -53,7 +60,6 @@ const NAMED_COLORS: Readonly<Record<string, string>> = {
   yellow: '#FFFF00',
 };
 
-export class SpifError extends Error {}
 
 export async function loadPolicies(directory: string): Promise<SecurityPolicy[]> {
   const entries = await readdir(directory);
@@ -76,6 +82,9 @@ export async function loadPolicies(directory: string): Promise<SecurityPolicy[]>
     }
     policies.push(policy);
   }
+  // Equivalences between the policies loaded must read a label of one as a
+  // label of the other.
+  checkEquivalences(policies);
   return policies;
 }
 
@@ -209,6 +218,7 @@ function readPolicy(root: Element, sourceFile: string, issued: IssuedSpif): Secu
     tagSets,
     markings: readMarkings(root),
     qualifiers: readQualifiers(root),
+    equivalentPolicies: readEquivalentPolicies(root),
     sourceFile,
   };
   checkConsistency(policy);
@@ -225,6 +235,7 @@ function readClassification(element: Element): SecurityClassification {
     obsolete: element.getAttribute('obsolete') === 'true',
     markings: readMarkings(element),
     requiredCategories: children(element, 'requiredCategory').map(readRequiredCategory),
+    equivalents: children(element, 'equivalentClassification').map(readEquivalentClassification),
   };
 }
 
@@ -242,7 +253,7 @@ function readTagSet(element: Element): CategoryTagSet {
     name,
     oid,
     codeArc: oid.slice(oid.lastIndexOf('.') + 1),
-    type: categoryType(tag, name),
+    type: categoryType(tag, `tag set ${name}`),
     singleSelection: tag.getAttribute('singleSelection') === 'true',
     // The schema's "unbounded" sets no maximum.
     maxSelection: maxSelection === null || maxSelection === '' || maxSelection === 'unbounded' ? null : parseInteger(maxSelection, 'maxSelection', tag),
@@ -263,12 +274,14 @@ function readTagCategory(element: Element): TagCategory {
     requiredClass: requiredClass === null || requiredClass === '' ? null : requiredClass,
     requiredCategories: children(element, 'requiredCategory').map(readRequiredCategory),
     excludedCategories: children(element, 'excludedCategory').map(readCategoryGroup),
+    equivalents: children(element, 'equivalentSecCategoryTag').map(readEquivalentCategory),
   };
 }
 
 // ADatP-4774.1 section 3.3.4: enumerated tags take the type of their enumType,
-// and tagType7 carries informative categories.
-function categoryType(tag: Element, tagSetName: string): CategoryType {
+// and tagType7 carries informative categories. An equivalent category gives
+// the type of the tag set it designates the same way.
+function categoryType(tag: Element, owner: string): CategoryType {
   const tagType = requiredAttribute(tag, 'tagType');
   const effective = tagType === 'enumerated' ? requiredAttribute(tag, 'enumType') : tagType;
   switch (effective) {
@@ -279,8 +292,56 @@ function categoryType(tag: Element, tagSetName: string): CategoryType {
     case 'tagType7':
       return 'INFORMATIVE';
     default:
-      throw new SpifError(`tag set ${tagSetName} has an unsupported tag type ${tagType}`);
+      throw new SpifError(`${owner} has an unsupported tag type ${tagType}`);
   }
+}
+
+function readEquivalentPolicies(root: Element): EquivalentPolicy[] {
+  const declared = optionalChild(root, 'equivalentPolicies');
+  return (declared === null ? [] : children(declared, 'equivalentPolicy')).map((element) => ({
+    name: requiredAttribute(element, 'name'),
+    oid: requiredAttribute(element, 'id'),
+    requiredCategories: children(element, 'requiredCategory').map(readRequiredCategory),
+  }));
+}
+
+function readEquivalentClassification(element: Element): EquivalentClassification {
+  return {
+    policy: requiredAttribute(element, 'policyRef'),
+    lacv: integerAttribute(element, 'lacv'),
+    applied: appliedOf(element),
+    requiredCategories: children(element, 'requiredCategory').map(readRequiredCategory),
+  };
+}
+
+// A category discarded may leave out the category it would be equivalent to:
+// the schema says its tag set and lacv are not used.
+function readEquivalentCategory(element: Element): EquivalentCategory {
+  const policy = requiredAttribute(element, 'policyRef');
+  const action = element.getAttribute('action');
+  if (action !== null && action !== '' && action !== 'discard') {
+    throw new SpifError(`an equivalent category under ${policy} has an unknown action ${action}`);
+  }
+  return {
+    policy,
+    tagSetOid: requiredAttribute(element, 'tagSetId'),
+    type: categoryType(element, `an equivalent category under ${policy}`),
+    lacv: integerAttribute(element, 'lacv'),
+    applied: appliedOf(element),
+    discarded: action === 'discard',
+  };
+}
+
+function appliedOf(element: Element): EquivalenceApplied {
+  const applied = requiredAttribute(element, 'applied');
+  if (!isApplied(applied)) {
+    throw new SpifError(`${element.localName} has an unknown applied value ${applied}`);
+  }
+  return applied;
+}
+
+function isApplied(value: string): value is EquivalenceApplied {
+  return APPLIED_VALUES.includes(value);
 }
 
 function readRequiredCategory(element: Element): RequiredCategoryRule {
@@ -413,7 +474,31 @@ function checkConsistency(policy: SecurityPolicy): SecurityPolicy {
       }
     }
   }
+  checkEquivalentPolicies(policy);
   return policy;
+}
+
+// ADatP-4774.1 section 3.4: every equivalence refers to an equivalent policy
+// the SPIF declares, each declared once, and none is the SPIF's own.
+function checkEquivalentPolicies(policy: SecurityPolicy): void {
+  assertUnique(policy.equivalentPolicies.map((equivalent) => equivalent.name.toUpperCase()), 'equivalent policy name');
+  assertUnique(policy.equivalentPolicies.map((equivalent) => equivalent.oid), 'equivalent policy OID');
+  for (const equivalent of policy.equivalentPolicies) {
+    if (sameName(equivalent.name, policy.name) || equivalent.oid === policy.oid) {
+      throw new SpifError(`the equivalent policy ${equivalent.name} (${equivalent.oid}) is the SPIF's own policy`);
+    }
+  }
+  const references = [
+    ...policy.classifications.flatMap((classification) => classification.equivalents.map(({ policy: name }) => ({ name, of: `classification ${classification.name}` }))),
+    ...policy.tagSets.flatMap((tagSet) =>
+      tagSet.categories.flatMap((category) => category.equivalents.map(({ policy: name }) => ({ name, of: `category ${tagSet.name}:${category.name}` }))),
+    ),
+  ];
+  for (const reference of references) {
+    if (!policy.equivalentPolicies.some((equivalent) => sameName(equivalent.name, reference.name))) {
+      throw new SpifError(`${reference.of} has an equivalent under ${reference.name}, which the SPIF does not declare among its equivalent policies`);
+    }
+  }
 }
 
 // A tag set's minimum must leave a label some way to reach it: no more than

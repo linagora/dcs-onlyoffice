@@ -9,14 +9,29 @@ import {
   heldCategoryOf,
   type SubjectIdentifier,
 } from './clearance.ts';
+import {
+  type ClearanceDerivation,
+  type DerivedChange,
+  type DerivedChangeCause,
+  type DerivedClearance,
+  derivedChangesBetween,
+  derivedOfView,
+  derivedView,
+  isDerivedChangeCause,
+} from './derived-clearance.ts';
 import { fieldOf } from './record.ts';
 
-// Where the clearance directory keeps its entries.
+// Where the clearance directory keeps its entries, and the clearances derived
+// from them (ADR 0025): every change of an entry attached to a person derives
+// their clearances anew, in the same transaction, and keeps each change of
+// them until the portal has journaled it.
 export interface ClearanceStore {
-  // Creates what the store needs, when it is missing. The entries a store
-  // kept from before it knew issuers, by e-mail address alone, belong to the
-  // deployment's issuer, and wait for their person's next sign-in.
-  prepare(issuer: string): Promise<void>;
+  // Creates what the store needs, when it is missing, and derives anew, with
+  // `derive`, the clearances of everyone it holds entries attached to, as
+  // every later change does. The entries a store kept from before it knew
+  // issuers, by e-mail address alone, belong to the deployment's issuer, and
+  // wait for their person's next sign-in.
+  prepare(issuer: string, derive: ClearanceDerivation): Promise<void>;
   // Adds the clearances the store does not hold yet. A person holds an entry
   // under a policy by issuer and subject, or by issuer and e-mail address
   // while it waits; an entry that names no subject belongs to whoever has the
@@ -26,6 +41,9 @@ export interface ClearanceStore {
   // The entry of one person, by the issuer and subject of their identity,
   // under one policy, whatever its validity period.
   clearanceOf(person: SubjectIdentifier, policy: string): Promise<DirectoryEntry | null>;
+  // The clearances derived for one person under one policy, whatever their
+  // validity period.
+  derivedOf(person: SubjectIdentifier, policy: string): Promise<DerivedClearance[]>;
   // The entry the directory gives this identifier, if it holds it.
   entry(id: string): Promise<DirectoryEntry | null>;
   // The pending entries of a person, by issuer and lower-case e-mail address.
@@ -40,6 +58,13 @@ export interface ClearanceStore {
   // Replaces the terms, the validity period and the source of an entry, by
   // its identifier; false when the directory no longer holds it.
   update(entry: DirectoryEntry): Promise<boolean>;
+  // The changes of derived clearances not journaled yet, oldest first, at
+  // most `limit` of them.
+  derivedChanges(limit: number): Promise<DerivedChange[]>;
+  // Forgets the changes, by their identifiers, that the portal has journaled.
+  // Derivations of different people do not wait for each other, so a change
+  // may come after a later one the portal has read: it stays.
+  forgetDerivedChanges(ids: readonly string[]): Promise<void>;
   close(): Promise<void>;
 }
 
@@ -110,12 +135,46 @@ ALTER TABLE directory.clearances
   ADD PRIMARY KEY (id),
   ADD CONSTRAINT clearances_by_subject UNIQUE (issuer, subject, policy)`;
 
+// A person's derived clearances, one under a policy for each policy of a
+// clearance they hold that derives one: those that the person holds no
+// clearance under.
+const CREATE_DERIVED = `
+CREATE TABLE IF NOT EXISTS directory.derived_clearances (
+  issuer text NOT NULL,
+  subject text NOT NULL,
+  policy text NOT NULL,
+  derived_from text NOT NULL,
+  classification text NOT NULL,
+  categories text[] NOT NULL,
+  valid_from timestamptz NOT NULL,
+  valid_until timestamptz NOT NULL,
+  PRIMARY KEY (issuer, subject, policy, derived_from)
+)`;
+
+// The changes of derived clearances that the portal has not journaled yet,
+// in the order they came.
+const CREATE_DERIVED_CHANGES = `
+CREATE TABLE IF NOT EXISTS directory.derived_changes (
+  id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+  issuer text NOT NULL,
+  subject text NOT NULL,
+  email text,
+  name text,
+  policy text NOT NULL,
+  cause text NOT NULL,
+  before jsonb NOT NULL,
+  after jsonb NOT NULL
+)`;
+
 // OpenTDF only reads the columns an access decision needs, never a person's
-// e-mail address, name or nationality. Granting on every start also repairs a
-// changed grant: revoking the table's privileges revokes its columns' too.
+// e-mail address, name or nationality, nor where a derived clearance comes
+// from. Granting on every start also repairs a changed grant: revoking the
+// table's privileges revokes its columns' too.
 const GRANT_READER = `
 REVOKE ALL ON directory.clearances FROM ${READER_ROLE};
-GRANT SELECT (issuer, subject, policy, classification, categories, valid_from, valid_until) ON directory.clearances TO ${READER_ROLE}`;
+GRANT SELECT (issuer, subject, policy, classification, categories, valid_from, valid_until) ON directory.clearances TO ${READER_ROLE};
+REVOKE ALL ON directory.derived_clearances FROM ${READER_ROLE};
+GRANT SELECT (issuer, subject, policy, classification, categories, valid_from, valid_until) ON directory.derived_clearances TO ${READER_ROLE}`;
 
 const COLUMNS = 'id, issuer, subject, email, policy, name, nationality, classification, categories, valid_from, valid_until, source';
 
@@ -166,8 +225,45 @@ ON CONFLICT DO NOTHING`;
 // refuses to compare a uuid with anything else.
 const ID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 
+const SELECT_ATTACHED = `SELECT ${COLUMNS} FROM directory.clearances WHERE issuer = $1 AND subject = $2 ${ORDER}`;
+
+const DERIVED_COLUMNS = 'policy, derived_from, classification, categories, valid_from, valid_until';
+
+const SELECT_DERIVED = `SELECT ${DERIVED_COLUMNS} FROM directory.derived_clearances WHERE issuer = $1 AND subject = $2 ORDER BY policy, derived_from`;
+
+const SELECT_DERIVED_UNDER = `SELECT ${DERIVED_COLUMNS} FROM directory.derived_clearances WHERE issuer = $1 AND subject = $2 AND policy = $3 ORDER BY derived_from`;
+
+const DELETE_DERIVED = 'DELETE FROM directory.derived_clearances WHERE issuer = $1 AND subject = $2';
+
+const INSERT_DERIVED = `
+INSERT INTO directory.derived_clearances (issuer, subject, policy, derived_from, classification, categories, valid_from, valid_until)
+VALUES ($1, $2, $3, $4, $5, $6, $7, $8)`;
+
+const INSERT_CHANGE = `
+INSERT INTO directory.derived_changes (issuer, subject, email, name, policy, cause, before, after)
+VALUES ($1, $2, $3, $4, $5, $6, $7, $8)`;
+
+// Everyone the directory holds entries attached to, or derived clearances of.
+const SELECT_PEOPLE = `
+SELECT issuer, subject FROM directory.clearances WHERE subject IS NOT NULL
+UNION SELECT issuer, subject FROM directory.derived_clearances`;
+
+const SELECT_CHANGES = `
+SELECT id, issuer, subject, email, name, policy, cause, before, after
+FROM directory.derived_changes ORDER BY id LIMIT $1`;
+
+const DELETE_CHANGES = 'DELETE FROM directory.derived_changes WHERE id = ANY($1::bigint[])';
+
+// The identifiers of changes, which the driver gives as text.
+const CHANGE_ID_PATTERN = /^\d{1,18}$/;
+
+// Derivations of one person's clearances come one at a time: each reads the
+// entries that those before it left.
+const LOCK_PERSON = "SELECT pg_advisory_xact_lock(hashtextextended($1::text || ' ' || $2::text, 0))";
+
 export class PostgresClearanceStore implements ClearanceStore {
   #pool: pg.Pool;
+  #derive: ClearanceDerivation | null = null;
 
   constructor(settings: DatabaseSettings) {
     this.#pool = new pg.Pool(settings);
@@ -175,7 +271,8 @@ export class PostgresClearanceStore implements ClearanceStore {
 
   // The table of a service that knew people by e-mail address alone changes
   // at once, whole or not at all.
-  async prepare(issuer: string): Promise<void> {
+  async prepare(issuer: string, derive: ClearanceDerivation): Promise<void> {
+    this.#derive = derive;
     await this.#transaction(async (client) => {
       await client.query(CREATE_TABLE);
       if ((await client.query(KNOWS_ISSUERS)).rowCount === 0) {
@@ -184,33 +281,50 @@ export class PostgresClearanceStore implements ClearanceStore {
         await client.query(KEY_BY_ISSUER);
       }
       await client.query(INDEX_PENDING);
+      await client.query(CREATE_DERIVED);
+      await client.query(CREATE_DERIVED_CHANGES);
     });
     await this.#pool.query(GRANT_READER);
+    const people: unknown[] = (await this.#pool.query(SELECT_PEOPLE)).rows;
+    for (const person of people.map(personOfRow)) {
+      await this.#transaction(async (client) => this.#derivedAnew(client, person, 'policies'));
+    }
   }
 
   async addMissing(clearances: Clearance[]): Promise<number> {
     let added = 0;
     for (const clearance of clearances) {
-      const result = await this.#pool.query(INSERT_MISSING, [
-        clearance.issuer,
-        clearance.subject,
-        clearance.email,
-        clearance.policy,
-        clearance.name,
-        clearance.nationality,
-        clearance.classification,
-        clearance.categories.map(categoryText),
-        clearance.validFrom,
-        clearance.validUntil,
-        clearance.source,
-      ]);
-      added += result.rowCount ?? 0;
+      added += await this.#transaction(async (client) => {
+        const result = await client.query(INSERT_MISSING, [
+          clearance.issuer,
+          clearance.subject,
+          clearance.email,
+          clearance.policy,
+          clearance.name,
+          clearance.nationality,
+          clearance.classification,
+          clearance.categories.map(categoryText),
+          clearance.validFrom,
+          clearance.validUntil,
+          clearance.source,
+        ]);
+        const inserted = result.rowCount ?? 0;
+        if (inserted > 0 && clearance.subject !== null) {
+          await this.#derivedAnew(client, { issuer: clearance.issuer, subject: clearance.subject }, 'held-clearance');
+        }
+        return inserted;
+      });
     }
     return added;
   }
 
   async clearanceOf(person: SubjectIdentifier, policy: string): Promise<DirectoryEntry | null> {
     return this.#one(SELECT_BY_SUBJECT, [person.issuer, person.subject, policy]);
+  }
+
+  async derivedOf(person: SubjectIdentifier, policy: string): Promise<DerivedClearance[]> {
+    const rows: unknown[] = (await this.#pool.query(SELECT_DERIVED_UNDER, [person.issuer, person.subject, policy])).rows;
+    return rows.map(derivedOfRow);
   }
 
   async entry(id: string): Promise<DirectoryEntry | null> {
@@ -226,6 +340,9 @@ export class PostgresClearanceStore implements ClearanceStore {
       const attached = await client.query(ATTACH, [person.issuer, email, person.subject]);
       const waiting = await client.query(SELECT_PENDING, [person.issuer, email]);
       const rows = (result: pg.QueryResult): unknown[] => result.rows;
+      if ((attached.rowCount ?? 0) > 0) {
+        await this.#derivedAnew(client, person, 'held-clearance');
+      }
       return { attached: rows(attached).map(entryOfRow), alreadyHeld: rows(waiting).map(entryOfRow) };
     });
   }
@@ -239,15 +356,33 @@ export class PostgresClearanceStore implements ClearanceStore {
     if (!ID_PATTERN.test(entry.id)) {
       return false;
     }
-    const result = await this.#pool.query(UPDATE_TERMS, [
-      entry.id,
-      entry.classification,
-      entry.categories.map(categoryText),
-      entry.validFrom,
-      entry.validUntil,
-      entry.source,
-    ]);
-    return (result.rowCount ?? 0) > 0;
+    return this.#transaction(async (client) => {
+      const result = await client.query(UPDATE_TERMS, [
+        entry.id,
+        entry.classification,
+        entry.categories.map(categoryText),
+        entry.validFrom,
+        entry.validUntil,
+        entry.source,
+      ]);
+      const updated = (result.rowCount ?? 0) > 0;
+      if (updated && entry.subject !== null) {
+        await this.#derivedAnew(client, { issuer: entry.issuer, subject: entry.subject }, 'held-clearance');
+      }
+      return updated;
+    });
+  }
+
+  async derivedChanges(limit: number): Promise<DerivedChange[]> {
+    const rows: unknown[] = (await this.#pool.query(SELECT_CHANGES, [limit])).rows;
+    return rows.map(changeOfRow);
+  }
+
+  async forgetDerivedChanges(ids: readonly string[]): Promise<void> {
+    const known = ids.filter((id) => CHANGE_ID_PATTERN.test(id));
+    if (known.length > 0) {
+      await this.#pool.query(DELETE_CHANGES, [known]);
+    }
   }
 
   async close(): Promise<void> {
@@ -263,6 +398,49 @@ export class PostgresClearanceStore implements ClearanceStore {
     const result = await this.#pool.query(sql, values);
     const rows: unknown[] = result.rows;
     return rows.map(entryOfRow);
+  }
+
+  // Derives the person's clearances anew from the entries attached to them,
+  // and keeps the changes, under each policy, for the journal.
+  async #derivedAnew(client: pg.PoolClient, person: SubjectIdentifier, cause: DerivedChangeCause): Promise<void> {
+    if (this.#derive === null) {
+      throw new Error('The clearance store derives nothing before it is prepared');
+    }
+    await client.query(LOCK_PERSON, [person.issuer, person.subject]);
+    const heldRows: unknown[] = (await client.query(SELECT_ATTACHED, [person.issuer, person.subject])).rows;
+    const derivedRows: unknown[] = (await client.query(SELECT_DERIVED, [person.issuer, person.subject])).rows;
+    const held = heldRows.map(entryOfRow);
+    const after = this.#derive(held);
+    const changes = derivedChangesBetween(derivedRows.map(derivedOfRow), after);
+    if (changes.length === 0) {
+      return;
+    }
+    await client.query(DELETE_DERIVED, [person.issuer, person.subject]);
+    for (const derived of after) {
+      await client.query(INSERT_DERIVED, [
+        person.issuer,
+        person.subject,
+        derived.policy,
+        derived.derivedFrom,
+        derived.classification,
+        derived.categories.map(categoryText),
+        derived.validFrom,
+        derived.validUntil,
+      ]);
+    }
+    const [holder] = held;
+    for (const change of changes) {
+      await client.query(INSERT_CHANGE, [
+        person.issuer,
+        person.subject,
+        holder?.email ?? null,
+        holder?.name ?? null,
+        change.policy,
+        cause,
+        JSON.stringify(change.before.map(derivedView)),
+        JSON.stringify(change.after.map(derivedView)),
+      ]);
+    }
   }
 
   async #transaction<T>(work: (client: pg.PoolClient) => Promise<T>): Promise<T> {
@@ -324,6 +502,65 @@ function entryOfRow(row: unknown): DirectoryEntry {
     validUntil: date('valid_until'),
     source: sourceOf(text('source')),
   };
+}
+
+function personOfRow(row: unknown): SubjectIdentifier {
+  const issuer = fieldOf(row, 'issuer');
+  const subject = fieldOf(row, 'subject');
+  if (typeof issuer !== 'string' || typeof subject !== 'string') {
+    throw new Error('directory.derived_clearances names no issuer and subject');
+  }
+  return { issuer, subject };
+}
+
+function derivedOfRow(row: unknown): DerivedClearance {
+  const text = (name: string): string => {
+    const value = fieldOf(row, name);
+    if (typeof value !== 'string') {
+      throw new Error(`directory.derived_clearances has no text in ${name}`);
+    }
+    return value;
+  };
+  const date = (name: string): Date => {
+    const value = fieldOf(row, name);
+    if (!(value instanceof Date)) {
+      throw new Error(`directory.derived_clearances has no timestamp in ${name}`);
+    }
+    return value;
+  };
+  const categoryTexts = fieldOf(row, 'categories');
+  const categories = Array.isArray(categoryTexts) ? categoryTexts.map((category: unknown) => (typeof category === 'string' ? heldCategoryOf(category) : null)) : null;
+  if (categories === null || categories.some((category) => category === null)) {
+    throw new Error('directory.derived_clearances holds categories it cannot read');
+  }
+  return {
+    policy: text('policy'),
+    derivedFrom: text('derived_from'),
+    classification: text('classification'),
+    categories: categories.filter((category): category is HeldCategory => category !== null),
+    validFrom: date('valid_from'),
+    validUntil: date('valid_until'),
+  };
+}
+
+function changeOfRow(row: unknown): DerivedChange {
+  const field = (name: string): unknown => fieldOf(row, name);
+  const [id, issuer, subject, policy, cause] = ['id', 'issuer', 'subject', 'policy', 'cause'].map(field);
+  const optionalText = (name: string): string | null => {
+    const value = field(name);
+    return typeof value === 'string' ? value : null;
+  };
+  const clearancesIn = (name: string): DerivedClearance[] => {
+    const value = field(name);
+    if (!Array.isArray(value)) {
+      throw new Error(`directory.derived_changes holds no list in ${name}`);
+    }
+    return value.map(derivedOfView);
+  };
+  if (typeof id !== 'string' || typeof issuer !== 'string' || typeof subject !== 'string' || typeof policy !== 'string' || typeof cause !== 'string' || !isDerivedChangeCause(cause)) {
+    throw new Error('directory.derived_changes holds a change it cannot read');
+  }
+  return { id, issuer, subject, email: optionalText('email'), name: optionalText('name'), policy, cause, before: clearancesIn('before'), after: clearancesIn('after') };
 }
 
 function sourceOf(text: string): ClearanceSource {

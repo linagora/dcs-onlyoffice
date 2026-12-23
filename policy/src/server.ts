@@ -11,7 +11,7 @@ import { callerEmail, callerIsAdministrator, callerSubjectIdentifier } from './c
 import { HEALTH_ROUTE, registerCallerCheck } from './callers.ts';
 import { registerDirectoryAdministration } from './directory/administration.ts';
 import { type ClearanceTerms, type ClearanceTermsRequest, clearanceChoicesOf, readClearanceTerms } from './directory/clearance.ts';
-import { currentClearanceOf } from './directory/lookup.ts';
+import { currentClearanceOf, currentHeldClearanceOf } from './directory/lookup.ts';
 import { type ClearanceDirectoryOptions, prepareClearanceDirectory } from './directory/seed.ts';
 import {
   defaultLabelOf,
@@ -310,23 +310,37 @@ export async function buildPolicyServer(options: PolicyServerOptions): Promise<F
 
   app.get(HEALTH_ROUTE, async () => ({ status: 'ok' }));
 
-  // The caller's valid clearance under a policy, null without one: the
-  // directory knows the caller by the issuer and subject of their identity.
+  // What the caller may read now under a policy, null for nothing: the
+  // clearance they hold under it, or else those derived for them under it
+  // (ADR 0025). The directory knows the caller by the issuer and subject of
+  // their identity.
   const callerClearance = async (request: FastifyRequest, policy: SecurityPolicy): Promise<ClearanceTerms | null> => {
     const caller = callerSubjectIdentifier(request);
-    return clearanceDirectory === undefined || caller === null ? null : currentClearanceOf(clearanceDirectory.store, caller, policy.name, now());
+    return clearanceDirectory === undefined || caller === null ? null : currentClearanceOf(clearanceDirectory.store, caller, policy, now());
   };
 
-  // The caller's valid clearance under each policy, read from the directory
-  // once per policy however many labels are decided.
-  const callerClearances = (request: FastifyRequest): ((policy: SecurityPolicy) => Promise<ClearanceTerms | null>) => {
-    const known = new Map<string, Promise<ClearanceTerms | null>>();
-    return async (policy) => {
-      const clearance = known.get(policy.name) ?? callerClearance(request, policy);
-      known.set(policy.name, clearance);
-      return clearance;
-    };
+  // The clearance the caller holds now under a policy, from which alone the
+  // missions open to them come: a derived clearance never holds a mission's
+  // context value (ADR 0025).
+  const callerHeldClearance = async (request: FastifyRequest, policy: SecurityPolicy): Promise<ClearanceTerms | null> => {
+    const caller = callerSubjectIdentifier(request);
+    return clearanceDirectory === undefined || caller === null ? null : currentHeldClearanceOf(clearanceDirectory.store, caller, policy.name, now());
   };
+
+  // A lookup of the caller's clearance under each policy, read from the
+  // directory once per policy however many labels are decided.
+  const onceEach =
+    (lookup: (request: FastifyRequest, policy: SecurityPolicy) => Promise<ClearanceTerms | null>) =>
+    (request: FastifyRequest): ((policy: SecurityPolicy) => Promise<ClearanceTerms | null>) => {
+      const known = new Map<string, Promise<ClearanceTerms | null>>();
+      return async (policy) => {
+        const clearance = known.get(policy.name) ?? lookup(request, policy);
+        known.set(policy.name, clearance);
+        return clearance;
+      };
+    };
+  const callerClearances = onceEach(callerClearance);
+  const callerHeldClearances = onceEach(callerHeldClearance);
 
   registerPortionLocks(
     app,
@@ -387,7 +401,7 @@ export async function buildPolicyServer(options: PolicyServerOptions): Promise<F
       return { ok: true, mission: null };
     }
     const mission = openMissionOf(missionProfiles?.openMissions() ?? [], id);
-    if (mission === null || !holdsContextValue(await callerClearance(request, mission.governing.policy), mission)) {
+    if (mission === null || !holdsContextValue(await callerHeldClearance(request, mission.governing.policy), mission)) {
       return { ok: false, status: 403, error: `The mission ${id} is not open to you` };
     }
     if (mission.governing.policy !== policy) {
@@ -867,7 +881,7 @@ export async function buildPolicyServer(options: PolicyServerOptions): Promise<F
     policies,
   );
 
-  registerMissionProfiles(app, missionProfiles, { administrationSecret: directoryAdministrationSecret ?? null, designatedLabel, callerClearances });
+  registerMissionProfiles(app, missionProfiles, { administrationSecret: directoryAdministrationSecret ?? null, designatedLabel, callerClearances, callerHeldClearances });
 
   app.post<{ Params: PolicyParams; Querystring: LanguageQuery }>(
     '/policies/:policy/document-label',

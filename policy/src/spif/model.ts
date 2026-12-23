@@ -37,6 +37,42 @@ export interface RequiredCategoryRule {
   groups: CategoryGroup[];
 }
 
+// When an equivalence may be applied, considering the clearance of a
+// recipient (ADatP-4774.1 section 3.6): by the originator before sending
+// (encrypt), by the recipient before opening (decrypt), or by both.
+export type EquivalenceApplied = 'encrypt' | 'decrypt' | 'both';
+
+// A policy that the SPIF declares equivalences toward, by its name and OID,
+// with the categories that every label under it equivalent to one of the
+// SPIF's must hold: their groups name its tag sets, not the SPIF's.
+export interface EquivalentPolicy {
+  name: string;
+  oid: string;
+  requiredCategories: RequiredCategoryRule[];
+}
+
+// The classification of an equivalent policy, by its lacv, that a
+// classification is equivalent to, with the categories that the equivalent
+// label must hold, in the equivalent policy's tag sets.
+export interface EquivalentClassification {
+  policy: string;
+  lacv: number;
+  applied: EquivalenceApplied;
+  requiredCategories: RequiredCategoryRule[];
+}
+
+// The category of an equivalent policy that a category is equivalent to: the
+// lacv of a category of the tag set it designates by its OID, whose type it
+// gives. A discarded one makes the category equivalent to none.
+export interface EquivalentCategory {
+  policy: string;
+  tagSetOid: string;
+  type: CategoryType;
+  lacv: number;
+  applied: EquivalenceApplied;
+  discarded: boolean;
+}
+
 export interface SecurityClassification {
   name: string;
   lacv: number;
@@ -45,6 +81,7 @@ export interface SecurityClassification {
   obsolete: boolean;
   markings: MarkingPhrase[];
   requiredCategories: RequiredCategoryRule[];
+  equivalents: EquivalentClassification[];
 }
 
 export interface TagCategory {
@@ -56,6 +93,7 @@ export interface TagCategory {
   requiredClass: string | null;
   requiredCategories: RequiredCategoryRule[];
   excludedCategories: CategoryGroup[];
+  equivalents: EquivalentCategory[];
 }
 
 export interface CategoryTagSet {
@@ -117,5 +155,8 @@ export interface SecurityPolicy {
   // policy's name in markings.
   markings: MarkingPhrase[];
   qualifiers: MarkingQualifier[];
+  // The policies whose labels the SPIF says how to read as its own, and its
+  // own as theirs (ADatP-4774.1 section 3.6).
+  equivalentPolicies: EquivalentPolicy[];
   sourceFile: string;
 }

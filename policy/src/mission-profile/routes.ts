@@ -24,8 +24,12 @@ export interface MissionProfileRoutes {
   // The valid label an originator label designates, under the policy it
   // names with that identifier, as the service reads every label.
   designatedLabel: (designated: DesignatedLabel) => { ok: true; policy: SecurityPolicy; label: Label } | { ok: false; error: string };
-  // The caller's clearance under each policy, looked up once a request.
+  // What the caller may read under each policy, held or derived, looked up
+  // once a request.
   callerClearances: (request: FastifyRequest) => (policy: SecurityPolicy) => Promise<ClearanceTerms | null>;
+  // The clearance the caller holds under each policy, looked up once a
+  // request, from which alone the missions open to them come (ADR 0025).
+  callerHeldClearances: (request: FastifyRequest) => (policy: SecurityPolicy) => Promise<ClearanceTerms | null>;
 }
 
 export function registerMissionProfiles(app: FastifyInstance, profiles: MissionProfiles | null, routes: MissionProfileRoutes): void {
@@ -33,7 +37,7 @@ export function registerMissionProfiles(app: FastifyInstance, profiles: MissionP
   // under the policy that governs each; none while the service imports no
   // profile.
   app.get('/missions', async (request) => {
-    const clearanceUnder = routes.callerClearances(request);
+    const clearanceUnder = routes.callerHeldClearances(request);
     const missions = [];
     for (const mission of profiles?.openMissions() ?? []) {
       const { policy, terms } = mission.governing;
