@@ -27,22 +27,23 @@ export interface LabelView {
 const RELAY = '/api/policy';
 
 // A policy the service declares, with its default label, under which a
-// document without a base label counts, null when the policy allows no label.
+// document without a base label counts, null when the policy allows no label,
+// and whether it governs outside missions.
 export interface DeclaredPolicy {
   name: string;
   defaultLabel: LabelView | null;
+  governing: boolean;
 }
 
-// The policy named, or else the first one the service declares, which the
-// panel works with outside any mission.
+// The policy named, or else the one that governs outside missions (ADR 0025).
 export async function fetchPolicy(named: string | null): Promise<DeclaredPolicy> {
   const policies = await getJson(`${RELAY}/policies`);
   if (!Array.isArray(policies) || !policies.every(isDeclaredPolicy)) {
     throw new Error('Unexpected policy list');
   }
-  const policy = named === null ? policies[0] : policies.find(({ name }) => name === named);
+  const policy = named === null ? policies.find(({ governing }) => governing) : policies.find(({ name }) => name === named);
   if (policy === undefined) {
-    throw new Error(named === null ? 'The policy service declares no policy' : `The policy service declares no policy ${named}`);
+    throw new Error(named === null ? 'The policy service declares no policy that governs outside missions' : `The policy service declares no policy ${named}`);
   }
   return policy;
 }
@@ -54,7 +55,9 @@ function isDeclaredPolicy(value: unknown): value is DeclaredPolicy {
     'name' in value &&
     typeof value.name === 'string' &&
     'defaultLabel' in value &&
-    (value.defaultLabel === null || isLabelView(value.defaultLabel))
+    (value.defaultLabel === null || isLabelView(value.defaultLabel)) &&
+    'governing' in value &&
+    typeof value.governing === 'boolean'
   );
 }
 

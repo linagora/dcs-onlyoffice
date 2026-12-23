@@ -39,6 +39,12 @@ const labelMappingFile = process.env.LABEL_MAPPING_FILE ?? '';
 if (labelMappingFile !== '') {
   options.labelMappingFile = labelMappingFile;
 }
+// Unset or empty, the only policy loaded governs outside missions; a service
+// that loads several does not start without it.
+const governingPolicy = process.env.GOVERNING_POLICY ?? '';
+if (governingPolicy !== '') {
+  options.governingPolicy = governingPolicy;
+}
 // Unset or empty, the administrators are those of the standalone IdP's group.
 const administratorsGroup = process.env.ADMINISTRATORS_GROUP ?? '';
 if (administratorsGroup !== '') {

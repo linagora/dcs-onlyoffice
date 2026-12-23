@@ -71,7 +71,7 @@ export interface PackageSignatureOptions {
   // Why the labels of a save, by their codes, cannot be those of a document
   // of that mission's space, or outside any mission when it is null
   // (ADR 0022); a document without a base label counts as one with the
-  // default label of the first policy.
+  // default label of the policy that governs outside missions.
   placeRefusalOf: (mission: string | null, baseCode: string | null, portionCodes: readonly string[]) => PlaceRefusal | null;
   now: () => Date;
 }

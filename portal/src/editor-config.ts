@@ -34,8 +34,9 @@ export interface EditorConfig {
 // bubble refuse to copy a protected portion's text out and the panel looks
 // for copies in clear of it; the mission whose space the document belongs
 // to, null for none, whose label choices the panel offers; and the policy
-// whose labels the panel works with, that of the open mission, null for the
-// first one the policy service declares.
+// whose labels the panel works with, that of the open mission, or else that
+// of the document's base label, null for the one that governs outside
+// missions (ADR 0025).
 export interface PluginOptions {
   opentdfUrl: string;
   documentId: string;

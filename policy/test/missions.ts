@@ -156,6 +156,8 @@ export async function missionFixtures(clearances: readonly MissionClearance[]): 
           ...missionProfiles,
         },
         now: (): Date => NOW,
+        // The national policy governs outside missions.
+        governingPolicy: 'DEMO-NATION',
         ...options,
       });
       servers.push(server);

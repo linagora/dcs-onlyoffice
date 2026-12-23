@@ -20,7 +20,7 @@ import { registerMissionAdmin } from './mission-admin.ts';
 import { createDocumentInSpace, missionOpenTo, missionSpacesOf, openMissionsOf } from './mission-spaces.ts';
 import { type CopyPlace, LabelJournal, type PortionState } from './label-journal.ts';
 import { type DocumentDecision, DocumentAccessCheck } from './document-access.ts';
-import { StoredLabels, storedPortionPartOf } from './document-labels.ts';
+import { policyOfCode, StoredLabels, storedPortionPartOf } from './document-labels.ts';
 import { registerDocumentServerRoutes } from './document-server-routes.ts';
 import { EditingSessions } from './editing-sessions.ts';
 import { registerErrorHandler } from './errors.ts';
@@ -289,7 +289,7 @@ export function buildServer(config: PortalConfig): FastifyInstance {
     // A document of a mission that is no longer open opens to be read only,
     // without an editing session (ADR 0022), as when the policy service
     // cannot tell. The panel works with the policy that governs an open
-    // mission.
+    // mission, or else with that of the document's base label (ADR 0025).
     const open = document.mission === null ? null : await missionOpenTo(policyService, user, request.log, document.mission);
     const mission = open !== null && open.ok ? open.mission : null;
     if (mode === 'edit' && open !== null && mission === null) {
@@ -301,7 +301,7 @@ export function buildServer(config: PortalConfig): FastifyInstance {
       return reply.code(503).header('Retry-After', '2').type('text/html; charset=utf-8').send(renderSavingDocumentPage(user));
     }
     const editorConfig = await signEditorConfig(
-      buildEditorConfig(document, { id: user.id, name: user.name }, plugin, mode, language, config, mission?.policy ?? null),
+      buildEditorConfig(document, { id: user.id, name: user.name }, plugin, mode, language, config, mission?.policy ?? policyOfCode((await storedLabels.of(document)).base)),
       config.onlyofficeJwtSecret,
     );
     editingSessions.remember(document, user);

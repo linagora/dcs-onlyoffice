@@ -82,5 +82,6 @@ export async function equivalencesPolicyServer(
     validUntil: '2036-01-01T00:00:00Z',
   }));
   await writeFile(path.join(seeds, 'league.json'), JSON.stringify({ clearances: seeded }));
-  return policyServer({ spifDirectory, clearanceDirectory: { store, seedFolder: seeds, issuer: DEMO_ISSUER }, ...options });
+  // The nation's policy governs outside missions.
+  return policyServer({ spifDirectory, clearanceDirectory: { store, seedFolder: seeds, issuer: DEMO_ISSUER }, governingPolicy: 'HOMELAND', ...options });
 }

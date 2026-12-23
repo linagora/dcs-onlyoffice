@@ -143,7 +143,7 @@ describe('policy API with the demo SPIF', () => {
     await listable.close();
   });
 
-  it('lists the demo policy, with its default label', async () => {
+  it('lists the demo policy, with its default label, which governs outside missions', async () => {
     const response = await server.inject({ headers: asClient, method: 'GET', url: '/policies' });
     assert.equal(response.statusCode, 200);
     assert.deepEqual(response.json(), [
@@ -151,6 +151,7 @@ describe('policy API with the demo SPIF', () => {
         name: 'DEMO-FR',
         oid: '2.25.166231019600111174217682845337071458325',
         defaultLabel: { code: 'DEMO-FR:1', policy: 'DEMO-FR', classification: 'NON PROTEGE', categories: [], marking: { text: 'NON PROTÉGÉ', color: '#2E7D32' } },
+        governing: true,
       },
     ]);
   });

@@ -57,6 +57,7 @@ import {
   type RollupRule,
 } from './rollup.ts';
 import type { SecurityPolicy } from './spif/model.ts';
+import { governingPolicyOf } from './governing-policy.ts';
 import { policyNamed } from './spif/lookup.ts';
 import { PortionLocks, registerPortionLocks } from './portion-locks.ts';
 import type { MappedSensitivityLabel } from './sensitivity-label.ts';
@@ -125,6 +126,9 @@ export interface PolicyServerOptions {
   // authorization also name: dcs-maquette-admin, the standalone IdP's, unless
   // the deployment registers another.
   administratorsGroup?: string;
+  // The policy that governs outside missions (ADR 0025), which a service that
+  // loads several policies needs; the only one loaded otherwise.
+  governingPolicy?: string;
   now?: () => Date;
   // Whether the service logs, or where it writes its log lines, as JSON.
   logger?: boolean | { stream: { write(line: string): void } };
@@ -172,6 +176,7 @@ interface MissionQuery {
 export async function buildPolicyServer(options: PolicyServerOptions): Promise<FastifyInstance> {
   const algorithms = algorithmSettingFrom(options.algorithms ?? '').bindingSignatures;
   const policies = await loadPolicies(options.spifDirectory);
+  const governing = governingPolicyOf(policies, options.governingPolicy ?? null);
   const defaultLanguage = options.markingLanguage ?? 'en';
   const reviewPeriodYears = options.reviewPeriodYears ?? 5;
   const now = options.now ?? ((): Date => new Date());
@@ -250,11 +255,10 @@ export async function buildPolicyServer(options: PolicyServerOptions): Promise<F
   const defaultLabelUnder = (policy: SecurityPolicy): Label | null => defaultLabels.get(policy) ?? null;
 
   // The label under which a document without a base label counts, as the panel
-  // shows it.
-  const defaultLabelOfFirstPolicy = (): PolicyLabel | null => {
-    const [policy] = policies;
-    const label = policy === undefined ? null : defaultLabelUnder(policy);
-    return policy === undefined || label === null ? null : { policy, label };
+  // shows it: the default label of the policy that governs outside missions.
+  const defaultLabelOfGoverningPolicy = (): PolicyLabel | null => {
+    const label = defaultLabelUnder(governing);
+    return label === null ? null : { policy: governing, label };
   };
 
   // The views of a policy's valid labels.
@@ -357,11 +361,17 @@ export async function buildPolicyServer(options: PolicyServerOptions): Promise<F
     now,
   );
 
-  // The policies, each with its default label.
+  // The policies, each with its default label, and whether it governs
+  // outside missions.
   app.get<{ Querystring: LanguageQuery }>('/policies', async (request) =>
     policies.map((policy) => {
       const label = defaultLabelUnder(policy);
-      return { name: policy.name, oid: policy.oid, defaultLabel: label === null ? null : toView(policy, label, request.query.lang ?? defaultLanguage) };
+      return {
+        name: policy.name,
+        oid: policy.oid,
+        defaultLabel: label === null ? null : toView(policy, label, request.query.lang ?? defaultLanguage),
+        governing: policy === governing,
+      };
     }),
   );
 
@@ -585,7 +595,7 @@ export async function buildPolicyServer(options: PolicyServerOptions): Promise<F
     const clearanceUnder = callerClearances(request);
     const decisions = [];
     for (const code of codes) {
-      const decided = code === null ? defaultLabelOfFirstPolicy() : labelOfCode(code);
+      const decided = code === null ? defaultLabelOfGoverningPolicy() : labelOfCode(code);
       if (decided === null) {
         decisions.push({ granted: false, label: null });
         continue;
@@ -729,13 +739,14 @@ export async function buildPolicyServer(options: PolicyServerOptions): Promise<F
   const { bindingSignature } = options;
   if (bindingSignature !== undefined) {
     // A document without a base label counts as the default label of the
-    // first policy, as the panel shows it. The policy service computed the
-    // signed label: it names the label authority as its originator, as the
-    // subject of its certificate names it, if that subject is not empty.
+    // policy that governs outside missions, as the panel shows it. The policy
+    // service computed the signed label: it names the label authority as its
+    // originator, as the subject of its certificate names it, if that subject
+    // is not empty.
     const authorityName = distinguishedNameOf(bindingSignature.signer.certificate);
     const labelAuthority: Originator | null = authorityName === '' ? null : { idType: 'directoryName', name: authorityName };
     const documentLabelOf: DocumentLabelOf = (baseCode, portionCodes, storedLabelXml) => {
-      const base = baseCode === null ? defaultLabelOfFirstPolicy() : labelOfCode(baseCode);
+      const base = baseCode === null ? defaultLabelOfGoverningPolicy() : labelOfCode(baseCode);
       if (base === null) {
         return { ok: false, error: 'The base label designates no valid label' };
       }
@@ -800,7 +811,7 @@ export async function buildPolicyServer(options: PolicyServerOptions): Promise<F
         return read.ok ? read.code : null;
       },
       documentLabelOf,
-      placeRefusalOf: (mission, baseCode, portionCodes) => placeRefusalOf(mission, baseCode === null ? defaultLabelOfFirstPolicy() : labelOfCode(baseCode), portionCodes),
+      placeRefusalOf: (mission, baseCode, portionCodes) => placeRefusalOf(mission, baseCode === null ? defaultLabelOfGoverningPolicy() : labelOfCode(baseCode), portionCodes),
     });
     // Uploads share the portal's secret, and end signed as a save.
     registerUploads(app, {

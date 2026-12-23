@@ -17,8 +17,9 @@ export function missionOf(info: PluginInfo): string | null {
 }
 
 // The policy whose labels the panel works with, which the host names in the
-// plugin's options for a document of an open mission's space: the one that
-// governs the mission; null for the first one the policy service declares.
+// plugin's options: the one that governs the mission of an open mission's
+// space, or else that of the document's base label; null for the one that
+// governs outside missions (ADR 0025).
 export function policyOf(info: PluginInfo): string | null {
   const options = info.options;
   return typeof options === 'object' && options !== null && 'policy' in options && typeof options.policy === 'string' ? options.policy : null;
