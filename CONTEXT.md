@@ -58,6 +58,10 @@ _Avoid_: label text, banner
 The phrase that a marking prints in place of the security policy's name, carried by the label's classification, by one of its categories or by the security policy itself; an empty one leaves the name out.
 _Avoid_: policy phrase, replacePolicy (for the concept)
 
+**Equivalence**:
+A correspondence that the SPIF of one security policy declares between one of its classifications or categories and one of another policy, applied when a label is issued for that other policy, when one of its labels is read, or both.
+_Avoid_: mapping (for the concept), translation
+
 **Originator**:
 Who a label names as having set it: for a bound label, the person who had the label authority bind it, normally the author who sealed the portion; for a signed document label, the label authority, which computed it.
 _Avoid_: owner, signer
@@ -233,7 +237,7 @@ What an organisation undertakes, nationally or with partners, from a start to an
 _Avoid_: operation (for the concept), project, campaign
 
 **Governing policy**:
-The security policy, among those a mission profile designates, of which the mission's context value and release nations are categories and the profile's own label is a label: for a national mission, the national policy.
+The security policy that governs a place: in a mission space, the one among those its mission profile designates of which the mission's context value and release nations are categories and the profile's own label is a label, for a national mission the national policy; outside missions, the one the instance names, under whose default label a document without a base label counts.
 _Avoid_: main policy, primary policy
 
 **Context value**:
@@ -289,6 +293,10 @@ _Avoid_: mission administrator, security manager
 **Clearance**:
 What one person may read under one security policy: the highest classification, the categories held and a validity period.
 _Avoid_: habilitation (in English text), entitlement, permissions
+
+**Derived clearance**:
+A clearance under one security policy that a person has through one they hold under another, whose SPIF's equivalences say how its people read the first policy's labels: it follows the clearance it derives from, one the person holds under the same policy prevails over it, and it never holds a mission's context value, so that it opens neither a mission's space nor its documents.
+_Avoid_: implied clearance, computed clearance, inherited clearance
 
 **Clearance directory**:
 The record of every person's clearances, kept apart from the identity provider. The directory knows each person by the issuer of their identity, exactly as the tokens the portal receives name it, and the subject that issuer names them by; their e-mail address is an attribute that administrators see and search.
