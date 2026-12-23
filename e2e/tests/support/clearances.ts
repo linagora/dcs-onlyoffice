@@ -37,8 +37,9 @@ export const ERIN = `erin.petit@${MAIL_DOMAIN}`;
 // Dan holds no clearance in the demo seed.
 export const DAN = `dan.moreau@${MAIL_DOMAIN}`;
 
-export function entryForm(page: Page, email: string): Locator {
-  return page.getByRole('form', { name: `Clearance of ${email}` });
+// The form of a person's entry under a policy, DEMO-FR unless said otherwise.
+export function entryForm(page: Page, email: string, policy = 'DEMO-FR'): Locator {
+  return page.getByRole('form', { name: `Clearance of ${email} under ${policy}`, exact: true });
 }
 
 // The row of the administration page that holds an entry.

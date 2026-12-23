@@ -1,11 +1,20 @@
-import type { FastifyInstance, FastifyReply } from 'fastify';
+import type { FastifyBaseLogger, FastifyInstance, FastifyReply } from 'fastify';
 import { forbidden, NO_FRAMING } from './administration.ts';
 import { isAdministrator } from './auth/administrators.ts';
 import { requireSession } from './auth/routes.ts';
 import type { UserIdentity } from './auth/sessions.ts';
+import type { DerivedClearanceJournal } from './derived-clearance-journal.ts';
 import type { EditingSessions } from './editing-sessions.ts';
-import { type Journal, journalPerson } from './journal.ts';
-import { type ClearanceChoice, type ClearanceChoices, type ClearanceEntry, isClearanceSource, type PageNotice, renderClearancesPage } from './pages.ts';
+import { type Journal, type JournalPerson, journalPerson } from './journal.ts';
+import {
+  type ClearanceChoice,
+  type ClearanceChoices,
+  type ClearanceEntry,
+  type ClearanceNotice,
+  type DerivedClearanceEntry,
+  isClearanceSource,
+  renderClearancesPage,
+} from './pages.ts';
 import type { PolicyService } from './policy-service.ts';
 import { firstInstant, instantAfter } from './validity-period.ts';
 
@@ -17,6 +26,7 @@ export interface ClearanceAdminDeps {
   administrationSecret: string;
   journal: Journal;
   editingSessions: EditingSessions;
+  derivedClearances: Pick<DerivedClearanceJournal, 'journalChanges'>;
 }
 
 // What a clearance lets its holder read, and when.
@@ -28,19 +38,22 @@ interface ClearanceChange {
   after: ClearanceEntry;
 }
 
-// Administrators see and edit every clearance of the directory, which the
-// policy service keeps. A change goes into the journal, and applies at once:
-// OpenTDF reads it at the next key request, and the portal ends the editing
-// sessions that a change letting someone read less excludes them from.
+// Administrators see every clearance of the directory, which the policy
+// service keeps, with the clearances it derives (ADR 0025); they edit,
+// grant and remove the clearances people hold. A change goes into the
+// journal, with the changes of derived clearances it brings, and applies at
+// once: OpenTDF reads it at the next key request, and the portal ends the
+// editing sessions that a change letting someone read less excludes them
+// from.
 export function registerClearanceAdmin(app: FastifyInstance, deps: ClearanceAdminDeps): FastifyInstance {
-  app.get<{ Querystring: { saved?: unknown; search?: unknown } }>('/admin/clearances', async (request, reply) => {
+  app.get<{ Querystring: { saved?: unknown; removed?: unknown; search?: unknown } }>('/admin/clearances', async (request, reply) => {
     const { user } = requireSession(request);
     if (!isAdministrator(user)) {
       return forbidden(reply);
     }
-    const saved = typeof request.query.saved === 'string' ? request.query.saved : null;
+    const textOf = (value: unknown): string | null => (typeof value === 'string' ? value : null);
     const search = typeof request.query.search === 'string' ? request.query.search.trim() : '';
-    return sendPage(reply, user, deps, { saved, error: null }, search, 200);
+    return sendPage(reply, user, deps, { saved: textOf(request.query.saved), removed: textOf(request.query.removed), error: null }, search, 200);
   });
 
   app.post('/admin/clearances', async (request, reply) => {
@@ -72,32 +85,114 @@ export function registerClearanceAdmin(app: FastifyInstance, deps: ClearanceAdmi
         message: 'Clearance changed',
         documentId: null,
         fields: { entry: after.id, policy: after.policy, issuer: after.issuer, before: termsOf(before), after: termsOf(after) },
-        // The directory knows its people by the subject of their identity,
-        // and those whose clearance waits by their e-mail address.
-        people: [journalPerson('author', user), { role: 'holder', id: after.subject ?? after.email, name: after.name, email: after.email }],
+        people: [journalPerson('author', user), holderOf(after)],
       });
-      // Checked in the background: the administrator's page does not wait for
-      // the Document Server. A clearance that waits applies to nobody yet.
-      if (after.subject !== null) {
-        const holder = { issuer: after.issuer, subject: after.subject };
-        deps.editingSessions.applyClearanceChange(holder).catch((error: unknown) => {
-          request.log.error({ err: error, ...holder }, 'The editing sessions could not be checked after a clearance change');
-        });
-      }
+      applyInBackground(request.log, deps, after);
       return reply.redirect(`/admin/clearances?saved=${encodeURIComponent(after.email)}`, 303);
     }
-    const body: unknown = await response.json();
-    const reason = typeof body === 'object' && body !== null && 'error' in body && typeof body.error === 'string' ? body.error : `${response.status}`;
-    return sendPage(reply, user, deps, { saved: null, error: `The clearance was not saved: ${reason}` }, '', 422);
+    return sendRefusal(reply, user, deps, 'The clearance was not saved', response);
+  });
+
+  // Grants the person of an entry a clearance under another policy.
+  app.post('/admin/clearances/new', async (request, reply) => {
+    const { user } = requireSession(request);
+    if (request.headers.origin !== deps.portalPublicUrl || !isAdministrator(user)) {
+      return forbidden(reply);
+    }
+    const form = request.body instanceof URLSearchParams ? request.body : new URLSearchParams();
+    const response = await deps.policyService.call('/directory/clearances', {
+      method: 'POST',
+      body: {
+        entry: form.get('entry') ?? '',
+        policy: form.get('policy') ?? '',
+        classification: form.get('classification') ?? '',
+        categories: form.getAll('category'),
+        validFrom: firstInstant(form.get('validFrom'), null),
+        validUntil: instantAfter(form.get('validThrough'), null),
+      },
+      user,
+      routeSecret: deps.administrationSecret,
+    });
+    if (response.ok) {
+      const added = entryIn(await response.json(), 'added');
+      deps.journal.record({
+        category: 'clearance',
+        level: 'info',
+        message: 'Clearance added',
+        documentId: null,
+        fields: { entry: added.id, policy: added.policy, issuer: added.issuer, after: termsOf(added) },
+        people: [journalPerson('author', user), holderOf(added)],
+      });
+      applyInBackground(request.log, deps, added);
+      return reply.redirect(`/admin/clearances?saved=${encodeURIComponent(added.email)}`, 303);
+    }
+    return sendRefusal(reply, user, deps, 'The clearance was not added', response);
+  });
+
+  // Removes an entry of a person who holds others.
+  app.post('/admin/clearances/removal', async (request, reply) => {
+    const { user } = requireSession(request);
+    if (request.headers.origin !== deps.portalPublicUrl || !isAdministrator(user)) {
+      return forbidden(reply);
+    }
+    const form = request.body instanceof URLSearchParams ? request.body : new URLSearchParams();
+    const response = await deps.policyService.call(`/directory/clearances/${encodeURIComponent(form.get('entry') ?? '')}`, {
+      method: 'DELETE',
+      user,
+      routeSecret: deps.administrationSecret,
+    });
+    if (response.ok) {
+      const removed = entryIn(await response.json(), 'removed');
+      deps.journal.record({
+        category: 'clearance',
+        level: 'info',
+        message: 'Clearance removed',
+        documentId: null,
+        fields: { entry: removed.id, policy: removed.policy, issuer: removed.issuer, before: termsOf(removed) },
+        people: [journalPerson('author', user), holderOf(removed)],
+      });
+      applyInBackground(request.log, deps, removed);
+      return reply.redirect(`/admin/clearances?removed=${encodeURIComponent(removed.email)}`, 303);
+    }
+    return sendRefusal(reply, user, deps, 'The clearance was not removed', response);
   });
   return app;
 }
 
-async function sendPage(reply: FastifyReply, user: UserIdentity, deps: ClearanceAdminDeps, notice: PageNotice, search: string, status: number): Promise<FastifyReply> {
+// The directory knows its people by the subject of their identity, and those
+// whose clearance waits by their e-mail address.
+function holderOf(entry: ClearanceEntry): JournalPerson {
+  return { role: 'holder', id: entry.subject ?? entry.email, name: entry.name, email: entry.email };
+}
+
+// Journals the changes of derived clearances that a change brings, and ends
+// the editing sessions it excludes its holder from: in the background, since
+// the administrator's page does not wait for the Document Server. A
+// clearance that waits applies to nobody yet.
+function applyInBackground(log: FastifyBaseLogger, deps: ClearanceAdminDeps, entry: ClearanceEntry): void {
+  deps.derivedClearances.journalChanges().catch((error: unknown) => {
+    log.error({ err: error }, 'The changes of derived clearances could not be journaled');
+  });
+  if (entry.subject !== null) {
+    const holder = { issuer: entry.issuer, subject: entry.subject };
+    deps.editingSessions.applyClearanceChange(holder).catch((error: unknown) => {
+      log.error({ err: error, ...holder }, 'The editing sessions could not be checked after a clearance change');
+    });
+  }
+}
+
+async function sendRefusal(reply: FastifyReply, user: UserIdentity, deps: ClearanceAdminDeps, what: string, response: Response): Promise<FastifyReply> {
+  const body: unknown = await response.json();
+  const reason = typeof body === 'object' && body !== null && 'error' in body && typeof body.error === 'string' ? body.error : `${response.status}`;
+  return sendPage(reply, user, deps, { saved: null, removed: null, error: `${what}: ${reason}` }, '', 422);
+}
+
+async function sendPage(reply: FastifyReply, user: UserIdentity, deps: ClearanceAdminDeps, notice: ClearanceNotice, search: string, status: number): Promise<FastifyReply> {
   const listed = search === '' ? '/directory/clearances' : `/directory/clearances?search=${encodeURIComponent(search)}`;
-  const entries = entriesOf(await deps.policyService.json(listed, { user, routeSecret: deps.administrationSecret }));
+  const { entries, derived } = directoryOf(await deps.policyService.json(listed, { user, routeSecret: deps.administrationSecret }));
+  const policies = policyNamesOf(await deps.policyService.json('/policies', { user }));
   const choices = new Map<string, ClearanceChoices>();
-  for (const policy of new Set(entries.map((entry) => entry.policy))) {
+  for (const policy of new Set([...policies, ...entries.map((entry) => entry.policy)])) {
     // A policy the service no longer holds leaves its entries' own terms.
     const offered = await deps.policyService.json(`/policies/${encodeURIComponent(policy)}/clearance-choices`, { user, absentIfUnknown: true });
     if (offered !== null) {
@@ -108,15 +203,49 @@ async function sendPage(reply: FastifyReply, user: UserIdentity, deps: Clearance
     .code(status)
     .header('Content-Security-Policy', NO_FRAMING)
     .type('text/html; charset=utf-8')
-    .send(renderClearancesPage(user, entries, choices, notice, search));
+    .send(renderClearancesPage(user, { entries, derived, policies }, choices, notice, search));
 }
 
-function entriesOf(body: unknown): ClearanceEntry[] {
-  const list: unknown = typeof body === 'object' && body !== null && 'clearances' in body ? body.clearances : null;
-  if (!Array.isArray(list) || !list.every(isClearanceEntry)) {
+function directoryOf(body: unknown): { entries: ClearanceEntry[]; derived: DerivedClearanceEntry[] } {
+  const field = (name: string): unknown => (typeof body === 'object' && body !== null && name in body ? (body as Record<string, unknown>)[name] : null); // SAFETY: object checked
+  const entries = field('clearances');
+  const derived = field('derived');
+  if (!Array.isArray(entries) || !entries.every(isClearanceEntry) || !Array.isArray(derived) || !derived.every(isDerivedClearanceEntry)) {
     throw new Error('Unexpected clearance list');
   }
-  return list;
+  return { entries, derived };
+}
+
+function policyNamesOf(body: unknown): string[] {
+  if (!Array.isArray(body)) {
+    throw new Error('Unexpected policy list');
+  }
+  return body.map((policy: unknown) => {
+    const name = typeof policy === 'object' && policy !== null && 'name' in policy ? policy.name : null;
+    if (typeof name !== 'string') {
+      throw new Error('Unexpected policy list');
+    }
+    return name;
+  });
+}
+
+// The entry the policy service answers a change with, under that field.
+function entryIn(body: unknown, field: 'added' | 'removed'): ClearanceEntry {
+  const entry = typeof body === 'object' && body !== null && field in body ? (body as Record<string, unknown>)[field] : null; // SAFETY: object checked
+  if (!isClearanceEntry(entry)) {
+    throw new Error(`Unexpected clearance ${field}`);
+  }
+  return entry;
+}
+
+function isDerivedClearanceEntry(value: unknown): value is DerivedClearanceEntry {
+  if (typeof value !== 'object' || value === null) {
+    return false;
+  }
+  const entry = value as Record<string, unknown>; // SAFETY: object checked above
+  return (
+    ['issuer', 'subject', 'policy', 'derivedFrom', 'classification', 'validFrom', 'validUntil'].every((field) => typeof entry[field] === 'string') && isStringList(entry.categories)
+  );
 }
 
 function clearanceChangeOf(body: unknown): ClearanceChange {

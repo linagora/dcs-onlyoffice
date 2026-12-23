@@ -480,17 +480,25 @@ describe("The portal's sign-in client", () => {
   }
 
   // The attachment of clearances at sign-in, through that policy service, to a
-  // journal that keeps the entries it records.
-  function attachmentThrough(url: string, timeoutMs = 10_000): { attachment: ClearanceAttachment; journaled: JournalEntry[] } {
+  // journal that keeps the entries it records, counting the times it has the
+  // changes of derived clearances journaled.
+  function attachmentThrough(url: string, timeoutMs = 10_000): { attachment: ClearanceAttachment; journaled: JournalEntry[]; derivedJournaling: { count: number } } {
     const journaled: JournalEntry[] = [];
+    const derivedJournaling = { count: 0 };
     return {
       attachment: {
         policyService: new PolicyService(url, 'fictional-policy-client-secret'),
         administrationSecret: ADMINISTRATION_SECRET,
         journal: { record: (entry) => journaled.push(entry) },
+        derivedClearances: {
+          journalChanges: async () => {
+            derivedJournaling.count += 1;
+          },
+        },
         timeoutMs,
       },
       journaled,
+      derivedJournaling,
     };
   }
 
@@ -513,11 +521,11 @@ describe("The portal's sign-in client", () => {
   const WAITING = { ...ATTACHED, id: '1c3b8d2e-5a77-4f0e-9a51-7d2c4b6e8f10', subject: null, policy: 'DEMO-UK', source: 'administrator' };
   const HOLDER = { role: 'holder', id: 'alice', name: ALICE.name, email: ALICE.email };
 
-  it('asks the policy service at each sign-in to attach the clearances that wait for the person, and journals each one it attaches or leaves waiting', async () => {
+  it('asks the policy service at each sign-in to attach the clearances that wait for the person, and journals each one it attaches or leaves waiting, then the changes of derived clearances', async () => {
     const provider = await FakeProvider.forClient(CLIENT_ID);
     provider.claims = { ...STANDARD_CLAIMS, email_verified: true };
     const service = await fakePolicyService(200, { attached: [ATTACHED], refused: [{ clearance: WAITING, reason: 'already-held' }] });
-    const { attachment, journaled } = attachmentThrough(service.url);
+    const { attachment, journaled, derivedJournaling } = attachmentThrough(service.url);
 
     try {
       const answer = await callbackAnswer(provider, attachment);
@@ -546,6 +554,7 @@ describe("The portal's sign-in client", () => {
           people: [HOLDER],
         },
       ]);
+      assert.equal(derivedJournaling.count, 1);
     } finally {
       await service.close();
     }

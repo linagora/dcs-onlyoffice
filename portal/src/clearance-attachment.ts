@@ -1,5 +1,6 @@
 import type { FastifyBaseLogger } from 'fastify';
 import type { SignInResult } from './auth/oidc.ts';
+import type { DerivedClearanceJournal } from './derived-clearance-journal.ts';
 import { type Journal, journalPerson } from './journal.ts';
 import { type ClearanceSource, isClearanceSource } from './pages.ts';
 import type { PolicyService } from './policy-service.ts';
@@ -10,6 +11,8 @@ export interface ClearanceAttachment {
   // administration to the portal only.
   administrationSecret: string;
   journal: Pick<Journal, 'record'>;
+  // The clearances attached may derive others.
+  derivedClearances: Pick<DerivedClearanceJournal, 'journalChanges'>;
   // How long the sign-in waits for the policy service.
   timeoutMs: number;
 }
@@ -67,6 +70,11 @@ export async function attachPendingClearances(deps: ClearanceAttachment, { user,
   }
   for (const { entry, reason } of answer.refused) {
     deps.journal.record({ category: 'clearance', level: 'warn', message: 'Clearance not attached', documentId: null, fields: { ...fieldsOf(entry), reason }, people: holder });
+  }
+  if (answer.attached.length > 0) {
+    deps.derivedClearances.journalChanges().catch((error: unknown) => {
+      log.error({ err: error, user: user.id }, 'The changes of derived clearances could not be journaled');
+    });
   }
 }
 
