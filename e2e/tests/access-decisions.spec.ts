@@ -1,6 +1,6 @@
-import type { Page } from '@playwright/test';
+import type { Browser, Page } from '@playwright/test';
 import { DEMO_ACCOUNTS, type DemoAccount, signInEach } from './support/accounts.ts';
-import { ALICE_OUTSIDE_MISSIONS, BOB_OUTSIDE_MISSIONS, codesOf, OUTSIDE_MISSION_CODES } from './support/demo-labels.ts';
+import { ALICE_OUTSIDE_MISSIONS, ALLIANCE_LABELS, BOB_OUTSIDE_MISSIONS, codesOf, OUTSIDE_MISSION_CODES } from './support/demo-labels.ts';
 import { expect, test } from './support/fixtures.ts';
 import { arrayField, field } from './support/json.ts';
 import { callPlatform, requestAccessToken } from './support/opentdf.ts';
@@ -15,7 +15,7 @@ interface Clearance {
 // The policy service decides for the clearance it is given, while OpenTDF reads
 // the clearance directory: the test gives each account's clearance in the demo
 // seed (deploy/directory/seeds/demo.json) as the directory grants it today.
-// dan has none, and erin's has ended.
+// dan has none under DEMO-FR, and erin's has ended.
 const CLEARANCES: { account: DemoAccount; clearance: Clearance | null }[] = [
   {
     account: DEMO_ACCOUNTS.alice,
@@ -33,9 +33,25 @@ const CLEARANCES: { account: DemoAccount; clearance: Clearance | null }[] = [
   { account: DEMO_ACCOUNTS.erin, clearance: null },
 ];
 
+// Under DEMO-ALLIANCE, the clearance each account holds, or derives through
+// the equivalences of DEMO-FR (ADR 0025), which the directory grants today:
+// alice's DIFFUSION RESTREINTE released to NATO derives ALLIANCE RESTRICTED
+// released to the alliance, without EYES ONLY, to which SPÉCIAL FRANCE is
+// equivalent only when a label is issued; chloe's NON PROTÉGÉ derives ALLIANCE
+// UNCLASSIFIED; bob holds ALLIANCE UNCLASSIFIED, which prevails over the
+// clearance he would derive; dan holds his; erin's derived clearance ended
+// with the one it derives from.
+const ALLIANCE_CLEARANCES: { account: DemoAccount; clearance: Clearance | null }[] = [
+  { account: DEMO_ACCOUNTS.alice, clearance: { classification: 'ALLIANCE RESTRICTED', categories: ['Releasable To:ALLIANCE'] } },
+  { account: DEMO_ACCOUNTS.bob, clearance: { classification: 'ALLIANCE UNCLASSIFIED', categories: [] } },
+  { account: DEMO_ACCOUNTS.chloe, clearance: { classification: 'ALLIANCE UNCLASSIFIED', categories: [] } },
+  { account: DEMO_ACCOUNTS.dan, clearance: { classification: 'ALLIANCE RESTRICTED', categories: ['Special Handling:EYES ONLY', 'Releasable To:ALLIANCE'] } },
+  { account: DEMO_ACCOUNTS.erin, clearance: null },
+];
+
 // The rollup indicator, which document labels carry: the informative category
 // MORE RESTRICTIVE PORTIONS (lacv 1) of the tag set Composition (arc 3), last
-// in the SPIF's order.
+// in the SPIF's order, in both demo policies.
 const ROLLUP_INDICATOR = '/3.1';
 
 // With the rollup indicator too, which grants and refuses nothing.
@@ -64,6 +80,18 @@ const READABLE_IN_CONTEXT: Record<string, string[]> = {
   bob: ['DEMO-FR:1/4.2', 'DEMO-FR:2/4.2', 'DEMO-FR:2/4.2/2.2+3', 'DEMO-FR:2/4.2/2.3'],
   chloe: [],
   dan: [],
+  erin: [],
+};
+
+// The labels of DEMO-ALLIANCE, every one of which is decided on, and those
+// each account may read.
+const ALLIANCE_CODES = withRollup(codesOf(Object.values(ALLIANCE_LABELS)));
+const { unclassified, restricted, releasable } = ALLIANCE_LABELS;
+const READABLE_UNDER_ALLIANCE: Record<string, string[]> = {
+  alice: withRollup([unclassified.code, restricted.code, releasable.code]),
+  bob: withRollup([unclassified.code]),
+  chloe: withRollup([unclassified.code]),
+  dan: ALLIANCE_CODES,
   erin: [],
 };
 
@@ -98,7 +126,8 @@ async function callPolicy(page: Page, path: string, body: unknown = null): Promi
 const LABEL_CODES = withRollup([...OUTSIDE_MISSION_CODES, ...IN_CONTEXT]);
 
 async function attributesOf(page: Page, code: string): Promise<string[]> {
-  return arrayField(await callPolicy(page, '/policies/DEMO-FR/labels/attributes', { code }), 'attributes').map(String);
+  const policy = code.split(':')[0] ?? '';
+  return arrayField(await callPolicy(page, `/policies/${policy}/labels/attributes`, { code }), 'attributes').map(String);
 }
 
 // The labels OpenTDF lets the account read, asked with the account's own token.
@@ -119,29 +148,50 @@ async function readableForOpentdf(page: Page, account: DemoAccount, attributes: 
 async function readableForPolicy(page: Page, clearance: Clearance | null, codes: string[]): Promise<string[]> {
   const readable: string[] = [];
   for (const code of codes) {
-    if (field(await callPolicy(page, '/policies/DEMO-FR/access-decision', { code, clearance }), 'granted') === true) {
+    const policy = code.split(':')[0] ?? '';
+    if (field(await callPolicy(page, `/policies/${policy}/access-decision`, { code, clearance }), 'granted') === true) {
       readable.push(code);
     }
   }
   return readable.sort();
 }
 
-test("OpenTDF's decision is the security policy's access decision for every account, on labels of every kind", async ({ page, browser }) => {
+// What OpenTDF and the policy service let each account read of those labels,
+// once every account has signed in.
+async function readableForBoth(
+  page: Page,
+  browser: Browser,
+  clearances: { account: DemoAccount; clearance: Clearance | null }[],
+  codes: string[],
+): Promise<{ opentdf: Record<string, string[]>; policy: Record<string, string[]> }> {
   // OpenTDF finds a clearance by the subject that a sign-in attaches it to.
-  await signInEach(browser, CLEARANCES.map(({ account }) => account));
+  await signInEach(browser, clearances.map(({ account }) => account));
   const attributes = new Map<string, string[]>();
-  for (const code of LABEL_CODES) {
+  for (const code of codes) {
     attributes.set(code, await attributesOf(page, code));
   }
   const opentdf: Record<string, string[]> = {};
   const policy: Record<string, string[]> = {};
-
-  for (const { account, clearance } of CLEARANCES) {
+  for (const { account, clearance } of clearances) {
     opentdf[account.login] = await readableForOpentdf(page, account, attributes);
-    policy[account.login] = await readableForPolicy(page, clearance, LABEL_CODES);
+    policy[account.login] = await readableForPolicy(page, clearance, codes);
   }
+  return { opentdf, policy };
+}
+
+test("OpenTDF's decision is the security policy's access decision for every account, on labels of every kind", async ({ page, browser }) => {
+  const { opentdf, policy } = await readableForBoth(page, browser, CLEARANCES, LABEL_CODES);
 
   expect(opentdf).toEqual(policy);
   expect(keptOf(policy, (code) => !/\/4\./.test(code))).toEqual(READABLE_OUTSIDE_MISSIONS);
   expect(keptOf(policy, (code) => IN_CONTEXT.includes(code))).toEqual(READABLE_IN_CONTEXT);
+});
+
+// OpenTDF reads the clearances derived through equivalences beside those held
+// (ADR 0025).
+test("OpenTDF's decision is the security policy's access decision on the alliance's labels, under clearances held or derived", async ({ page, browser }) => {
+  const { opentdf, policy } = await readableForBoth(page, browser, ALLIANCE_CLEARANCES, ALLIANCE_CODES);
+
+  expect(opentdf).toEqual(policy);
+  expect(policy).toEqual(READABLE_UNDER_ALLIANCE);
 });
