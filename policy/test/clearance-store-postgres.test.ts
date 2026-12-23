@@ -3,12 +3,18 @@ import { readFile } from 'node:fs/promises';
 import path from 'node:path';
 import { after, afterEach, before, beforeEach, describe, it } from 'node:test';
 import type { Clearance, DirectoryEntry } from '../src/directory/clearance.ts';
+import { type ClearanceDerivation, clearanceDerivation } from '../src/directory/derived-clearance.ts';
 import { PostgresClearanceStore } from '../src/directory/store.ts';
+import { loadPolicies } from '../src/spif/reader.ts';
+import { folderWithEquivalences } from './equivalence-policies.ts';
 import { type ThrowawayDatabase, throwawayDatabase } from './postgres.ts';
 
 const ISSUER = 'https://idp.dcs.test/';
 const OTHER_ISSUER = 'https://idp.north.fictional.test/';
 const OPENTDF_SETTINGS = path.join(import.meta.dirname, '..', '..', 'deploy', 'opentdf', 'opentdf.yaml');
+
+// Where no policy reads another's labels.
+const NO_DERIVATION: ClearanceDerivation = () => [];
 
 // The directory's table as the service created it before it knew issuers,
 // with people by their e-mail address alone.
@@ -94,9 +100,12 @@ describe("the clearance directory's PostgreSQL store", () => {
   after(async () => {
     await database.stop();
   });
-  // Each test starts from a database without the directory's table.
+  // Each test starts from a database without the directory's tables.
   beforeEach(async () => {
-    await database.query(database.directory, 'DROP TABLE IF EXISTS directory.clearances');
+    await database.query(
+      database.directory,
+      'DROP TABLE IF EXISTS directory.clearances, directory.derived_clearances, directory.derived_changes, directory.removed_clearances',
+    );
     store = new PostgresClearanceStore(database.directory);
   });
   afterEach(async () => {
@@ -113,10 +122,10 @@ describe("the clearance directory's PostgreSQL store", () => {
       );
     }
 
-    await store.prepare(ISSUER);
+    await store.prepare(ISSUER, NO_DERIVATION);
     const migrated = await store.list(null);
     const attachment = await store.attach({ issuer: ISSUER, subject: 'alice' }, ALICE.email);
-    await store.prepare(ISSUER);
+    await store.prepare(ISSUER, NO_DERIVATION);
 
     assert.deepEqual(migrated.map(holderOf), [
       [ISSUER, null, ALICE.email, 'seed'],
@@ -133,7 +142,7 @@ describe("the clearance directory's PostgreSQL store", () => {
   });
 
   it('adds a seed entry once, whether it still waits or has been attached since', async () => {
-    await store.prepare(ISSUER);
+    await store.prepare(ISSUER, NO_DERIVATION);
 
     const added = [await store.addMissing([ALICE, BOB]), await store.addMissing([ALICE])];
     await store.attach({ issuer: ISSUER, subject: 'alice' }, ALICE.email);
@@ -146,7 +155,7 @@ describe("the clearance directory's PostgreSQL store", () => {
   });
 
   it("keeps the entry of another person whom the issuer gives an attached person's address", async () => {
-    await store.prepare(ISSUER);
+    await store.prepare(ISSUER, NO_DERIVATION);
     await store.addMissing([{ ...ALICE, subject: 'alice' }]);
 
     const added = await store.addMissing([{ ...ALICE, subject: 'alice-2', classification: 'NON PROTEGE', categories: [] }]);
@@ -157,7 +166,7 @@ describe("the clearance directory's PostgreSQL store", () => {
   });
 
   it('attaches pending entries to a subject, leaving waiting those under a policy the person holds one under', async () => {
-    await store.prepare(ISSUER);
+    await store.prepare(ISSUER, NO_DERIVATION);
     await store.addMissing([{ ...ALICE, subject: 'alice' }, { ...ALICE, email: 'alice.new@dcs.test', classification: 'NON PROTEGE', categories: [] }, BOB]);
 
     const refused = await store.attach({ issuer: ISSUER, subject: 'alice' }, 'alice.new@dcs.test');
@@ -169,7 +178,7 @@ describe("the clearance directory's PostgreSQL store", () => {
   });
 
   it('finds an entry by issuer and subject, by identifier, and entries by part of a name or address as written', async () => {
-    await store.prepare(ISSUER);
+    await store.prepare(ISSUER, NO_DERIVATION);
     await store.addMissing([{ ...ALICE, subject: 'alice' }, BOB]);
     const [alice] = await store.list('alice');
 
@@ -183,7 +192,7 @@ describe("the clearance directory's PostgreSQL store", () => {
   });
 
   it('replaces the terms, the validity period and the source of an entry by its identifier', async () => {
-    await store.prepare(ISSUER);
+    await store.prepare(ISSUER, NO_DERIVATION);
     await store.addMissing([BOB]);
     const [bob] = await store.list(null);
     assert.ok(bob !== undefined);
@@ -195,7 +204,7 @@ describe("the clearance directory's PostgreSQL store", () => {
   });
 
   it("lets OpenTDF's entity resolution read, as its own role, the clearance a person holds now by issuer and subject, and nothing more", async () => {
-    await store.prepare(ISSUER);
+    await store.prepare(ISSUER, NO_DERIVATION);
     await store.addMissing([{ ...ALICE, subject: 'alice' }, BOB, clearance({ email: 'erin.petit@dcs.test', name: 'Erin Petit', subject: 'erin', validFrom: new Date('2025-01-01T00:00:00Z'), validUntil: new Date('2026-01-01T00:00:00Z') })]);
     const { query, claims } = await entityResolution();
     // What the query finds for a token that carries these claims.
@@ -218,5 +227,145 @@ describe("the clearance directory's PostgreSQL store", () => {
     for (const column of ['email', 'name', 'nationality', 'source']) {
       await assert.rejects(database.query(database.reader, `SELECT ${column} FROM directory.clearances`), /permission denied/);
     }
+  });
+
+  describe('with a nation whose SPIF reads the labels of its league', () => {
+    let derive: ClearanceDerivation;
+    // Alice holds a clearance under the nation alone, attached to her.
+    const homeland = (fields: Partial<Clearance> = {}): Clearance =>
+      clearance({
+        email: ALICE.email,
+        name: ALICE.name,
+        subject: 'alice',
+        policy: 'HOMELAND',
+        classification: 'RESTRICTED',
+        categories: [
+          { tagSet: 'Special Handling', name: 'CRYPTO' },
+          { tagSet: 'Releasable To', name: 'LEAGUE' },
+        ],
+        ...fields,
+      });
+    const derivedUnderLeague = {
+      policy: 'LEAGUE',
+      derivedFrom: 'HOMELAND',
+      classification: 'LEAGUE RESTRICTED',
+      categories: [
+        { tagSet: 'Special Handling', name: 'CRYPTO' },
+        { tagSet: 'Releasable To', name: 'LEAGUE' },
+      ],
+      ...NOW_PERIOD,
+    };
+
+    before(async () => {
+      derive = clearanceDerivation(await loadPolicies(await folderWithEquivalences()));
+    });
+
+    it('derives the clearances of a person in the same transaction as each change of an entry attached to them, and keeps the changes for the journal', async () => {
+      await store.prepare(ISSUER, derive);
+      await store.addMissing([homeland()]);
+      const alice = await store.clearanceOf({ issuer: ISSUER, subject: 'alice' }, 'HOMELAND');
+      assert.ok(alice !== null);
+
+      assert.deepEqual(await store.derivedOf({ issuer: ISSUER, subject: 'alice' }, 'LEAGUE'), [derivedUnderLeague]);
+      await store.update({ ...alice, classification: 'OPEN', categories: [], source: 'administrator' });
+      const lowered = { ...derivedUnderLeague, classification: 'LEAGUE UNCLASSIFIED', categories: [] };
+      assert.deepEqual(await store.derivedOf({ issuer: ISSUER, subject: 'alice' }, 'LEAGUE'), [lowered]);
+
+      const changes = await store.derivedChanges(10);
+      assert.deepEqual(
+        changes.map(({ id: _id, ...change }) => change),
+        [
+          { issuer: ISSUER, subject: 'alice', email: ALICE.email, name: ALICE.name, policy: 'LEAGUE', cause: 'held-clearance', before: [], after: [derivedUnderLeague] },
+          { issuer: ISSUER, subject: 'alice', email: ALICE.email, name: ALICE.name, policy: 'LEAGUE', cause: 'held-clearance', before: [derivedUnderLeague], after: [lowered] },
+        ],
+      );
+      // Derivations of two people do not wait for each other: one may commit
+      // a change after a later one that the portal has already read. Told
+      // which changes it journaled, the store keeps any other, whatever its
+      // identifier.
+      await store.forgetDerivedChanges([changes[1]?.id ?? '']);
+      assert.deepEqual(
+        (await store.derivedChanges(10)).map(({ id }) => id),
+        [changes[0]?.id],
+      );
+    });
+
+    it('removes an entry but the last of its person, derives their clearances anew, and keeps the seed from adding it again', async () => {
+      const alice = { issuer: ISSUER, subject: 'alice' };
+      const underLeague = homeland({ policy: 'LEAGUE', classification: 'LEAGUE UNCLASSIFIED', categories: [] });
+      await store.prepare(ISSUER, derive);
+      await store.addMissing([homeland(), underLeague]);
+      const [league, nation] = [await store.clearanceOf(alice, 'LEAGUE'), await store.clearanceOf(alice, 'HOMELAND')];
+      assert.ok(league !== null && nation !== null);
+      assert.deepEqual(await store.derivedOf(alice, 'LEAGUE'), []);
+
+      assert.deepEqual(await store.remove(league.id), { removed: league });
+      assert.deepEqual(await store.derivedOf(alice, 'LEAGUE'), [derivedUnderLeague]);
+      assert.deepEqual(await store.remove(nation.id), { refused: 'last', entry: nation });
+      assert.deepEqual(await store.remove('00000000-0000-4000-8000-000000000000'), { refused: 'missing' });
+      assert.equal(await store.addMissing([underLeague, { ...underLeague, subject: null }]), 0);
+    });
+
+    it('adds the clearance an administrator grants a person unless they hold one under its policy, and derives their clearances anew', async () => {
+      const alice = { issuer: ISSUER, subject: 'alice' };
+      const underLeague = homeland({ policy: 'LEAGUE', classification: 'LEAGUE UNCLASSIFIED', categories: [], source: 'administrator' });
+      await store.prepare(ISSUER, derive);
+      await store.addMissing([homeland()]);
+
+      const added = await store.add(underLeague);
+
+      assert.deepEqual(added, { ...underLeague, id: added?.id });
+      assert.equal(await store.add(underLeague), null);
+      assert.deepEqual(await store.derivedOf(alice, 'LEAGUE'), []);
+    });
+
+    it('lists the clearances derived for the people whose name or address holds the text searched', async () => {
+      await store.prepare(ISSUER, derive);
+      await store.addMissing([homeland(), homeland({ email: BOB.email, name: BOB.name, subject: 'bob' }), homeland({ email: 'pending@dcs.test', subject: null })]);
+
+      assert.deepEqual(await store.listDerived('WALKER'), [{ issuer: ISSUER, subject: 'bob', ...derivedUnderLeague }]);
+      assert.deepEqual(
+        (await store.listDerived(null)).map(({ subject }) => subject),
+        ['alice', 'bob'],
+      );
+    });
+
+    it('derives anew at its start the clearances of everyone, for the policies loaded', async () => {
+      await store.prepare(ISSUER, NO_DERIVATION);
+      await store.addMissing([homeland()]);
+      assert.deepEqual(await store.derivedChanges(10), []);
+
+      await store.prepare(ISSUER, derive);
+
+      assert.deepEqual(await store.derivedOf({ issuer: ISSUER, subject: 'alice' }, 'LEAGUE'), [derivedUnderLeague]);
+      assert.deepEqual(
+        (await store.derivedChanges(10)).map(({ cause, policy }) => [cause, policy]),
+        [['policies', 'LEAGUE']],
+      );
+    });
+
+    it("lets OpenTDF's entity resolution read, as its own role, the clearances derived for a person and valid now beside those held, and nothing more", async () => {
+      await store.prepare(ISSUER, derive);
+      await store.addMissing([
+        homeland(),
+        homeland({ email: 'erin.petit@dcs.test', name: 'Erin Petit', subject: 'erin', validFrom: new Date('2025-01-01T00:00:00Z'), validUntil: new Date('2026-01-01T00:00:00Z') }),
+      ]);
+      const { query, claims } = await entityResolution();
+      const resolved = async (token: Record<string, string>): Promise<{ classifications: string[]; categories: string[] }> => {
+        const { rows } = await database.query(database.reader, query, claims.map((claim) => token[claim]));
+        const [row] = rows as { classifications: string; categories: string }[]; // SAFETY: the query's two text columns
+        const listOf = (text = ''): string[] => (text === '' ? [] : text.split(',').sort());
+        return { classifications: listOf(row?.classifications), categories: listOf(row?.categories) };
+      };
+
+      assert.deepEqual(await resolved({ iss: ISSUER, sub: 'alice' }), {
+        classifications: ['HOMELAND:RESTRICTED', 'LEAGUE:LEAGUE RESTRICTED'],
+        categories: ['HOMELAND:Releasable To:LEAGUE', 'HOMELAND:Special Handling:CRYPTO', 'LEAGUE:Releasable To:LEAGUE', 'LEAGUE:Special Handling:CRYPTO'],
+      });
+      // Erin's clearance ended, and the one derived from it with it.
+      assert.deepEqual(await resolved({ iss: ISSUER, sub: 'erin' }), { classifications: [], categories: [] });
+      await assert.rejects(database.query(database.reader, 'SELECT derived_from FROM directory.derived_clearances'), /permission denied/);
+      await assert.rejects(database.query(database.reader, 'SELECT * FROM directory.derived_changes'), /permission denied/);
+    });
   });
 });

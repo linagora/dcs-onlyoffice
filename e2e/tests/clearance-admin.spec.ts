@@ -68,8 +68,10 @@ test('the administration page finds people by part of their name or e-mail addre
 
   await search.getByLabel('Name or e-mail address').fill('walker');
   await search.getByRole('button', { name: 'Search' }).click();
-  await expect(entries).toHaveCount(1);
+  // Bob holds a clearance under each demo policy.
+  await expect(entries).toHaveCount(2);
   await expect(entryForm(page, BOB)).toBeVisible();
+  await expect(entryForm(page, BOB, 'DEMO-ALLIANCE')).toBeVisible();
   await search.getByLabel('Name or e-mail address').fill('Chloe Ber');
   await search.getByRole('button', { name: 'Search' }).click();
   await expect(entries).toHaveCount(1);

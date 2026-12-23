@@ -381,17 +381,19 @@ export async function storeDocument(documentId: string, content: Uint8Array, ext
   }
 }
 
-// Sets the first instant a clearance no longer covers in the clearance
-// directory itself, as a change made outside the administration page, which
-// the portal learns nothing of; runs `during`, then sets the instant it had
-// back, whatever happens.
+// Sets the first instant that a person's clearance under the demo policy no
+// longer covers in the clearance directory itself, as a change made outside
+// the administration page, which the portal learns nothing of; runs `during`,
+// then sets the instant it had back, whatever happens. A person may hold
+// clearances under other policies too, which stay as they are.
 export async function withValidUntilInDirectory(email: string, validUntil: string, during: () => Promise<void>): Promise<void> {
-  const previous = asDatabaseOwner(`SELECT valid_until FROM directory.clearances WHERE email = '${email}'`);
-  asDatabaseOwner(`UPDATE directory.clearances SET valid_until = '${validUntil}' WHERE email = '${email}'`);
+  const entry = `email = '${email}' AND policy = 'DEMO-FR'`;
+  const previous = asDatabaseOwner(`SELECT valid_until FROM directory.clearances WHERE ${entry}`);
+  asDatabaseOwner(`UPDATE directory.clearances SET valid_until = '${validUntil}' WHERE ${entry}`);
   try {
     await during();
   } finally {
-    asDatabaseOwner(`UPDATE directory.clearances SET valid_until = '${previous}' WHERE email = '${email}'`);
+    asDatabaseOwner(`UPDATE directory.clearances SET valid_until = '${previous}' WHERE ${entry}`);
   }
 }
 

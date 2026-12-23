@@ -81,6 +81,7 @@ describe('the signature of portion label assertions', () => {
     const { bindingKey: binding = bindingKey, tokenCertificates = [], ...others } = settings;
     return policyServer({
       spifDirectory: DEMO_SPIFS,
+      governingPolicy: 'DEMO-FR',
       clearanceDirectory: await demoClearanceDirectory(),
       bindingSignature: {
         secret: SECRET,

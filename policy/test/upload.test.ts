@@ -190,6 +190,7 @@ describe('uploads', () => {
     boundLabelSigner = await selfSigned('Fictional bound label signer', 'P-256');
     server = await policyServer({
       spifDirectory: DEMO_SPIFS,
+      governingPolicy: 'DEMO-FR',
       labelMappingFile: DEMO_LABEL_MAPPING,
       bindingSignature: await signatureSettings(),
       now: () => new Date('2026-09-29T08:00:00.000Z'),
@@ -800,7 +801,7 @@ describe('uploads', () => {
     });
 
     it('reads no sensitivity label without a label mapping', async () => {
-      const unmapped = await policyServer({ spifDirectory: DEMO_SPIFS, bindingSignature: await signatureSettings() });
+      const unmapped = await policyServer({ spifDirectory: DEMO_SPIFS, governingPolicy: 'DEMO-FR', bindingSignature: await signatureSettings() });
       try {
         const docx = await withLabelMetadata(await minimalDocx(), { properties: wordLabelProperties(SENSITIVITY_LABELS.nato, DEMO_TENANT, 2), labelList: null });
         const response = await unmapped.inject({ method: 'POST', url: '/uploads/read', headers: { 'content-type': DOCX_TYPE, authorization: `Bearer ${SECRET}` }, payload: Buffer.from(docx) });
@@ -823,6 +824,7 @@ describe('uploads', () => {
       );
       const several = await policyServer({
         spifDirectory: DEMO_SPIFS,
+        governingPolicy: 'DEMO-FR',
         labelMappingFile: mappingFile,
         bindingSignature: await signatureSettings(),
       });

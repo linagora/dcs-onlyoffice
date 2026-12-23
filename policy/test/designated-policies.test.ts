@@ -491,6 +491,7 @@ describe('policies that a mission profile designates', () => {
       const service = await listeningService({
         POLICY_CLIENT_SECRET: CLIENT_SECRET,
         SPIF_DIR: spifs,
+        GOVERNING_POLICY: 'DEMO-NATION',
         ROLLUP_RULE: 'high-water-mark',
         DIRECTORY_DB_HOST: database.directory.host,
         DIRECTORY_DB_PORT: String(database.directory.port),

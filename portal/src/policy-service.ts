@@ -2,7 +2,7 @@ import type { UserIdentity } from './auth/sessions.ts';
 
 // A call to the policy service.
 export interface PolicyCall {
-  method?: 'GET' | 'POST' | 'PUT';
+  method?: 'GET' | 'POST' | 'PUT' | 'DELETE';
   // Sent as JSON.
   body?: unknown;
   // The person the call is for, whom the service decides for.

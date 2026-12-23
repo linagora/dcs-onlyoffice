@@ -41,6 +41,11 @@ export async function fileLabelsOf(file: Uint8Array): Promise<FileLabels> {
   return labelsIn(zip, await customXmlParts(zip));
 }
 
+// The policy a label code names, before its first colon; null for no code.
+export function policyOfCode(code: string | null): string | null {
+  return code === null ? null : (/^([^:]+):/.exec(code)?.[1] ?? null);
+}
+
 // A portion of a stored file, as its portion page reads it: the label code its
 // placeholder names, and its part, envelope included, null when the file
 // holds none.

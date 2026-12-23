@@ -507,7 +507,7 @@ describe('a label chosen step by step under the demo policy', () => {
   const upload: Asked = { person: BOB, policy: 'DEMO-FR', role: 'upload', current: null };
   let demo: FastifyInstance;
   before(async () => {
-    demo = await policyServer({ spifDirectory: DEMO_SPIFS, clearanceDirectory: await demoClearanceDirectory() });
+    demo = await policyServer({ spifDirectory: DEMO_SPIFS, governingPolicy: 'DEMO-FR', clearanceDirectory: await demoClearanceDirectory() });
   });
   after(async () => {
     await demo.close();
@@ -516,7 +516,10 @@ describe('a label chosen step by step under the demo policy', () => {
   it('starts, too large to list its labels, with the default label its settings give', async () => {
     const policies = await demo.inject({ method: 'GET', url: '/policies', headers: asClient });
     assert.deepEqual(
-      policies.json<{ name: string; defaultLabel: { code: string } | null }[]>().map(({ name, defaultLabel }) => [name, defaultLabel?.code ?? null]),
+      policies
+        .json<{ name: string; defaultLabel: { code: string } | null }[]>()
+        .filter(({ name }) => name === 'DEMO-FR')
+        .map(({ name, defaultLabel }) => [name, defaultLabel?.code ?? null]),
       [['DEMO-FR', 'DEMO-FR:1']],
     );
     assert.equal((await demo.inject({ method: 'GET', url: '/policies/DEMO-FR/labels', headers: asClient })).statusCode, 422);

@@ -11,7 +11,7 @@ import { callerEmail, callerIsAdministrator, callerSubjectIdentifier } from './c
 import { HEALTH_ROUTE, registerCallerCheck } from './callers.ts';
 import { registerDirectoryAdministration } from './directory/administration.ts';
 import { type ClearanceTerms, type ClearanceTermsRequest, clearanceChoicesOf, readClearanceTerms } from './directory/clearance.ts';
-import { currentClearanceOf } from './directory/lookup.ts';
+import { currentClearanceOf, currentHeldClearanceOf } from './directory/lookup.ts';
 import { type ClearanceDirectoryOptions, prepareClearanceDirectory } from './directory/seed.ts';
 import {
   defaultLabelOf,
@@ -57,6 +57,7 @@ import {
   type RollupRule,
 } from './rollup.ts';
 import type { SecurityPolicy } from './spif/model.ts';
+import { governingPolicyOf } from './governing-policy.ts';
 import { policyNamed } from './spif/lookup.ts';
 import { PortionLocks, registerPortionLocks } from './portion-locks.ts';
 import type { MappedSensitivityLabel } from './sensitivity-label.ts';
@@ -125,6 +126,9 @@ export interface PolicyServerOptions {
   // authorization also name: dcs-maquette-admin, the standalone IdP's, unless
   // the deployment registers another.
   administratorsGroup?: string;
+  // The policy that governs outside missions (ADR 0025), which a service that
+  // loads several policies needs; the only one loaded otherwise.
+  governingPolicy?: string;
   now?: () => Date;
   // Whether the service logs, or where it writes its log lines, as JSON.
   logger?: boolean | { stream: { write(line: string): void } };
@@ -172,6 +176,7 @@ interface MissionQuery {
 export async function buildPolicyServer(options: PolicyServerOptions): Promise<FastifyInstance> {
   const algorithms = algorithmSettingFrom(options.algorithms ?? '').bindingSignatures;
   const policies = await loadPolicies(options.spifDirectory);
+  const governing = governingPolicyOf(policies, options.governingPolicy ?? null);
   const defaultLanguage = options.markingLanguage ?? 'en';
   const reviewPeriodYears = options.reviewPeriodYears ?? 5;
   const now = options.now ?? ((): Date => new Date());
@@ -250,11 +255,10 @@ export async function buildPolicyServer(options: PolicyServerOptions): Promise<F
   const defaultLabelUnder = (policy: SecurityPolicy): Label | null => defaultLabels.get(policy) ?? null;
 
   // The label under which a document without a base label counts, as the panel
-  // shows it.
-  const defaultLabelOfFirstPolicy = (): PolicyLabel | null => {
-    const [policy] = policies;
-    const label = policy === undefined ? null : defaultLabelUnder(policy);
-    return policy === undefined || label === null ? null : { policy, label };
+  // shows it: the default label of the policy that governs outside missions.
+  const defaultLabelOfGoverningPolicy = (): PolicyLabel | null => {
+    const label = defaultLabelUnder(governing);
+    return label === null ? null : { policy: governing, label };
   };
 
   // The views of a policy's valid labels.
@@ -310,23 +314,37 @@ export async function buildPolicyServer(options: PolicyServerOptions): Promise<F
 
   app.get(HEALTH_ROUTE, async () => ({ status: 'ok' }));
 
-  // The caller's valid clearance under a policy, null without one: the
-  // directory knows the caller by the issuer and subject of their identity.
+  // What the caller may read now under a policy, null for nothing: the
+  // clearance they hold under it, or else those derived for them under it
+  // (ADR 0025). The directory knows the caller by the issuer and subject of
+  // their identity.
   const callerClearance = async (request: FastifyRequest, policy: SecurityPolicy): Promise<ClearanceTerms | null> => {
     const caller = callerSubjectIdentifier(request);
-    return clearanceDirectory === undefined || caller === null ? null : currentClearanceOf(clearanceDirectory.store, caller, policy.name, now());
+    return clearanceDirectory === undefined || caller === null ? null : currentClearanceOf(clearanceDirectory.store, caller, policy, now());
   };
 
-  // The caller's valid clearance under each policy, read from the directory
-  // once per policy however many labels are decided.
-  const callerClearances = (request: FastifyRequest): ((policy: SecurityPolicy) => Promise<ClearanceTerms | null>) => {
-    const known = new Map<string, Promise<ClearanceTerms | null>>();
-    return async (policy) => {
-      const clearance = known.get(policy.name) ?? callerClearance(request, policy);
-      known.set(policy.name, clearance);
-      return clearance;
-    };
+  // The clearance the caller holds now under a policy, from which alone the
+  // missions open to them come: a derived clearance never holds a mission's
+  // context value (ADR 0025).
+  const callerHeldClearance = async (request: FastifyRequest, policy: SecurityPolicy): Promise<ClearanceTerms | null> => {
+    const caller = callerSubjectIdentifier(request);
+    return clearanceDirectory === undefined || caller === null ? null : currentHeldClearanceOf(clearanceDirectory.store, caller, policy.name, now());
   };
+
+  // A lookup of the caller's clearance under each policy, read from the
+  // directory once per policy however many labels are decided.
+  const onceEach =
+    (lookup: (request: FastifyRequest, policy: SecurityPolicy) => Promise<ClearanceTerms | null>) =>
+    (request: FastifyRequest): ((policy: SecurityPolicy) => Promise<ClearanceTerms | null>) => {
+      const known = new Map<string, Promise<ClearanceTerms | null>>();
+      return async (policy) => {
+        const clearance = known.get(policy.name) ?? lookup(request, policy);
+        known.set(policy.name, clearance);
+        return clearance;
+      };
+    };
+  const callerClearances = onceEach(callerClearance);
+  const callerHeldClearances = onceEach(callerHeldClearance);
 
   registerPortionLocks(
     app,
@@ -343,11 +361,17 @@ export async function buildPolicyServer(options: PolicyServerOptions): Promise<F
     now,
   );
 
-  // The policies, each with its default label.
+  // The policies, each with its default label, and whether it governs
+  // outside missions.
   app.get<{ Querystring: LanguageQuery }>('/policies', async (request) =>
     policies.map((policy) => {
       const label = defaultLabelUnder(policy);
-      return { name: policy.name, oid: policy.oid, defaultLabel: label === null ? null : toView(policy, label, request.query.lang ?? defaultLanguage) };
+      return {
+        name: policy.name,
+        oid: policy.oid,
+        defaultLabel: label === null ? null : toView(policy, label, request.query.lang ?? defaultLanguage),
+        governing: policy === governing,
+      };
     }),
   );
 
@@ -387,7 +411,7 @@ export async function buildPolicyServer(options: PolicyServerOptions): Promise<F
       return { ok: true, mission: null };
     }
     const mission = openMissionOf(missionProfiles?.openMissions() ?? [], id);
-    if (mission === null || !holdsContextValue(await callerClearance(request, mission.governing.policy), mission)) {
+    if (mission === null || !holdsContextValue(await callerHeldClearance(request, mission.governing.policy), mission)) {
       return { ok: false, status: 403, error: `The mission ${id} is not open to you` };
     }
     if (mission.governing.policy !== policy) {
@@ -571,7 +595,7 @@ export async function buildPolicyServer(options: PolicyServerOptions): Promise<F
     const clearanceUnder = callerClearances(request);
     const decisions = [];
     for (const code of codes) {
-      const decided = code === null ? defaultLabelOfFirstPolicy() : labelOfCode(code);
+      const decided = code === null ? defaultLabelOfGoverningPolicy() : labelOfCode(code);
       if (decided === null) {
         decisions.push({ granted: false, label: null });
         continue;
@@ -715,13 +739,14 @@ export async function buildPolicyServer(options: PolicyServerOptions): Promise<F
   const { bindingSignature } = options;
   if (bindingSignature !== undefined) {
     // A document without a base label counts as the default label of the
-    // first policy, as the panel shows it. The policy service computed the
-    // signed label: it names the label authority as its originator, as the
-    // subject of its certificate names it, if that subject is not empty.
+    // policy that governs outside missions, as the panel shows it. The policy
+    // service computed the signed label: it names the label authority as its
+    // originator, as the subject of its certificate names it, if that subject
+    // is not empty.
     const authorityName = distinguishedNameOf(bindingSignature.signer.certificate);
     const labelAuthority: Originator | null = authorityName === '' ? null : { idType: 'directoryName', name: authorityName };
     const documentLabelOf: DocumentLabelOf = (baseCode, portionCodes, storedLabelXml) => {
-      const base = baseCode === null ? defaultLabelOfFirstPolicy() : labelOfCode(baseCode);
+      const base = baseCode === null ? defaultLabelOfGoverningPolicy() : labelOfCode(baseCode);
       if (base === null) {
         return { ok: false, error: 'The base label designates no valid label' };
       }
@@ -786,7 +811,7 @@ export async function buildPolicyServer(options: PolicyServerOptions): Promise<F
         return read.ok ? read.code : null;
       },
       documentLabelOf,
-      placeRefusalOf: (mission, baseCode, portionCodes) => placeRefusalOf(mission, baseCode === null ? defaultLabelOfFirstPolicy() : labelOfCode(baseCode), portionCodes),
+      placeRefusalOf: (mission, baseCode, portionCodes) => placeRefusalOf(mission, baseCode === null ? defaultLabelOfGoverningPolicy() : labelOfCode(baseCode), portionCodes),
     });
     // Uploads share the portal's secret, and end signed as a save.
     registerUploads(app, {
@@ -867,7 +892,7 @@ export async function buildPolicyServer(options: PolicyServerOptions): Promise<F
     policies,
   );
 
-  registerMissionProfiles(app, missionProfiles, { administrationSecret: directoryAdministrationSecret ?? null, designatedLabel, callerClearances });
+  registerMissionProfiles(app, missionProfiles, { administrationSecret: directoryAdministrationSecret ?? null, designatedLabel, callerClearances, callerHeldClearances });
 
   app.post<{ Params: PolicyParams; Querystring: LanguageQuery }>(
     '/policies/:policy/document-label',

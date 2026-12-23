@@ -150,7 +150,9 @@ test.describe('someone cleared for NON PROTÉGÉ only', () => {
   }
 });
 
-test.describe('someone without a clearance', () => {
+// Dan holds a clearance under DEMO-ALLIANCE alone, which derives none under
+// DEMO-FR, the policy of an unlabelled upload outside missions.
+test.describe('someone without a clearance under the policy that governs outside missions', () => {
   test.use({ account: DEMO_ACCOUNTS.dan });
 
   test('is told that their clearance allows no label, and uploads nothing', async ({ page }) => {

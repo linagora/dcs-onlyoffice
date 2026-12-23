@@ -2,6 +2,7 @@ import { readdir, readFile } from 'node:fs/promises';
 import path from 'node:path';
 import type { SecurityPolicy } from '../spif/model.ts';
 import { type Clearance, type ClearanceRequest, checkClearance } from './clearance.ts';
+import { clearanceDerivation } from './derived-clearance.ts';
 import { fieldOf } from './record.ts';
 import type { ClearanceStore } from './store.ts';
 
@@ -19,10 +20,11 @@ export interface SeedOutcome {
   added: number;
 }
 
-// Readies the store and adds the seed's clearances it does not hold yet. A
-// single invalid entry stops the service, as a broken SPIF does.
+// Readies the store, which derives clearances through the equivalences
+// between the policies loaded, and adds the seed's clearances it does not hold
+// yet. A single invalid entry stops the service, as a broken SPIF does.
 export async function prepareClearanceDirectory(options: ClearanceDirectoryOptions, policies: SecurityPolicy[]): Promise<SeedOutcome> {
-  await options.store.prepare(options.issuer);
+  await options.store.prepare(options.issuer, clearanceDerivation(policies));
   const seed = options.seedFolder === null ? [] : await readSeedClearances(options.seedFolder, options.issuer, policies);
   return { seeded: seed.length, added: await options.store.addMissing(seed) };
 }

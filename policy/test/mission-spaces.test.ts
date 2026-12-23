@@ -295,10 +295,10 @@ describe('mission spaces', () => {
       });
     });
 
-    it('is refused, for a document of a space, without a base label, which counts as the least restrictive label of the first policy', async () => {
+    it('is refused, for a document of a space, without a base label, which counts as the default label of the policy that governs outside missions', async () => {
       assert.deepEqual(await signedSave(Buffer.from(await minimalDocx()), 'northwind'), {
         status: 409,
-        body: { error: 'The base label is a label of DEMO-ALLIANCE, where DEMO-NATION governs the mission', reason: 'mission-terms' },
+        body: { error: "The base label must hold the mission's context value, NORTHWIND 26, and no other value of Context", reason: 'mission-terms' },
       });
     });
 

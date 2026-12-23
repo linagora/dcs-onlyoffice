@@ -12,6 +12,7 @@ import { SessionStore, type UserIdentity } from './auth/sessions.ts';
 import { BindingSignatures } from './binding-signature.ts';
 import { registerClearanceAdmin } from './clearance-admin.ts';
 import { attachPendingClearances } from './clearance-attachment.ts';
+import { DerivedClearanceJournal } from './derived-clearance-journal.ts';
 import type { PortalConfig } from './config.ts';
 import { Journal } from './journal.ts';
 import { registerJournalAdmin } from './journal-admin.ts';
@@ -19,7 +20,7 @@ import { registerMissionAdmin } from './mission-admin.ts';
 import { createDocumentInSpace, missionOpenTo, missionSpacesOf, openMissionsOf } from './mission-spaces.ts';
 import { type CopyPlace, LabelJournal, type PortionState } from './label-journal.ts';
 import { type DocumentDecision, DocumentAccessCheck } from './document-access.ts';
-import { StoredLabels, storedPortionPartOf } from './document-labels.ts';
+import { policyOfCode, StoredLabels, storedPortionPartOf } from './document-labels.ts';
 import { registerDocumentServerRoutes } from './document-server-routes.ts';
 import { EditingSessions } from './editing-sessions.ts';
 import { registerErrorHandler } from './errors.ts';
@@ -96,9 +97,23 @@ export function buildServer(config: PortalConfig): FastifyInstance {
   const policyService = new PolicyService(config.policyInternalUrl, config.policyClientSecret);
   const journal = new Journal(config.journalDatabase, app.log);
   app.addHook('onClose', async () => journal.close());
+  // The changes of the clearances that the policy service derives go into the
+  // journal, and apply to the editing sessions of their people.
+  const derivedClearances = new DerivedClearanceJournal({
+    policyService,
+    administrationSecret: config.directoryAdministrationSecret,
+    journal,
+    applyClearanceChange: async (person) => editingSessions.applyClearanceChange(person),
+  });
   // At each sign-in, the clearances granted to the person before their first
   // one are attached to their subject.
-  const clearanceAttachment = { policyService, administrationSecret: config.directoryAdministrationSecret, journal, timeoutMs: ATTACHMENT_TIMEOUT_MS };
+  const clearanceAttachment = {
+    policyService,
+    administrationSecret: config.directoryAdministrationSecret,
+    journal,
+    derivedClearances,
+    timeoutMs: ATTACHMENT_TIMEOUT_MS,
+  };
   registerAuth(app, {
     oidc,
     sessions,
@@ -147,10 +162,15 @@ export function buildServer(config: PortalConfig): FastifyInstance {
   );
   // Every so often, the portal checks the clearances of the people who hold
   // an editing session's configuration: an expiry, or a change made in the
-  // clearance directory itself, applies within the interval.
+  // clearance directory itself, applies within the interval; and it journals
+  // the changes of derived clearances not journaled yet, as those the policy
+  // service makes at its start.
   const clearanceCheck = setInterval(() => {
     editingSessions.checkClearances().catch((error: unknown) => {
       app.log.error({ err: error }, 'The editing sessions could not be checked against the clearances');
+    });
+    derivedClearances.journalChanges().catch((error: unknown) => {
+      app.log.error({ err: error }, 'The changes of derived clearances could not be journaled');
     });
   }, config.clearanceCheckSeconds * 1_000);
   app.addHook('onClose', async () => {
@@ -196,6 +216,7 @@ export function buildServer(config: PortalConfig): FastifyInstance {
     administrationSecret: config.directoryAdministrationSecret,
     journal,
     editingSessions,
+    derivedClearances,
   });
   registerMissionAdmin(app, {
     policyService,
@@ -268,7 +289,7 @@ export function buildServer(config: PortalConfig): FastifyInstance {
     // A document of a mission that is no longer open opens to be read only,
     // without an editing session (ADR 0022), as when the policy service
     // cannot tell. The panel works with the policy that governs an open
-    // mission.
+    // mission, or else with that of the document's base label (ADR 0025).
     const open = document.mission === null ? null : await missionOpenTo(policyService, user, request.log, document.mission);
     const mission = open !== null && open.ok ? open.mission : null;
     if (mode === 'edit' && open !== null && mission === null) {
@@ -280,7 +301,7 @@ export function buildServer(config: PortalConfig): FastifyInstance {
       return reply.code(503).header('Retry-After', '2').type('text/html; charset=utf-8').send(renderSavingDocumentPage(user));
     }
     const editorConfig = await signEditorConfig(
-      buildEditorConfig(document, { id: user.id, name: user.name }, plugin, mode, language, config, mission?.policy ?? null),
+      buildEditorConfig(document, { id: user.id, name: user.name }, plugin, mode, language, config, mission?.policy ?? policyOfCode((await storedLabels.of(document)).base)),
       config.onlyofficeJwtSecret,
     );
     editingSessions.remember(document, user);

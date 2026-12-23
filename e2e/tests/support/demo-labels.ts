@@ -92,6 +92,19 @@ export const BOB_OUTSIDE_MISSIONS = without(OUTSIDE_MISSIONS, [
 // Their codes, whoever reads them.
 export const OUTSIDE_MISSION_CODES: readonly string[] = codesOf(OUTSIDE_MISSIONS);
 
+// Every label of the alliance's policy (deploy/spif/demo-alliance.spif.xml),
+// whose labels DEMO-FR says how to read (ADR 0025), by code and French
+// marking: ALLIANCE UNCLASSIFIED, then ALLIANCE RESTRICTED alone, with EYES
+// ONLY (Special Handling, arc 1), released to the alliance (Releasable To,
+// arc 2), and with both.
+export const ALLIANCE_LABELS = {
+  unclassified: { code: 'DEMO-ALLIANCE:1', marking: 'ALLIANCE SANS CLASSIFICATION' },
+  restricted: { code: 'DEMO-ALLIANCE:2', marking: 'ALLIANCE DIFFUSION RESTREINTE' },
+  eyesOnly: { code: 'DEMO-ALLIANCE:2/1.1', marking: 'ALLIANCE DIFFUSION RESTREINTE – EYES ONLY' },
+  releasable: { code: 'DEMO-ALLIANCE:2/2.1', marking: 'ALLIANCE DIFFUSION RESTREINTE – DIFFUSION ALLIANCE' },
+  releasableEyesOnly: { code: 'DEMO-ALLIANCE:2/1.1/2.1', marking: 'ALLIANCE DIFFUSION RESTREINTE – EYES ONLY – DIFFUSION ALLIANCE' },
+} as const satisfies Record<string, DemoLabel>;
+
 export function codesOf(labels: readonly DemoLabel[]): string[] {
   return labels.map((label) => label.code);
 }

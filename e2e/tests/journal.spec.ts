@@ -144,7 +144,10 @@ test('a clearance change made on the administration page goes into the journal, 
   try {
     await saveTerms(page, CHLOE, { ...CHLOE_TERMS, validFrom: firstDay });
 
-    const row = await journalRow(page, { person: CHLOE, category: 'clearance' }, `"validFrom":"${firstDay}T00:00:00.000Z"`);
+    // Chloe's clearance under DEMO-ALLIANCE, derived from this one, keeps its
+    // validity: its change goes into the journal as an entry of its own.
+    const changes = await journalRow(page, { person: CHLOE, category: 'clearance' }, `"validFrom":"${firstDay}T00:00:00.000Z"`);
+    const row = changes.filter({ hasNotText: 'Derived clearance changed' });
     await expect(row).toHaveCount(1);
     await expect(row).toContainText('Clearance change');
     await expect(row).toContainText('Clearance changed');

@@ -202,8 +202,14 @@ policy:
   # The security policies the policy service loads, as issued, with the
   # policy settings beside each, as files of deploy/spif:
   # {"<name>.spif.xml": "<SPIF>", "<name>.spif.json": "<settings>"}
-  # (ADR 0020). Empty: the image's deploy/spif, the demo policy.
+  # (ADR 0020). Empty: the image's deploy/spif, the demo policy and the
+  # alliance's, whose labels it says how to read.
   spifs: {}
+  # The policy that governs outside missions (ADR 0025), which the policy
+  # service needs when it loads several: a document without a base label
+  # counts under its default label. Empty: DEMO-FR with the image's
+  # deploy/spif, else the only policy of policy.spifs.
+  governingPolicy: ""
   resources:
     requests: {cpu: 100m, memory: 256Mi}
     limits: {memory: 1Gi}

@@ -55,7 +55,7 @@ export interface ClearanceChoices {
   categories: ClearanceChoice[];
 }
 
-// What the clearances page reports after a save.
+// What the Missions page reports after an import.
 export interface PageNotice {
   saved: string | null;
   error: string | null;
@@ -403,44 +403,104 @@ function renderMarking(marking: Marking | null): string {
   return `<span class="marking">${swatch}${escapeHtml(marking.text)}</span>`;
 }
 
-// One form per entry, of the entries whose person's name or e-mail address
-// holds the text searched, if any: the person and the policy are fixed, the
-// terms and the validity period are edited, among the choices the SPIF
-// offers.
-export function renderClearancesPage(
-  user: UserIdentity,
-  entries: ClearanceEntry[],
-  choices: ReadonlyMap<string, ClearanceChoices>,
-  notice: PageNotice,
-  search: string,
-): string {
-  const rows = entries
-    .map((entry) => {
-      const offered = choices.get(entry.policy) ?? {
-        classifications: [{ name: entry.classification, marking: entry.classification }],
-        categories: entry.categories.map((name) => ({ name, marking: name.replace(':', ': ') })),
-      };
-      const classifications = offered.classifications
-        .map(
-          (choice) =>
-            `<option value="${escapeHtml(choice.name)}"${choice.name === entry.classification ? ' selected' : ''}>${escapeHtml(choice.marking)}</option>`,
-        )
-        .join('');
-      const categories = offered.categories
-        .map(
-          (choice) =>
-            `<label><input type="checkbox" name="category" value="${escapeHtml(choice.name)}"${entry.categories.includes(choice.name) ? ' checked' : ''}> ${escapeHtml(choice.marking)}</label>`,
-        )
-        .join('<br>');
-      const subject = entry.subject === null ? '<em>Waiting for the first sign-in</em>' : escapeHtml(entry.subject);
-      return `<tr>
-  <td>${escapeHtml(entry.name)}<br><small>${escapeHtml(entry.email)}</small></td>
+// A clearance that the policy service derives for a person through the
+// equivalences of SPIFs (ADR 0025), which no administrator changes: it
+// follows the one it derives from.
+export interface DerivedClearanceEntry {
+  issuer: string;
+  subject: string;
+  policy: string;
+  // The policy of the clearance it derives from.
+  derivedFrom: string;
+  classification: string;
+  // Each "<tag set>:<category>".
+  categories: string[];
+  validFrom: string;
+  validUntil: string;
+}
+
+// The directory as the clearances page shows it: its entries, the clearances
+// derived for their people, and the policies the instance loads, under each
+// of which an administrator may grant a person a clearance.
+export interface ClearanceDirectoryView {
+  entries: ClearanceEntry[];
+  derived: DerivedClearanceEntry[];
+  policies: string[];
+}
+
+// What the clearances page reports after a change: the address of the person
+// whose clearance an administrator saved or removed.
+export interface ClearanceNotice {
+  saved: string | null;
+  removed: string | null;
+  error: string | null;
+}
+
+// A person of the directory: the entries they hold or wait to hold, and the
+// clearances derived for them.
+interface PersonClearances {
+  held: [ClearanceEntry, ...ClearanceEntry[]];
+  derived: DerivedClearanceEntry[];
+}
+
+// The people of the directory, in the order of their first entry. A person
+// is known by the issuer and subject of their identity, and while their
+// clearances wait for their first sign-in, by their issuer and address.
+function peopleOf(directory: ClearanceDirectoryView): PersonClearances[] {
+  const keyOf = (issuer: string, subject: string | null, email: string): string => JSON.stringify(subject === null ? [issuer, null, email] : [issuer, subject]);
+  const people = new Map<string, PersonClearances>();
+  for (const entry of directory.entries) {
+    const key = keyOf(entry.issuer, entry.subject, entry.email);
+    const person = people.get(key);
+    if (person === undefined) {
+      people.set(key, { held: [entry], derived: [] });
+    } else {
+      person.held.push(entry);
+    }
+  }
+  for (const derived of directory.derived) {
+    people.get(keyOf(derived.issuer, derived.subject, ''))?.derived.push(derived);
+  }
+  return [...people.values()];
+}
+
+// The cells that name the person of a row.
+function personCells(entry: ClearanceEntry): string {
+  const subject = entry.subject === null ? '<em>Waiting for the first sign-in</em>' : escapeHtml(entry.subject);
+  return `<td>${escapeHtml(entry.name)}<br><small>${escapeHtml(entry.email)}</small></td>
   <td>${subject}<br><small>${escapeHtml(entry.issuer)}</small></td>
-  <td>${escapeHtml(entry.nationality ?? '')}</td>
+  <td>${escapeHtml(entry.nationality ?? '')}</td>`;
+}
+
+// An entry's form, among the choices the SPIF offers, and the form that
+// removes it, for a person who holds others.
+function renderHeldRow(entry: ClearanceEntry, choices: ReadonlyMap<string, ClearanceChoices>, removable: boolean): string {
+  const offered = choices.get(entry.policy) ?? {
+    classifications: [{ name: entry.classification, marking: entry.classification }],
+    categories: entry.categories.map((name) => ({ name, marking: name.replace(':', ': ') })),
+  };
+  const classifications = offered.classifications
+    .map((choice) => `<option value="${escapeHtml(choice.name)}"${choice.name === entry.classification ? ' selected' : ''}>${escapeHtml(choice.marking)}</option>`)
+    .join('');
+  const categories = offered.categories
+    .map(
+      (choice) =>
+        `<label><input type="checkbox" name="category" value="${escapeHtml(choice.name)}"${entry.categories.includes(choice.name) ? ' checked' : ''}> ${escapeHtml(choice.marking)}</label>`,
+    )
+    .join('<br>');
+  const removal = removable
+    ? `
+    <form class="clearance-removal" method="post" action="/admin/clearances/removal" aria-label="Removal of the clearance of ${escapeHtml(entry.email)} under ${escapeHtml(entry.policy)}">
+      <input type="hidden" name="entry" value="${escapeHtml(entry.id)}">
+      <button type="submit">Remove</button>
+    </form>`
+    : '';
+  return `<tr>
+  ${personCells(entry)}
   <td>${escapeHtml(entry.policy)}</td>
   <td>${escapeHtml(CLEARANCE_SOURCE_WORDING[entry.source])}</td>
   <td>
-    <form class="clearance" method="post" action="/admin/clearances" aria-label="Clearance of ${escapeHtml(entry.email)}">
+    <form class="clearance" method="post" action="/admin/clearances" aria-label="Clearance of ${escapeHtml(entry.email)} under ${escapeHtml(entry.policy)}">
       <input type="hidden" name="entry" value="${escapeHtml(entry.id)}">
       <label>Highest classification <select name="classification">${classifications}</select></label>
       <fieldset><legend>Categories</legend>${categories}</fieldset>
@@ -449,21 +509,90 @@ export function renderClearancesPage(
       <label>Valid from <input type="date" name="validFrom" value="${escapeHtml(firstDayOf(entry.validFrom))}"></label>
       <label>Valid through <input type="date" name="validThrough" value="${escapeHtml(lastDayOf(entry.validUntil))}"></label>
       <button type="submit">Save</button>
-    </form>
+    </form>${removal}
   </td>
 </tr>`;
+}
+
+// A derived clearance, as its markings word it, which no form changes.
+function renderDerivedRow(person: ClearanceEntry, derived: DerivedClearanceEntry, choices: ReadonlyMap<string, ClearanceChoices>): string {
+  const offered = choices.get(derived.policy) ?? null;
+  const wording = (list: readonly ClearanceChoice[], name: string): string => escapeHtml(list.find((choice) => choice.name === name)?.marking ?? name);
+  const categories = derived.categories.map((name) => wording(offered?.categories ?? [], name)).join(', ');
+  return `<tr class="derived">
+  ${personCells(person)}
+  <td>${escapeHtml(derived.policy)}</td>
+  <td>Derived from ${escapeHtml(derived.derivedFrom)}</td>
+  <td>
+    <p>${wording(offered?.classifications ?? [], derived.classification)}${categories === '' ? '' : `<br>${categories}`}</p>
+    <p>Valid from ${escapeHtml(firstDayOf(derived.validFrom))} through ${escapeHtml(lastDayOf(derived.validUntil))}</p>
+  </td>
+</tr>`;
+}
+
+// The form that grants a person a clearance under a policy they hold none
+// under, which names them by one of their entries.
+function renderAdditionRow(person: ClearanceEntry, policy: string, offered: ClearanceChoices): string {
+  const classifications = offered.classifications.map((choice) => `<option value="${escapeHtml(choice.name)}">${escapeHtml(choice.marking)}</option>`).join('');
+  const categories = offered.categories
+    .map((choice) => `<label><input type="checkbox" name="category" value="${escapeHtml(choice.name)}"> ${escapeHtml(choice.marking)}</label>`)
+    .join('<br>');
+  return `<tr class="addition">
+  ${personCells(person)}
+  <td>${escapeHtml(policy)}</td>
+  <td></td>
+  <td>
+    <details>
+      <summary>Grant a clearance under ${escapeHtml(policy)}</summary>
+      <form class="clearance" method="post" action="/admin/clearances/new" aria-label="New clearance of ${escapeHtml(person.email)} under ${escapeHtml(policy)}">
+        <input type="hidden" name="entry" value="${escapeHtml(person.id)}">
+        <input type="hidden" name="policy" value="${escapeHtml(policy)}">
+        <label>Highest classification <select name="classification">${classifications}</select></label>
+        <fieldset><legend>Categories</legend>${categories}</fieldset>
+        <label>Valid from <input type="date" name="validFrom" required></label>
+        <label>Valid through <input type="date" name="validThrough" required></label>
+        <button type="submit">Grant</button>
+      </form>
+    </details>
+  </td>
+</tr>`;
+}
+
+// The clearances of the people whose name or e-mail address holds the text
+// searched, if any, grouped by person: one form per entry, where the person
+// and the policy are fixed, and the terms and the validity period are
+// edited, among the choices the SPIF offers; the clearances derived for the
+// person, which no form changes; and one form per policy loaded that the
+// person holds no clearance under.
+export function renderClearancesPage(
+  user: UserIdentity,
+  directory: ClearanceDirectoryView,
+  choices: ReadonlyMap<string, ClearanceChoices>,
+  notice: ClearanceNotice,
+  search: string,
+): string {
+  const groups = peopleOf(directory)
+    .map(({ held, derived }) => {
+      const [first] = held;
+      const additions = directory.policies.flatMap((policy) => {
+        const offered = choices.get(policy);
+        return offered === undefined || held.some((entry) => entry.policy === policy) ? [] : [renderAdditionRow(first, policy, offered)];
+      });
+      const rows = [...held.map((entry) => renderHeldRow(entry, choices, held.length > 1)), ...derived.map((one) => renderDerivedRow(first, one, choices)), ...additions];
+      return `<tbody aria-label="Clearances of ${escapeHtml(first.name)} (${escapeHtml(first.email)})">${rows.join('')}</tbody>`;
     })
     .join('');
   const messages = [
     notice.saved === null ? '' : `<p class="notice" role="status">Clearance of ${escapeHtml(notice.saved)} saved.</p>`,
+    notice.removed === null ? '' : `<p class="notice" role="status">A clearance of ${escapeHtml(notice.removed)} removed.</p>`,
     notice.error === null ? '' : `<p class="notice error" role="alert">${escapeHtml(notice.error)}</p>`,
   ].join('');
   const table =
-    entries.length === 0
+    directory.entries.length === 0
       ? `<p>${search === '' ? 'The directory holds no clearance.' : 'No clearance matches the search.'}</p>`
       : `<table>
     <thead><tr><th>Person</th><th>Identity</th><th>Nationality</th><th>Policy</th><th>Source</th><th>Clearance</th></tr></thead>
-    <tbody>${rows}</tbody>
+    ${groups}
   </table>`;
   return page(
     'Clearances',
@@ -472,6 +601,7 @@ export function renderClearancesPage(
   <h2>Clearances</h2>
   <p>A change applies at once: OpenTDF reads it at the next key request, a change that lets someone read less ends their editing sessions on the documents it no longer lets them open, and their labelling panel forgets within seconds the portions it no longer lets them read. A clearance is valid from the start of its first day to the end of its last day, UTC.</p>
   <p>Each person is known by the issuer of their identity and the subject it names them by. A clearance granted before the person's first sign-in waits under their issuer and e-mail address, and is attached to their subject at that sign-in.</p>
+  <p>The SPIF of a policy may say how it reads the labels of another: a person cleared under the first then holds a clearance derived under the other, which follows the one it derives from, and which no form changes. A clearance a person holds under a policy prevails over any derived for them under it. A person keeps at least one clearance, by which the directory knows them.</p>
   ${messages}
   <form class="clearance-search" role="search" method="get" action="/admin/clearances" aria-label="Search the clearances">
     <label>Name or e-mail address <input type="search" name="search" value="${escapeHtml(search)}"></label>

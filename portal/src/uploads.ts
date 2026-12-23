@@ -4,6 +4,7 @@ import { requireSession } from './auth/routes.ts';
 import type { UserIdentity } from './auth/sessions.ts';
 import type { BindingSignatures, UploadReading } from './binding-signature.ts';
 import { markingOfLabel } from './document-access.ts';
+import { policyOfCode } from './document-labels.ts';
 import { type DocumentFormat, FORMAT_NAMES, nameInFormat, newDocumentId, splitFileName, storeNewDocument } from './documents.ts';
 import { isLowering, type LabelJournal } from './label-journal.ts';
 import { missionOpenTo, type OpenMission } from './mission-spaces.ts';
@@ -167,7 +168,9 @@ async function readSentUpload(request: FastifyRequest, tooLarge: new (...args: n
 }
 
 // Where an upload goes: the space of an open mission, which its policy
-// governs, or outside any mission, under the first policy, as in the panel.
+// governs, or outside any mission, under the policy of the label the file
+// carries, or else the policy that governs outside missions, as in the panel
+// (ADR 0025).
 interface UploadPlace {
   mission: OpenMission | null;
   policy: string;
@@ -196,15 +199,16 @@ async function readUploadedFile(options: UploadOptions, user: UserIdentity, log:
     }
     mission = open.mission;
   }
-  const policy = mission?.policy ?? (await firstPolicyName(options.policyService, log));
-  if (policy === null) {
-    return { ok: false, status: 503, message: 'The policy service cannot tell which policy applies. Try again later.' };
-  }
   // The name only says how to send the file: its main part decides.
   const namedFormat = splitFileName(sent.file.fileName).format ?? 'docx';
   const reading = await options.signatures.readUpload(sent.file.content, namedFormat, sent.missionId);
   if (!reading.ok) {
     return reading;
+  }
+  // The policy service reads no label of a policy it does not load.
+  const policy = mission?.policy ?? policyOfCode(reading.value.label?.code ?? null) ?? (await governingPolicyName(options.policyService, log));
+  if (policy === null) {
+    return { ok: false, status: 503, message: 'The policy service cannot tell which policy applies. Try again later.' };
   }
   // A sealed copy bound a document label to the file inside it: the file
   // must carry that label, whole, which a copy of a stored document does,
@@ -325,14 +329,17 @@ async function decidedLabelOf(
   }
 }
 
-// The first policy the policy service declares, null when it cannot tell.
-async function firstPolicyName(policyService: PolicyService, log: FastifyBaseLogger): Promise<string | null> {
+// The policy that the policy service says governs outside missions, null
+// when it cannot tell.
+async function governingPolicyName(policyService: PolicyService, log: FastifyBaseLogger): Promise<string | null> {
   try {
     const policies = await policyService.json('/policies', { timeoutMs: POLICY_TIMEOUT_MS });
-    const first: unknown = Array.isArray(policies) ? policies[0] : null;
-    const name: unknown = typeof first === 'object' && first !== null && 'name' in first ? first.name : null;
+    const governing: unknown = Array.isArray(policies)
+      ? policies.find((policy: unknown) => typeof policy === 'object' && policy !== null && 'governing' in policy && policy.governing === true)
+      : null;
+    const name: unknown = typeof governing === 'object' && governing !== null && 'name' in governing ? governing.name : null;
     if (typeof name !== 'string') {
-      throw new Error('The policy service declares no policy');
+      throw new Error('The policy service declares no policy that governs outside missions');
     }
     return name;
   } catch (error: unknown) {

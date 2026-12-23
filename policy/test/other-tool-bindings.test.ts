@@ -133,6 +133,7 @@ describe('a binding that another tool signed', () => {
     otherTool = await issued(demo, '7402', { namedCurve: 'P-384' });
     server = await policyServer({
       spifDirectory: DEMO_SPIFS,
+      governingPolicy: 'DEMO-FR',
       bindingSignature: {
         secret: SECRET,
         signer: bindingSigner(labelAuthority),

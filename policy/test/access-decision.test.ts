@@ -30,7 +30,7 @@ async function granted(server: FastifyInstance, policy: string, clearance: Clear
 describe('access decisions under the demo policy', () => {
   let server: FastifyInstance;
   before(async () => {
-    server = await policyServer({ spifDirectory: DEMO_SPIFS });
+    server = await policyServer({ spifDirectory: DEMO_SPIFS, governingPolicy: 'DEMO-FR' });
   });
   after(async () => {
     await server.close();

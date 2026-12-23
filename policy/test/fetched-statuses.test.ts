@@ -297,6 +297,7 @@ describe('the certificate status that the sources a certificate names give', () 
   ): Promise<FastifyInstance> {
     const server = await policyServer({
       spifDirectory: DEMO_SPIFS,
+      governingPolicy: 'DEMO-FR',
       bindingSignature: {
         secret: SECRET,
         signer: bindingSigner(signer),

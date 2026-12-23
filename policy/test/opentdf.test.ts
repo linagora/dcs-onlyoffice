@@ -59,7 +59,7 @@ async function attributesOf(server: FastifyInstance, policy: string, code: strin
 describe('OpenTDF state of the demo policy', () => {
   let server: FastifyInstance;
   before(async () => {
-    server = await policyServer({ spifDirectory: DEMO_SPIFS });
+    server = await policyServer({ spifDirectory: DEMO_SPIFS, governingPolicy: 'DEMO-FR' });
   });
   after(async () => {
     await server.close();
@@ -189,7 +189,10 @@ describe('policies OpenTDF cannot hold', () => {
       `securityPolicyId name="DEMO-FR-2" id="${otherOid}"`,
     );
     const otherSettings = { ...DEMO_SETTINGS, policy: { name: 'DEMO-FR-2', oid: otherOid } };
-    const server = await policyServer({ spifDirectory: await spifFolder({ spif: DEMO_SPIF, settings: DEMO_SETTINGS }, { spif: other, settings: otherSettings }) });
+    const server = await policyServer({
+      spifDirectory: await spifFolder({ spif: DEMO_SPIF, settings: DEMO_SETTINGS }, { spif: other, settings: otherSettings }),
+      governingPolicy: 'DEMO-FR',
+    });
     try {
       const first = await server.inject({ headers: asClient, method: 'GET', url: '/policies/DEMO-FR/opentdf' });
       const second = await server.inject({ headers: asClient, method: 'GET', url: '/policies/DEMO-FR-2/opentdf' });

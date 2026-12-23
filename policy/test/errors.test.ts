@@ -39,9 +39,10 @@ describe('errors that the policy service does not handle', () => {
     },
   };
   before(async () => {
-    failing = await policyServer({ spifDirectory: DEMO_SPIFS, clearanceDirectory: { store: new FailingClearanceStore(), seedFolder: null, issuer: DEMO_ISSUER }, logger });
+    failing = await policyServer({ spifDirectory: DEMO_SPIFS, governingPolicy: 'DEMO-FR', clearanceDirectory: { store: new FailingClearanceStore(), seedFolder: null, issuer: DEMO_ISSUER }, logger });
     unavailable = await policyServer({
       spifDirectory: DEMO_SPIFS,
+      governingPolicy: 'DEMO-FR',
       clearanceDirectory: { store: new UnavailableClearanceStore(), seedFolder: null, issuer: DEMO_ISSUER },
       logger,
     });

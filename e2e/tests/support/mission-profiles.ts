@@ -63,7 +63,8 @@ export async function signedMissionProfile(version: number, validity: Validity =
       participantRoot(directory, id, name);
     }
     const spif = await readFile(DEMO_FR_SPIF);
-    await writeFile(path.join(directory, 'settings.json'), JSON.stringify(settings(version, validity, createHash('sha256').update(spif).digest('hex'))));
+    const demoFr = { version: spifVersionOf(spif), sha256: createHash('sha256').update(spif).digest('hex') };
+    await writeFile(path.join(directory, 'settings.json'), JSON.stringify(settings(version, validity, demoFr)));
     run(directory, process.execPath, [PROFILE_TOOL, 'assemble', 'settings.json', '--spif', DEMO_FR_SPIF, '--out', 'profile.xml']);
 
     await signerCertifiedBy(directory, 'mission', 'MISSION_AUTHORITY', 'Fictional mission authority');
@@ -109,7 +110,18 @@ function participantRoot(directory: string, id: string, name: string): void {
   ]);
 }
 
-function settings(version: number, validity: Validity, demoFrDigest: string): unknown {
+// The version of the SPIF, as its root element gives it: the profile
+// designates DEMO-FR by its version and digest, whichever version the stack
+// loads.
+function spifVersionOf(spif: Buffer): string {
+  const version = /<spif:SPIF\b[^>]*\sversion="([^"]+)"/.exec(spif.toString('utf8'))?.[1];
+  if (version === undefined) {
+    throw new Error(`${DEMO_FR_SPIF} gives no version`);
+  }
+  return version;
+}
+
+function settings(version: number, validity: Validity, demoFr: { version: string; sha256: string }): unknown {
   return {
     mission: {
       id: NORTHWIND_MISSION,
@@ -120,7 +132,7 @@ function settings(version: number, validity: Validity, demoFrDigest: string): un
       context: MISSION_CONTEXT,
       release: MISSION_RELEASE,
     },
-    policies: [{ oid: '2.25.166231019600111174217682845337071458325', version: '3', sha256: demoFrDigest, governing: true }],
+    policies: [{ oid: '2.25.166231019600111174217682845337071458325', ...demoFr, governing: true }],
     issuers: [{ issuer: 'https://idp.fictional.test', claims: { name: 'name', email: 'email', username: 'preferred_username', groups: 'groups' } }],
     securityOfficers: [{ issuer: 'https://idp.fictional.test', subject: 'officer-0001' }],
     participants: PARTICIPANTS.map(({ id, name, kasKey }) => ({

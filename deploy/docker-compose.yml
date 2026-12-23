@@ -145,6 +145,9 @@ services:
     image: dcs/policy:dev
     environment:
       SPIF_DIR: /spif
+      # The demo policy governs outside missions; the alliance's, which it
+      # says how to read, is loaded beside it (ADR 0025).
+      GOVERNING_POLICY: ${GOVERNING_POLICY:-DEMO-FR}
       MARKING_LANGUAGE: ${MARKING_LANGUAGE:-fr}
       ROLLUP_RULE: ${ROLLUP_RULE:-clear-parts}
       PORTION_LOCK_LEASE_SECONDS: ${PORTION_LOCK_LEASE_SECONDS:-300}

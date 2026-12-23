@@ -108,12 +108,13 @@ describe('the signature of the document label binding', () => {
   it('does not start with a client secret that is the secret of signing', async () => {
     const bindingSignature = { secret: SECRET, signer: await keySigner('signer'), boundLabelSigner: await keySigner('bound-label-signer') };
 
-    await assert.rejects(buildPolicyServer({ clientSecret: SECRET, spifDirectory: DEMO_SPIFS, bindingSignature }), /must differ from the secrets of signing and of the clearance directory's administration/);
+    await assert.rejects(buildPolicyServer({ clientSecret: SECRET, spifDirectory: DEMO_SPIFS, governingPolicy: 'DEMO-FR', bindingSignature }), /must differ from the secrets of signing and of the clearance directory's administration/);
   });
 
   async function signingServer(name: string, signingTime: Date = NOW): Promise<FastifyInstance> {
     return policyServer({
       spifDirectory: DEMO_SPIFS,
+      governingPolicy: 'DEMO-FR',
       bindingSignature: { secret: SECRET, signer: await keySigner(name), boundLabelSigner: await keySigner('bound-label-signer') },
       now: () => signingTime,
     });

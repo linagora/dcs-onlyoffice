@@ -58,8 +58,8 @@ export function Panel({ pluginReady }: PanelProps): JSX.Element {
   const viewMode = useLoadable<boolean>(async () => (await pluginReady).isViewMode === true, [pluginReady]);
   // Until the editor says otherwise, nothing that writes is offered.
   const readOnly = viewMode.status !== 'loaded' || viewMode.value;
-  // The policy that governs the mission of the document's space, or else the
-  // first policy.
+  // The policy that governs the mission of the document's space, or else that
+  // of its base label, or else the one that governs outside missions.
   const declaredPolicy = useLoadable<DeclaredPolicy>(async () => fetchPolicy(policyOf(await pluginReady)), [pluginReady]);
   const envelopes = useLoadable<EnvelopeClient>(async () => envelopeClientFor(await pluginReady), [pluginReady]);
   const reader = useMemo(

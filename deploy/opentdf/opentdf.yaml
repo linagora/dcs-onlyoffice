@@ -53,15 +53,21 @@ services:
               operator: exists
         # Always one row: a person without a clearance valid now, or whose
         # clearance still waits for their first sign-in at the portal, gets
-        # empty lists, hence no access. Lists are joined with commas, since
-        # the driver's array format is not portable: the policy service's
-        # directory module describes the format and refuses names that would
-        # break it. Issuers and subjects are compared exactly, as OpenID
-        # Connect compares them.
+        # empty lists, hence no access. The clearances derived for a person
+        # count beside those they hold: the policy service derives none under
+        # a policy they hold one under (ADR 0025). Lists are joined with
+        # commas, since the driver's array format is not portable: the policy
+        # service's directory module describes the format and refuses names
+        # that would break it. Issuers and subjects are compared exactly, as
+        # OpenID Connect compares them.
         query: |
           WITH valid AS (
             SELECT policy, classification, categories
             FROM directory.clearances
+            WHERE issuer = $1 AND subject = $2 AND now() >= valid_from AND now() < valid_until
+            UNION ALL
+            SELECT policy, classification, categories
+            FROM directory.derived_clearances
             WHERE issuer = $1 AND subject = $2 AND now() >= valid_from AND now() < valid_until
           )
           SELECT

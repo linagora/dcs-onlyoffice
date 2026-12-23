@@ -77,6 +77,7 @@ describe('the sensitivity label of a stored document', () => {
   async function signingServer(labelMappingFile: string | null, clock: () => Date = () => NOW): Promise<FastifyInstance> {
     return policyServer({
       spifDirectory: DEMO_SPIFS,
+      governingPolicy: 'DEMO-FR',
       ...(labelMappingFile === null ? {} : { labelMappingFile }),
       bindingSignature: {
         secret: SECRET,

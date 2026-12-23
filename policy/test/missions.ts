@@ -60,10 +60,13 @@ export interface ProfileTerms {
   label?: { classification: string; categories: { tagSet: string; values: string[] }[] };
 }
 
-// A person's clearance under DEMO-NATION, RESTRICTED with these categories.
+// A person's clearance, under DEMO-NATION at RESTRICTED unless it says
+// otherwise.
 export interface MissionClearance {
   person: Person;
   categories: string[];
+  policy?: string;
+  classification?: string;
 }
 
 export interface MissionFixtures {
@@ -113,12 +116,12 @@ export async function missionFixtures(clearances: readonly MissionClearance[]): 
   const nationalBytes = await readFile(NATIONAL_SPIF);
   const allianceBytes = await readFile(ALLIANCE_SPIF);
   const seeds = await temporaryFolder('dcs-mission-seeds-');
-  const seeded = clearances.map(({ person, categories }) => ({
+  const seeded = clearances.map(({ person, categories, policy = 'DEMO-NATION', classification = 'RESTRICTED' }) => ({
     email: person.email,
     name: person.name,
     subject: person.id,
-    policy: 'DEMO-NATION',
-    classification: 'RESTRICTED',
+    policy,
+    classification,
     categories,
     validFrom: '2026-01-01T00:00:00Z',
     validUntil: '2036-01-01T00:00:00Z',
@@ -153,6 +156,8 @@ export async function missionFixtures(clearances: readonly MissionClearance[]): 
           ...missionProfiles,
         },
         now: (): Date => NOW,
+        // The national policy governs outside missions.
+        governingPolicy: 'DEMO-NATION',
         ...options,
       });
       servers.push(server);

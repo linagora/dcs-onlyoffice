@@ -170,6 +170,30 @@ To load a new version of a policy that mission profiles designate:
 
 A label that a new version of a policy no longer allows, such as one that holds fewer values of a tag set than a new `minSelection`, has no transition, whether mission profiles designate the policy or not. The policy service refuses to sign a save of a document that holds one, as for any label that its policy does not allow. Nor does it start the steps of a new label from it.
 
+### Several policies
+
+`deploy/spif` holds two policies: the demo policy, DEMO-FR, and DEMO-ALLIANCE, a fictional alliance policy. A policy service that loads several needs `GOVERNING_POLICY`, which names the one that governs outside missions ([ADR 0025](adr/0025-clearances-are-derived-through-the-equivalences-of-spifs.md)): a document without a base label counts under its default label, and an upload outside missions of a file that carries no label is given one of its labels. Without it, the policy service stops at its start, naming the policies it loads; when it names a policy the service does not load, the service stops too; with one policy, that policy governs. Compose sets `DEMO-FR`. The Helm chart takes `policy.governingPolicy`, which is `DEMO-FR` with the image's SPIFs, and empty with `policy.spifs`. A mission's space keeps the policy its profile makes governing.
+
+Outside missions, a file that carries a label of another policy loaded is uploaded under it when the uploader's clearance under that policy, held or derived, allows it: its document keeps the label, and the panel offers that policy's labels.
+
+A SPIF says how its people read the labels of another policy with equivalences (ADatP-4774.1, section 3.6): one of its classifications or categories corresponds to a classification or a category of the other policy, which `equivalentPolicies` declares, when a label is issued (`encrypt`), when one is read (`decrypt`), or both. A person who holds a clearance under the first policy then holds a clearance derived under the other, through the equivalences applied when a label is read:
+
+- its classification is the highest of the other policy that reads as the held classification or a lower one, among those whose equivalence's required categories the derived categories meet;
+- its categories are those of the other policy that read as categories the clearance holds: all of them for a restrictive one, one of them for a permissive one;
+- it keeps the validity period of the clearance it derives from, and clearances derived from several count together;
+- a clearance the person holds under the other policy prevails over it, even once ended;
+- it never holds a mission's context value, a value of the tag set of the national context other than the national context itself (`nationalContext`): a mission, its space and its documents open to the clearances held under the mission's governing policy alone. A profile that names its context value in another tag set, or a governing policy that names no national context, leaves that value to the equivalences of SPIFs.
+
+The policy service derives the clearances at its start and at each change of a clearance held. OpenTDF reads them beside the clearances held. The portal's clearance page shows them, read-only, with the policy each derives from, and the journal records each change of them, with its cause: a change of a clearance held, or of the policies loaded. These equivalences toward a policy loaded stop the policy service at its start, and the message names the SPIF:
+
+- one under a policy that the SPIF's `equivalentPolicies` does not declare, or whose name designates a policy loaded that its OID does not, or the other way round;
+- one to a classification, a tag set or a category that the other policy lacks, or that requires one it lacks;
+- one to a category of another type than its tag set's, or that reads, when a label is read, a category of another type;
+- equivalences applied when a label is read that read a classification of the other policy above one of its higher classifications;
+- equivalences applied when a label is issued that give a classification a classification of the other policy above the one they give a higher classification.
+
+Equivalences toward a policy that is not loaded wait for it.
+
 ## The portal's key
 
 The portal authenticates at the provider's token endpoint with an assertion that its own key signs, `private_key_jwt` ([RFC 7523](https://www.rfc-editor.org/rfc/rfc7523)), rather than with a secret it would share with the provider. The key, an EC P-256 key, lives in a PKCS#11 token of the portal's own, never in the label authority's, beside its certificate, and never leaves it. In the stack, the token is SoftHSM's, kept in the `dcs_portal-token` volume, and the `portal-token` job readies it whenever the stack starts, before the portal, as the `label-authority-token` job readies the label authority's: it initialises the token with `PORTAL_PKCS11_SO_PIN` and `PORTAL_PKCS11_PIN`, which the script generates, generates the key under `CLIENT_ASSERTION_KEY_LABEL`, `portal-client` by default, and has the demo authority certify it, unless `CLIENT_ASSERTION_CERTIFICATE` gives the certificate that your own authority issued for it, as for the label authority's keys. `PORTAL_PKCS11_MODULE` and `PORTAL_PKCS11_TOKEN_LABEL` name another token. The portal does not start when it cannot open its token, or when the token holds no key and certificate under that label. Never change the PINs once the token exists, and back up the volume: a lost volume loses the key, and the job generates another, which the provider must then learn.
@@ -286,9 +310,9 @@ People sign in with the provider's accounts, which carry no clearance: their cle
 - `nationality`, a three-letter country code, may be left out.
 - The clearance is valid from `validFrom` until just before `validUntil`, two ISO 8601 dates.
 
-Someone without a valid clearance opens no document: a document without a base label counts as the default label, which still needs one.
+Someone without a valid clearance opens no document: a document without a base label counts as the default label of the policy that governs outside missions, which still needs one under that policy, held or derived ([several policies](#several-policies)).
 
-The policy service loads these files when it starts, so run `docker compose restart policy` after changing one. It adds the entries the directory does not hold yet and keeps the others as they are: change an existing entry on the portal's clearance page, which the members of the administrators' group, `ADMINISTRATORS_GROUP`, reach. An invalid entry keeps the policy service from starting, and its log names the file and the entry.
+The policy service loads these files when it starts, so run `docker compose restart policy` after changing one. It adds the entries the directory does not hold yet, but those that an administrator removed, and keeps the others as they are. The portal's clearance page, which the members of the administrators' group, `ADMINISTRATORS_GROUP`, reach, changes an existing entry, grants a person a clearance under another policy, and removes one of a person's clearances, but the last, by which the directory knows them. An invalid entry keeps the policy service from starting, and its log names the file and the entry.
 
 ## Reverse proxy
 
