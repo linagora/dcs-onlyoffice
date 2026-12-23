@@ -52,7 +52,7 @@ const CRITICAL_EXTENSIONS: Readonly<Record<CriticalExtension, () => x509.Extensi
     ),
   // A type under the arc of UUIDs (ITU-T X.667), whose value is a DER NULL.
   privateType: () => new x509.Extension('2.25.329800735698586629295641978511506172918', true, new Uint8Array([0x05, 0x00])),
-  // anyPolicy (RFC 5280, section [REDACTED-IP-ac5de0ba]).
+  // anyPolicy (RFC 5280, section 4.2.1.4).
   certificatePolicies: () => new x509.CertificatePolicyExtension(['2.5.29.32.0'], true),
 };
 
