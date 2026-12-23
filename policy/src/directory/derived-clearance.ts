@@ -1,7 +1,7 @@
 import { type CategoryRequirement, type PolicyCategory, type Reception, receptionsOf } from '../spif/equivalences.ts';
 import { classificationNamed, sameName } from '../spif/lookup.ts';
 import type { SecurityPolicy } from '../spif/model.ts';
-import { type Clearance, type ClearanceTerms, categoryText, type HeldCategory, heldCategoryOf } from './clearance.ts';
+import { type Clearance, type ClearanceTerms, categoryText, type HeldCategory, heldCategoryOf, type SubjectIdentifier } from './clearance.ts';
 import { fieldOf } from './record.ts';
 
 // A clearance a person holds, as a derivation reads it: under which policy,
@@ -44,6 +44,14 @@ export function derivedView(derived: DerivedClearance): DerivedClearanceView {
     validFrom: derived.validFrom.toISOString(),
     validUntil: derived.validUntil.toISOString(),
   };
+}
+
+// A clearance derived for a person, whom the directory knows by the issuer
+// and subject of their identity.
+export interface DerivedEntry extends DerivedClearance, SubjectIdentifier {}
+
+export function derivedEntryView({ issuer, subject, ...derived }: DerivedEntry): SubjectIdentifier & DerivedClearanceView {
+  return { issuer, subject, ...derivedView(derived) };
 }
 
 // A derived clearance as a view gives it back; one the view does not give
@@ -97,6 +105,10 @@ export interface DerivedChange {
   cause: DerivedChangeCause;
   before: DerivedClearance[];
   after: DerivedClearance[];
+}
+
+export function derivedChangeView(change: DerivedChange): Omit<DerivedChange, 'before' | 'after'> & { before: DerivedClearanceView[]; after: DerivedClearanceView[] } {
+  return { ...change, before: change.before.map(derivedView), after: change.after.map(derivedView) };
 }
 
 // The policies under which a person's derived clearances differ, with those

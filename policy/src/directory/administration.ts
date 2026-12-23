@@ -12,6 +12,7 @@ import {
   normalizedEmail,
   type SubjectIdentifier,
 } from './clearance.ts';
+import { derivedChangeView, derivedEntryView } from './derived-clearance.ts';
 import { fieldOf } from './record.ts';
 import type { ClearanceStore } from './store.ts';
 
@@ -31,6 +32,15 @@ interface TermsUpdate extends ClearanceTermsRequest {
   validFrom: Date;
   validUntil: Date;
 }
+
+// A clearance an administrator grants the person of an entry.
+interface Addition extends TermsUpdate {
+  entry: string;
+  policy: string;
+}
+
+// How many changes of derived clearances the portal reads at once.
+const DERIVED_CHANGES_PAGE = 100;
 
 // A sign-in at the portal, as its ID token gave it: whether the provider
 // verified the e-mail address is null when the token does not say.
@@ -56,14 +66,77 @@ export function registerDirectoryAdministration(app: FastifyInstance, administra
         return undefined;
       });
 
+      // The entries, with the clearances derived for their people, which no
+      // administrator changes: they follow those the people hold.
       directory.get<{ Querystring: { search?: string } }>('/clearances', async (request) => {
-        const search = request.query.search?.trim() ?? '';
-        const views = (await requireAdministration(administration).store.list(search === '' ? null : search)).map(clearanceView);
+        const { store } = requireAdministration(administration);
+        const trimmed = request.query.search?.trim() ?? '';
+        const search = trimmed === '' ? null : trimmed;
+        const views = (await store.list(search)).map(clearanceView);
         return {
           clearances: views.sort(
             (left, right) => left.email.localeCompare(right.email) || left.policy.localeCompare(right.policy) || left.issuer.localeCompare(right.issuer),
           ),
+          derived: (await store.listDerived(search)).map(derivedEntryView),
         };
+      });
+
+      // Grants a person the directory knows, by the identifier of one of
+      // their entries, a clearance under another policy, which the SPIF
+      // checks as it checks the seed, and answers with the entry added, which
+      // the portal journals.
+      directory.post('/clearances', async (request, reply) => {
+        const { store } = requireAdministration(administration);
+        const addition = readAddition(request.body);
+        if (addition === null) {
+          return reply.code(400).send({ error: 'Expected { entry, policy, classification, categories: ["<tag set>:<category>"], validFrom, validUntil }' });
+        }
+        const { entry: id, policy, ...terms } = addition;
+        const known = await store.entry(id);
+        if (known === null) {
+          return reply.code(404).send({ error: `The directory holds no entry ${id}` });
+        }
+        const check = checkClearance({ ...clearanceHolder(known), policy, ...terms, source: 'administrator' }, policies);
+        if (!check.ok) {
+          return reply.code(422).send({ error: check.error });
+        }
+        const added = await store.add(check.clearance);
+        if (added === null) {
+          return reply.code(409).send({ error: `${known.email} already holds a clearance under ${check.clearance.policy}` });
+        }
+        request.log.info({ by: callerEmail(request), added: clearanceView(added) }, 'Clearance added');
+        return reply.code(201).send({ added: clearanceView(added) });
+      });
+
+      // Removes an entry, by its identifier, and answers with it, which the
+      // portal journals; the seed does not add it again. A person's last
+      // entry stays: the directory knows them by their entries.
+      directory.delete<{ Params: EntryParams }>('/clearances/:id', async (request, reply) => {
+        const removal = await requireAdministration(administration).store.remove(request.params.id);
+        if ('removed' in removal) {
+          request.log.info({ by: callerEmail(request), removed: clearanceView(removal.removed) }, 'Clearance removed');
+          return { removed: clearanceView(removal.removed) };
+        }
+        if (removal.refused === 'missing') {
+          return reply.code(404).send({ error: `The directory holds no entry ${request.params.id}` });
+        }
+        return reply.code(409).send({ error: `${removal.entry.email} holds no other clearance, by which the directory knows them` });
+      });
+
+      // The changes of derived clearances that the portal has not journaled
+      // yet, oldest first; it says which it has journaled, which the
+      // directory then forgets.
+      directory.get('/derived-changes', async () => ({
+        changes: (await requireAdministration(administration).store.derivedChanges(DERIVED_CHANGES_PAGE)).map(derivedChangeView),
+      }));
+
+      directory.delete<{ Querystring: { ids?: string } }>('/derived-changes', async (request, reply) => {
+        const ids = (request.query.ids ?? '').split(',').filter((id) => id !== '');
+        if (ids.length === 0) {
+          return reply.code(400).send({ error: 'Expected ?ids=<the changes journaled, separated by commas>' });
+        }
+        await requireAdministration(administration).store.forgetDerivedChanges(ids);
+        return reply.code(204).send();
       });
 
       // Changes the terms and the validity period of an entry, by its
@@ -148,6 +221,16 @@ function readSignIn(body: unknown): SignIn | null {
     return null;
   }
   return { person: { issuer, subject }, email: normalizedEmail(email), emailVerified };
+}
+
+function readAddition(body: unknown): Addition | null {
+  const entry = fieldOf(body, 'entry');
+  const policy = fieldOf(body, 'policy');
+  const terms = readTermsUpdate(body);
+  if (typeof entry !== 'string' || entry === '' || typeof policy !== 'string' || policy === '' || terms === null) {
+    return null;
+  }
+  return { entry, policy, ...terms };
 }
 
 function readTermsUpdate(body: unknown): TermsUpdate | null {

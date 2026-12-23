@@ -102,7 +102,10 @@ describe("the clearance directory's PostgreSQL store", () => {
   });
   // Each test starts from a database without the directory's tables.
   beforeEach(async () => {
-    await database.query(database.directory, 'DROP TABLE IF EXISTS directory.clearances, directory.derived_clearances, directory.derived_changes');
+    await database.query(
+      database.directory,
+      'DROP TABLE IF EXISTS directory.clearances, directory.derived_clearances, directory.derived_changes, directory.removed_clearances',
+    );
     store = new PostgresClearanceStore(database.directory);
   });
   afterEach(async () => {
@@ -284,6 +287,46 @@ describe("the clearance directory's PostgreSQL store", () => {
       assert.deepEqual(
         (await store.derivedChanges(10)).map(({ id }) => id),
         [changes[0]?.id],
+      );
+    });
+
+    it('removes an entry but the last of its person, derives their clearances anew, and keeps the seed from adding it again', async () => {
+      const alice = { issuer: ISSUER, subject: 'alice' };
+      const underLeague = homeland({ policy: 'LEAGUE', classification: 'LEAGUE UNCLASSIFIED', categories: [] });
+      await store.prepare(ISSUER, derive);
+      await store.addMissing([homeland(), underLeague]);
+      const [league, nation] = [await store.clearanceOf(alice, 'LEAGUE'), await store.clearanceOf(alice, 'HOMELAND')];
+      assert.ok(league !== null && nation !== null);
+      assert.deepEqual(await store.derivedOf(alice, 'LEAGUE'), []);
+
+      assert.deepEqual(await store.remove(league.id), { removed: league });
+      assert.deepEqual(await store.derivedOf(alice, 'LEAGUE'), [derivedUnderLeague]);
+      assert.deepEqual(await store.remove(nation.id), { refused: 'last', entry: nation });
+      assert.deepEqual(await store.remove('00000000-0000-4000-8000-000000000000'), { refused: 'missing' });
+      assert.equal(await store.addMissing([underLeague, { ...underLeague, subject: null }]), 0);
+    });
+
+    it('adds the clearance an administrator grants a person unless they hold one under its policy, and derives their clearances anew', async () => {
+      const alice = { issuer: ISSUER, subject: 'alice' };
+      const underLeague = homeland({ policy: 'LEAGUE', classification: 'LEAGUE UNCLASSIFIED', categories: [], source: 'administrator' });
+      await store.prepare(ISSUER, derive);
+      await store.addMissing([homeland()]);
+
+      const added = await store.add(underLeague);
+
+      assert.deepEqual(added, { ...underLeague, id: added?.id });
+      assert.equal(await store.add(underLeague), null);
+      assert.deepEqual(await store.derivedOf(alice, 'LEAGUE'), []);
+    });
+
+    it('lists the clearances derived for the people whose name or address holds the text searched', async () => {
+      await store.prepare(ISSUER, derive);
+      await store.addMissing([homeland(), homeland({ email: BOB.email, name: BOB.name, subject: 'bob' }), homeland({ email: 'pending@dcs.test', subject: null })]);
+
+      assert.deepEqual(await store.listDerived('WALKER'), [{ issuer: ISSUER, subject: 'bob', ...derivedUnderLeague }]);
+      assert.deepEqual(
+        (await store.listDerived(null)).map(({ subject }) => subject),
+        ['alice', 'bob'],
       );
     });
 

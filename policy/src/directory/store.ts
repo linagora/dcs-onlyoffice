@@ -14,6 +14,7 @@ import {
   type DerivedChange,
   type DerivedChangeCause,
   type DerivedClearance,
+  type DerivedEntry,
   derivedChangesBetween,
   derivedOfView,
   derivedView,
@@ -36,8 +37,15 @@ export interface ClearanceStore {
   // under a policy by issuer and subject, or by issuer and e-mail address
   // while it waits; an entry that names no subject belongs to whoever has the
   // address. An entry that exists, possibly changed since by an
-  // administrator, stays as it is.
+  // administrator, stays as it is, and one an administrator removed is not
+  // added again.
   addMissing(clearances: Clearance[]): Promise<number>;
+  // Adds a clearance that an administrator grants, unless its person holds
+  // one under its policy already: null then.
+  add(clearance: Clearance): Promise<DirectoryEntry | null>;
+  // Removes an entry, by its identifier, unless it is the last of its
+  // person, by which the directory knows them.
+  remove(id: string): Promise<Removal>;
   // The entry of one person, by the issuer and subject of their identity,
   // under one policy, whatever its validity period.
   clearanceOf(person: SubjectIdentifier, policy: string): Promise<DirectoryEntry | null>;
@@ -55,6 +63,9 @@ export interface ClearanceStore {
   // Every entry, or those whose person's name or e-mail address holds the
   // text searched, whatever its case.
   list(search: string | null): Promise<DirectoryEntry[]>;
+  // The clearances derived for the people of the entries that `list` gives
+  // for the same search.
+  listDerived(search: string | null): Promise<DerivedEntry[]>;
   // Replaces the terms, the validity period and the source of an entry, by
   // its identifier; false when the directory no longer holds it.
   update(entry: DirectoryEntry): Promise<boolean>;
@@ -74,6 +85,9 @@ export interface Attachment {
   attached: DirectoryEntry[];
   alreadyHeld: DirectoryEntry[];
 }
+
+// The entry a removal removed, or why it removed none.
+export type Removal = { removed: DirectoryEntry } | { refused: 'missing' } | { refused: 'last'; entry: DirectoryEntry };
 
 export interface DatabaseSettings {
   host: string;
@@ -166,6 +180,16 @@ CREATE TABLE IF NOT EXISTS directory.derived_changes (
   after jsonb NOT NULL
 )`;
 
+// The entries administrators removed, which the seed does not add again.
+const CREATE_REMOVED = `
+CREATE TABLE IF NOT EXISTS directory.removed_clearances (
+  issuer text NOT NULL,
+  subject text,
+  email text NOT NULL,
+  policy text NOT NULL,
+  removed_at timestamptz NOT NULL DEFAULT now()
+)`;
+
 // OpenTDF only reads the columns an access decision needs, never a person's
 // e-mail address, name or nationality, nor where a derived clearance comes
 // from. Granting on every start also repairs a changed grant: revoking the
@@ -211,15 +235,38 @@ WHERE id = $1`;
 
 // A seed entry's person holds an entry under its policy when one has their
 // issuer and subject, or waits under their issuer and address; an entry that
-// names no subject belongs to whoever has the address, attached or not.
-const INSERT_MISSING = `
+// names no subject belongs to whoever has the address, attached or not. The
+// removal of an entry names its person the same way.
+const SAME_PERSON = (table: string): string => `
+  ${table}.issuer = $1 AND ${table}.policy = $4
+  AND (${table}.subject = $2 OR (${table}.email = $3 AND ($2 IS NULL OR ${table}.subject IS NULL)))`;
+
+const INSERT_ENTRY = `
 INSERT INTO directory.clearances (issuer, subject, email, policy, name, nationality, classification, categories, valid_from, valid_until, source)
 SELECT $1::text, $2::text, $3::text, $4::text, $5::text, $6::text, $7::text, $8::text[], $9::timestamptz, $10::timestamptz, $11::text
-WHERE NOT EXISTS (
-  SELECT FROM directory.clearances AS held
-  WHERE held.issuer = $1 AND held.policy = $4
-    AND (held.subject = $2 OR (held.email = $3 AND ($2 IS NULL OR held.subject IS NULL))))
+WHERE NOT EXISTS (SELECT FROM directory.clearances AS held WHERE ${SAME_PERSON('held')})`;
+
+const INSERT_MISSING = `
+${INSERT_ENTRY}
+  AND NOT EXISTS (SELECT FROM directory.removed_clearances AS removed WHERE ${SAME_PERSON('removed')})
 ON CONFLICT DO NOTHING`;
+
+const INSERT_ADDED = `
+${INSERT_ENTRY}
+ON CONFLICT DO NOTHING
+RETURNING ${COLUMNS}`;
+
+const SELECT_FOR_REMOVAL = `SELECT ${COLUMNS} FROM directory.clearances WHERE id = $1 FOR UPDATE`;
+
+// The other entries of the person of an entry: under their issuer and
+// subject once attached, under their issuer and address while it waits.
+const COUNT_OTHERS = `
+SELECT count(*) AS others FROM directory.clearances
+WHERE issuer = $1 AND id <> $4 AND ((subject = $2) OR ($2 IS NULL AND subject IS NULL AND email = $3))`;
+
+const DELETE_ENTRY = 'DELETE FROM directory.clearances WHERE id = $1';
+
+const INSERT_REMOVED = 'INSERT INTO directory.removed_clearances (issuer, subject, email, policy) VALUES ($1, $2, $3, $4)';
 
 // The identifiers the store gives, which PostgreSQL writes in lower case; it
 // refuses to compare a uuid with anything else.
@@ -246,7 +293,20 @@ VALUES ($1, $2, $3, $4, $5, $6, $7, $8)`;
 // Everyone the directory holds entries attached to, or derived clearances of.
 const SELECT_PEOPLE = `
 SELECT issuer, subject FROM directory.clearances WHERE subject IS NOT NULL
-UNION SELECT issuer, subject FROM directory.derived_clearances`;
+UNION SELECT issuer, subject FROM directory.derived_clearances
+ORDER BY issuer, subject`;
+
+// The derived clearances of the people whose entries SELECT_LIST gives.
+const SELECT_LIST_DERIVED = `
+SELECT derived.issuer, derived.subject, ${DERIVED_COLUMNS.split(', ')
+  .map((column) => `derived.${column}`)
+  .join(', ')}
+FROM directory.derived_clearances AS derived
+WHERE EXISTS (
+  SELECT FROM directory.clearances AS held
+  WHERE held.issuer = derived.issuer AND held.subject = derived.subject
+    AND ($1::text IS NULL OR held.name ILIKE $1 OR held.email ILIKE $1))
+ORDER BY derived.issuer, derived.subject, derived.policy, derived.derived_from`;
 
 const SELECT_CHANGES = `
 SELECT id, issuer, subject, email, name, policy, cause, before, after
@@ -283,6 +343,7 @@ export class PostgresClearanceStore implements ClearanceStore {
       await client.query(INDEX_PENDING);
       await client.query(CREATE_DERIVED);
       await client.query(CREATE_DERIVED_CHANGES);
+      await client.query(CREATE_REMOVED);
     });
     await this.#pool.query(GRANT_READER);
     const people: unknown[] = (await this.#pool.query(SELECT_PEOPLE)).rows;
@@ -291,31 +352,64 @@ export class PostgresClearanceStore implements ClearanceStore {
     }
   }
 
+  // The clearances of a seed come at once, each person's derived anew once.
   async addMissing(clearances: Clearance[]): Promise<number> {
-    let added = 0;
-    for (const clearance of clearances) {
-      added += await this.#transaction(async (client) => {
-        const result = await client.query(INSERT_MISSING, [
-          clearance.issuer,
-          clearance.subject,
-          clearance.email,
-          clearance.policy,
-          clearance.name,
-          clearance.nationality,
-          clearance.classification,
-          clearance.categories.map(categoryText),
-          clearance.validFrom,
-          clearance.validUntil,
-          clearance.source,
-        ]);
-        const inserted = result.rowCount ?? 0;
+    return this.#transaction(async (client) => {
+      let added = 0;
+      const people: SubjectIdentifier[] = [];
+      for (const clearance of clearances) {
+        const inserted = (await client.query(INSERT_MISSING, entryValues(clearance))).rowCount ?? 0;
+        added += inserted;
         if (inserted > 0 && clearance.subject !== null) {
-          await this.#derivedAnew(client, { issuer: clearance.issuer, subject: clearance.subject }, 'held-clearance');
+          people.push({ issuer: clearance.issuer, subject: clearance.subject });
         }
-        return inserted;
-      });
+      }
+      for (const person of distinctPeople(people)) {
+        await this.#derivedAnew(client, person, 'held-clearance');
+      }
+      return added;
+    });
+  }
+
+  async add(clearance: Clearance): Promise<DirectoryEntry | null> {
+    return this.#transaction(async (client) => {
+      const rows: unknown[] = (await client.query(INSERT_ADDED, entryValues(clearance))).rows;
+      const [added] = rows.map(entryOfRow);
+      if (added === undefined) {
+        return null;
+      }
+      if (added.subject !== null) {
+        await this.#derivedAnew(client, { issuer: added.issuer, subject: added.subject }, 'held-clearance');
+      }
+      return added;
+    });
+  }
+
+  async remove(id: string): Promise<Removal> {
+    if (!ID_PATTERN.test(id)) {
+      return { refused: 'missing' };
     }
-    return added;
+    return this.#transaction(async (client): Promise<Removal> => {
+      const rows: unknown[] = (await client.query(SELECT_FOR_REMOVAL, [id])).rows;
+      const [entry] = rows.map(entryOfRow);
+      if (entry === undefined) {
+        return { refused: 'missing' };
+      }
+      if (entry.subject !== null) {
+        await client.query(LOCK_PERSON, [entry.issuer, entry.subject]);
+      }
+      const others = fieldOf((await client.query(COUNT_OTHERS, [entry.issuer, entry.subject, entry.email, entry.id])).rows[0], 'others');
+      // The driver gives a bigint as text.
+      if (others === '0') {
+        return { refused: 'last', entry };
+      }
+      await client.query(DELETE_ENTRY, [entry.id]);
+      await client.query(INSERT_REMOVED, [entry.issuer, entry.subject, entry.email, entry.policy]);
+      if (entry.subject !== null) {
+        await this.#derivedAnew(client, { issuer: entry.issuer, subject: entry.subject }, 'held-clearance');
+      }
+      return { removed: entry };
+    });
   }
 
   async clearanceOf(person: SubjectIdentifier, policy: string): Promise<DirectoryEntry | null> {
@@ -348,8 +442,12 @@ export class PostgresClearanceStore implements ClearanceStore {
   }
 
   async list(search: string | null): Promise<DirectoryEntry[]> {
-    const pattern = search === null ? null : `%${search.replace(/[\\%_]/g, (character) => `\\${character}`)}%`;
-    return this.#all(SELECT_LIST, [pattern]);
+    return this.#all(SELECT_LIST, [searchPattern(search)]);
+  }
+
+  async listDerived(search: string | null): Promise<DerivedEntry[]> {
+    const rows: unknown[] = (await this.#pool.query(SELECT_LIST_DERIVED, [searchPattern(search)])).rows;
+    return rows.map((row) => ({ ...personOfRow(row), ...derivedOfRow(row) }));
   }
 
   async update(entry: DirectoryEntry): Promise<boolean> {
@@ -457,6 +555,34 @@ export class PostgresClearanceStore implements ClearanceStore {
       client.release();
     }
   }
+}
+
+// The values of INSERT_ENTRY.
+function entryValues(clearance: Clearance): unknown[] {
+  return [
+    clearance.issuer,
+    clearance.subject,
+    clearance.email,
+    clearance.policy,
+    clearance.name,
+    clearance.nationality,
+    clearance.classification,
+    clearance.categories.map(categoryText),
+    clearance.validFrom,
+    clearance.validUntil,
+    clearance.source,
+  ];
+}
+
+// Each person once, in the order in which their derivations take their locks.
+export function distinctPeople(people: readonly SubjectIdentifier[]): SubjectIdentifier[] {
+  const byKey = new Map(people.map((person) => [JSON.stringify([person.issuer, person.subject]), person]));
+  return [...byKey.keys()].sort().map((key) => byKey.get(key)).filter((person): person is SubjectIdentifier => person !== undefined);
+}
+
+// The pattern of SELECT_LIST and SELECT_LIST_DERIVED for the text searched.
+function searchPattern(search: string | null): string | null {
+  return search === null ? null : `%${search.replace(/[\\%_]/g, (character) => `\\${character}`)}%`;
 }
 
 // The driver gives identifiers as text, timestamps as dates and arrays as
