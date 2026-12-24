@@ -39,19 +39,26 @@ export interface CopyInClear {
 // punctuation mark or a symbol.
 const COUNTS_AS_TEXT = /[^\p{N}\p{P}\p{S}]/u;
 
-// The portions to watch: those whose label is one of the labels more
-// restrictive than the base label, and whose text the panel holds, which it
-// does for a portion that its reader opened, and for one written before
-// encryption.
+// The identifiers of the portions whose label is one of those given.
+export function portionIdsLabelledAmong(portions: readonly StoredPortion[], labelCodes: readonly string[]): ReadonlySet<string> {
+  return new Set(portions.filter((portion) => labelCodes.includes(portion.labelCode)).map((portion) => portion.id));
+}
+
+// The portions to watch: those that the policy service last found more
+// restrictive than the base label, given by their identifiers, and whose text
+// the panel holds, which it does for a portion that its reader opened, and for
+// one written before encryption. A portion whose label changes is watched as
+// before until the policy service answers for its new label: the copy guard
+// would otherwise forget a copy that stays, and tell the journal of it again.
 export function watchedTextsOf(
   portions: readonly StoredPortion[],
   readings: ReadonlyMap<string, PortionReading>,
-  moreRestrictiveLabels: ReadonlySet<string>,
+  moreRestrictivePortionIds: ReadonlySet<string>,
 ): WatchedText[] {
   return portions.flatMap((portion) => {
     const reading = readings.get(portion.id);
     const text = reading?.status === 'opened' || reading?.status === 'unencrypted' ? reading.text : null;
-    return text !== null && moreRestrictiveLabels.has(portion.labelCode) ? [{ portionId: portion.id, text }] : [];
+    return text !== null && moreRestrictivePortionIds.has(portion.id) ? [{ portionId: portion.id, text }] : [];
   });
 }
 

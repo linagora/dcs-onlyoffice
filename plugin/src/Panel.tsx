@@ -171,7 +171,7 @@ export function Panel({ pluginReady }: PanelProps): JSX.Element {
         : { policy, baseLabelCode, portionLabelCodes: documentState.portions.map((portion) => portion.labelCode) },
     [policy, baseLabelCode, documentState],
   );
-  const { label: documentLabel, moreRestrictiveLabels } = useDocumentLabel(labelRequest, documentState, !readOnly, editorType);
+  const { label: documentLabel, moreRestrictivePortionIds } = useDocumentLabel(labelRequest, documentState, !readOnly, editorType);
   // The page around a workbook shows the document label as the panel does.
   useScreenMarking(documentLabel === null ? null : (shownInPlace({ label: documentLabel, marking: documentLabel.marking, warning: null }, place).label ?? documentLabel), editorType);
 
@@ -179,7 +179,7 @@ export function Panel({ pluginReady }: PanelProps): JSX.Element {
   // restrictive than the base label, whose text this panel holds, the one it
   // last read while a changed portion's new envelope opens. With the guard
   // off, nothing is looked for.
-  const watched = useMemo(() => watchedTextsOf(portions, lastReadings, moreRestrictiveLabels), [portions, lastReadings, moreRestrictiveLabels]);
+  const watched = useMemo(() => watchedTextsOf(portions, lastReadings, moreRestrictivePortionIds), [portions, lastReadings, moreRestrictivePortionIds]);
   const { copies, show } = useCopiesInClear(copyGuard ? editorType : null, watched);
   // The label that a copy's warning names is that of the portion it copies,
   // which a protection of the copy is made under, and the portal's journal

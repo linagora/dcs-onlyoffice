@@ -1,10 +1,12 @@
 import { randomUUID } from 'node:crypto';
+import type { Page } from '@playwright/test';
 import { DEMO_ACCOUNTS, signedInPage } from './support/accounts.ts';
-import { COPY_FOUND } from './support/copy-guard.ts';
+import { COPY_FOUND, copyInClear } from './support/copy-guard.ts';
 import { documentLogEntries, portalLog } from './support/deployment.ts';
 import { browserFetch, moveCursorToStart, openDocument, openNewDocument } from './support/documents.ts';
 import { expect, test } from './support/fixtures.ts';
 import { journalFields, journalRow } from './support/journal.ts';
+import { chooseLabel, setBaseLabel } from './support/labels.ts';
 import { markedText } from './support/marker.ts';
 import { pluginPanel } from './support/plugin.ts';
 import { insertPortion, savedPortion } from './support/portions.ts';
@@ -36,6 +38,16 @@ const REPORTED_COPY_IN_A_ROW = { portion: randomUUID(), label: SPECIAL_FRANCE_CO
 
 // The panel looks in the document every three seconds.
 const TWO_REREADS_MS = 7_000;
+
+// Gives the page's only portion another label, and waits until the panel shows
+// it.
+async function changePortionLabel(page: Page, marking: string): Promise<void> {
+  const item = pluginPanel(page).getByTestId('portion-item');
+  await item.getByRole('button', { name: 'Change', exact: true }).click();
+  await chooseLabel(item, marking);
+  await item.getByRole('button', { name: 'Save the change' }).click();
+  await expect(item.getByTestId('portion-marking')).toHaveText(marking);
+}
 
 // A document that has no base label counts as the least restrictive: a portion
 // with any label is more restrictive than it, and its copy raises a warning.
@@ -129,6 +141,41 @@ test('changing the text of the copied portion writes no second entry for the cop
   await page.waitForTimeout(TWO_REREADS_MS);
   await expect(panel.getByTestId('copy-in-clear')).toHaveCount(1);
   expect(documentLogEntries(since, COPY_FOUND, documentId)).toHaveLength(1);
+});
+
+// The copied portion is the only one that the panel looks for: it keeps looking
+// for its text while the policy service answers for the new label, and tells
+// the copy, which stays, once.
+test('raising the label of the copied portion writes no second entry for the copy that stays', async ({ page }) => {
+  const since = new Date();
+  const documentId = await openNewDocument(page, 'exercise-northwind.docx');
+  const panel = pluginPanel(page);
+  await insertPortion(page, { marking: DIFFUSION_RESTREINTE, text: markedText(MOVEMENT_ORDER) });
+  await moveCursorToStart(page);
+  await page.keyboard.type(MOVEMENT_ORDER);
+  await expect(panel.getByTestId('copy-in-clear')).toHaveCount(1);
+  await expect.poll(() => documentLogEntries(since, COPY_FOUND, documentId)).toHaveLength(1);
+
+  await changePortionLabel(page, SPECIAL_FRANCE);
+  await expect(panel.getByTestId('copy-in-clear-message')).toHaveText(copyInClear(SPECIAL_FRANCE));
+  await page.waitForTimeout(TWO_REREADS_MS);
+  await expect(panel.getByTestId('copy-in-clear')).toHaveCount(1);
+  expect(documentLogEntries(since, COPY_FOUND, documentId)).toHaveLength(1);
+});
+
+test('lowering the label of the copied portion to the base label takes the warning away', async ({ page }) => {
+  await openNewDocument(page, 'exercise-northwind.docx');
+  const warnings = pluginPanel(page).getByTestId('copy-in-clear');
+  await setBaseLabel(page, DIFFUSION_RESTREINTE);
+  await insertPortion(page, { marking: SPECIAL_FRANCE, text: markedText(MOVEMENT_ORDER) });
+  await moveCursorToStart(page);
+  await page.keyboard.type(MOVEMENT_ORDER);
+  await expect(warnings).toHaveCount(1);
+
+  await changePortionLabel(page, DIFFUSION_RESTREINTE);
+  await expect(warnings).toHaveCount(0);
+  await page.waitForTimeout(TWO_REREADS_MS);
+  await expect(warnings).toHaveCount(0);
 });
 
 test('the portal refuses a report of a copy that names no portion, label and place, or two places, and writes no entry for it', async ({ page }) => {
