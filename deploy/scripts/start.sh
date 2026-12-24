@@ -53,7 +53,7 @@ lists their clearances.
   alice   French officer, administrator: reads every label outside missions released to NATO or FRA, and those of NORTHWIND 26
   bob     allied officer: the same without SPÉCIAL FRANCE and NATIONAL, released to NATO or GBR
   chloe   reads NON PROTÉGÉ only
-  dan     for the tests: holds no clearance
+  dan     for the tests: reads labels of the alliance policy alone, up to ALLIANCE RESTRICTED, EYES ONLY, released to ALLIANCE
   erin    for the tests: holds a clearance that has ended
 
 $RESOLUTION
