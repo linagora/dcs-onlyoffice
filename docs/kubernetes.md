@@ -87,7 +87,7 @@ To switch from one Document Server to another, or back with `engine: onlyoffice`
 
 ## What runs
 
-- `postgres`, a StatefulSet whose `database-setup` container runs `deploy/postgres/setup.sh` at each start of the pod. The database's Service sends connections only once the setup has run, and the other services wait for them.
+- `postgres`, a StatefulSet whose `database-setup` container runs `deploy/postgres/setup.sh` at each start of the pod. The database's Service sends connections only once the setup has run, and the other services wait for them. `kubectl --namespace dcs exec deployment/portal -- node /repo/journal/src/verify.ts` verifies the journal that the database chains, as the [hosting guide](hosting.md#checks) describes.
 - `policy`, `opentdf`, `portal` and `onlyoffice`, one replica each, replaced rather than rolled: portion locks, sessions and editing sessions live in memory. The policy service's pod readies the label authority's token first, in its `label-authority-token` init container.
 - `opentdf-provisioning-<revision>`, the provisioning job of each release revision, which does what the [Compose job](hosting.md#start) does. It retries while the provider cannot be reached or the provisioning client is not registered; `kubectl logs job/opentdf-provisioning-<revision>` shows `KAS key provisioned`, then `Policy provisioned` for each policy. `opentdf.kasKeyId` names the KAS key that new envelopes and sealed copies are sealed for, `hybrid-1` by default: a new identifier rotates the key at that release, and the job then also logs `KAS key rotated`, with the period the key rotated out sealed for, as the [hosting guide](hosting.md#kas-keys) describes; each run logs `KAS keys`, every key with the period it sealed for. `kubectl --namespace dcs exec deployment/portal -- node src/kas-key-report.ts <key id>` lists what a KAS key protects, for the report of its compromise ([SECURITY.md](../SECURITY.md#kas-keys)).
 - The stored documents' volume, which `helm uninstall` keeps, as Kubernetes keeps the database's. The portal copies the demo documents there at each start, those the volume lacks, unless `portal.seedDemoDocuments` is `false`.
@@ -116,6 +116,8 @@ networkPolicy:
 ## Upgrade
 
 Run `helm upgrade` with the chart of the new commit and its tag. Each revision runs the provisioning job again. PostgreSQL restarts only when the database setup changes.
+
+From a version that did not chain the journal, the database setup starts the chain with an entry of its own, `Journal chain started`, when PostgreSQL restarts: the entries recorded before keep their numbers and predate it ([ADR 0027](adr/0027-the-database-chains-each-journal-entry-to-the-one-before-it.md)). An earlier version of the portal, after `helm rollback`, cannot show the page of the journal that holds that entry.
 
 From a version whose clearance directory knew people by their e-mail address alone, the policy service gives its entries the issuer of `oidc.issuer` when it starts, and each waits for its person's next sign-in, which attaches it to their subject ([ADR 0019](adr/0019-clearances-are-keyed-by-the-issuer-and-subject-of-an-identity.md)). The portal keeps its sessions in memory: its restart signs everyone out, and each person's next sign-in attaches their clearances. Since the seed alone created entries before, the page shows them all as the seed's, those an administrator had changed included, until their next change.
 
