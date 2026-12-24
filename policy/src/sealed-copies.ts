@@ -108,11 +108,12 @@ async function storedFileOf(
   if (!received.ok) {
     return received;
   }
-  const { documentId, latestSignature } = servedDocumentOf(request);
+  const served = servedDocumentOf(request);
+  const { documentId } = served;
   if (documentId === null) {
     return { ok: false, status: 400, error: 'Expected the x-document-id header, which names the document the package is stored as' };
   }
-  return { ok: true, zip: received.zip, served: { documentId, latestSignature } };
+  return { ok: true, zip: received.zip, served: { ...served, documentId } };
 }
 
 // The document label of a stored file, if its binding's signature holds, over

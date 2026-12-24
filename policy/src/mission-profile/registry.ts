@@ -88,6 +88,8 @@ export interface ProfileInForce {
   signers: Signers;
   header: MissionHeader;
   governing: GoverningPolicy;
+  // The policies under which the mission's documents may be released.
+  releasePolicies: SecurityPolicy[];
   label: DesignatedLabel | null;
   fields: Field[];
 }
@@ -107,6 +109,7 @@ export interface OpenMission {
   id: string;
   name: string;
   governing: GoverningPolicy;
+  releasePolicies: SecurityPolicy[];
 }
 
 export class MissionProfiles {
@@ -194,7 +197,7 @@ export class MissionProfiles {
     const now = this.#now().getTime();
     return this.inForce()
       .filter(({ header, governing: { terms } }) => header.state === 'open' && terms.validity.notBefore.getTime() <= now && now <= terms.validity.notAfter.getTime())
-      .map(({ header, governing }) => ({ id: header.id, name: header.name, governing }));
+      .map(({ header, governing, releasePolicies }) => ({ id: header.id, name: header.name, governing, releasePolicies }));
   }
 
   async close(): Promise<void> {
@@ -266,6 +269,7 @@ export class MissionProfiles {
           signers: verification.signers,
           header: missionHeaderOf(record.profile),
           governing: policies.governing,
+          releasePolicies: policies.releasePolicies,
           label: profileLabelOf(record.profile),
           fields: profileFields(record.profile),
         },

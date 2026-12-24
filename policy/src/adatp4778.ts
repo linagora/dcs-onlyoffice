@@ -193,7 +193,35 @@ const XML_CONTENT_TYPE = /^(?:application|text)\/(?:[^;]+\+)?xml\s*(?:;|$)/i;
 // unsigned, which the profile allows; the policy service signs it again for
 // each save the portal stores.
 export function serializeDocumentBinding(labelXml: string, parts: readonly string[], contentTypes: ReadonlyMap<string, string> = new Map()): string {
-  const references = parts
+  return (
+    `<mb:BindingInformation xmlns:mb="${BINDING_NAMESPACE}" xmlns:xmime="${XMIME_NAMESPACE}">` +
+    `<mb:MetadataBindingContainer><mb:MetadataBinding Id="${DOCUMENT_BINDING_ID}">` +
+    `<mb:Metadata>${labelXml}</mb:Metadata>` +
+    dataReferences(parts, contentTypes) +
+    '</mb:MetadataBinding></mb:MetadataBindingContainer></mb:BindingInformation>'
+  );
+}
+
+// A MetadataBinding of a container of alternative labels: its identifier,
+// the label it holds and the parts it binds the label to.
+export interface MetadataBindingOf {
+  id: string;
+  labelXml: string;
+  parts: readonly string[];
+}
+
+// A container of alternative labels, which goes into the BindingInformation
+// beside the originator's, bound to the same parts with a signature of its
+// own (ADatP-4774.4 §2.4), one MetadataBinding for each label.
+export function serializeAlternativeContainer(bindings: readonly MetadataBindingOf[], contentTypes: ReadonlyMap<string, string> = new Map()): string {
+  const metadataBindings = bindings.map(
+    ({ id, labelXml, parts }) => `<mb:MetadataBinding Id="${escapeXml(id)}"><mb:Metadata>${labelXml}</mb:Metadata>${dataReferences(parts, contentTypes)}</mb:MetadataBinding>`,
+  );
+  return `<mb:MetadataBindingContainer xmlns:mb="${BINDING_NAMESPACE}" xmlns:xmime="${XMIME_NAMESPACE}">${metadataBindings.join('')}</mb:MetadataBindingContainer>`;
+}
+
+function dataReferences(parts: readonly string[], contentTypes: ReadonlyMap<string, string>): string {
+  return parts
     .map((part) => {
       const declared = contentTypes.get(part);
       const type = declared === undefined ? NON_XML_CONTENT_TYPES[part.slice(part.lastIndexOf('.') + 1).toLowerCase()] : declared;
@@ -201,13 +229,6 @@ export function serializeDocumentBinding(labelXml: string, parts: readonly strin
       return `<mb:DataReference URI="${escapeXml(packUri(part))}"${contentType}/>`;
     })
     .join('');
-  return (
-    `<mb:BindingInformation xmlns:mb="${BINDING_NAMESPACE}" xmlns:xmime="${XMIME_NAMESPACE}">` +
-    `<mb:MetadataBindingContainer><mb:MetadataBinding Id="${DOCUMENT_BINDING_ID}">` +
-    `<mb:Metadata>${labelXml}</mb:Metadata>` +
-    references +
-    '</mb:MetadataBinding></mb:MetadataBindingContainer></mb:BindingInformation>'
-  );
 }
 
 // The address of a package part, as DataReferences give it: absolute from

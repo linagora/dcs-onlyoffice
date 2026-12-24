@@ -1,9 +1,9 @@
 import { type BinaryLike, createPublicKey, type KeyLike, KeyObject, X509Certificate } from 'node:crypto';
 import type { KeySigner } from '@dcs/pkcs11';
-import type { Element } from '@xmldom/xmldom';
+import { type Element, XMLSerializer } from '@xmldom/xmldom';
 import { type HashAlgorithm, type SignatureAlgorithm, SignedXml } from 'xml-crypto';
 import { escapeXml, LABEL_NAMESPACE } from './adatp4774.ts';
-import { BINDING_NAMESPACE, DOCUMENT_BINDING_ID, packPartName, packUri, serializeDocumentBinding } from './adatp4778.ts';
+import { BINDING_NAMESPACE, DOCUMENT_BINDING_ID, packPartName, packUri, serializeAlternativeContainer, serializeDocumentBinding } from './adatp4778.ts';
 import {
   type AcceptedAlgorithms,
   DIGEST_ALGORITHMS,
@@ -66,6 +66,7 @@ export type AlterationReason =
   | 'Signed for another document'
   | 'The signature names no document'
   | 'Not the latest signed version'
+  | 'Released under a policy the document is no longer released under'
   | 'The binding holds a label outside its MetadataBinding'
   | 'The package has a base label but no document label binding'
   | 'The package holds several document label bindings, where ADatP-4778.2 allows one';
@@ -157,11 +158,13 @@ export interface SigningContext {
   documentId: string | null;
 }
 
-// The document the portal serves a package as, and the value of the latest
-// signature it stored for that document; null where it does not say.
+// The document the portal serves a package as, the value of the latest
+// signature it stored for that document, and the policies it releases the
+// document under; null where it does not say.
 export interface ServedDocument {
   documentId: string | null;
   latestSignature: string | null;
+  releases: readonly string[] | null;
 }
 
 // A signed binding, and its signature's value, which the portal keeps as the
@@ -245,6 +248,92 @@ export function signedDocumentBinding(
   labelXml: string,
   parts: ReadonlyMap<string, Uint8Array>,
   contentTypes: ReadonlyMap<string, string>,
+  signing: SigningContext,
+): SignedBinding {
+  return signedWithin(
+    serializeDocumentBinding(labelXml, [...parts.keys()], contentTypes),
+    { signature: SIGNATURE_ID, manifest: MANIFEST_ID, properties: PROPERTIES_ID },
+    `//*[local-name(.)='MetadataBinding' and namespace-uri(.)='${BINDING_NAMESPACE}']`,
+    { reference: '/*', action: 'prepend' },
+    parts,
+    signing,
+  );
+}
+
+// The two kinds of alternative labels a binding holds: those of a release
+// under another policy, and those under the policy that governs the place
+// of a document whose labels are under another.
+export type AlternativeKind = 'release' | 'governing';
+
+// The alternative labels under one policy that a container holds, each
+// with its name in the container and the parts it binds.
+export interface AlternativeLabels {
+  kind: AlternativeKind;
+  labels: readonly { name: string; labelXml: string; parts: readonly string[] }[];
+}
+
+// The identifiers of the signature of a container of alternative labels,
+// numbered after those the binding holds already, and of what it covers: the
+// container's MetadataBindings, named `mb-<kind>-<number>-<name>`, its
+// Manifest and its properties.
+const ALTERNATIVE_SIGNATURE_ID = /^alternative-signature-(\d+)$/;
+const ALTERNATIVE_BINDING_ID = /^mb-(release|governing)-(\d+)-/;
+
+// A signed binding with a container of alternative labels added after those
+// it holds, signed by a signature of its own after its others, as
+// ADatP-4774.4 §2.4 lays out: the signature covers the container's
+// MetadataBindings, a Manifest of the package parts with their digests, and
+// its properties, as the originator's does. The signatures already there,
+// and what they cover, stay as they are.
+export function withAlternativeContainer(
+  bindingXml: string,
+  alternative: AlternativeLabels,
+  parts: ReadonlyMap<string, Uint8Array>,
+  contentTypes: ReadonlyMap<string, string>,
+  signing: SigningContext,
+): string {
+  const parsed = parseXml(bindingXml);
+  if (!parsed.ok) {
+    throw new Error('Alternative labels go into a binding that is well-formed XML');
+  }
+  const { root } = parsed;
+  const numbers = childrenNamed(root, SIGNATURE_NAMESPACE, 'Signature').map((signature) => Number(ALTERNATIVE_SIGNATURE_ID.exec(signature.getAttribute('Id') ?? '')?.[1] ?? 0));
+  const number = Math.max(0, ...numbers) + 1;
+  const prefix = `mb-${alternative.kind}-${number}-`;
+  const container = parseXml(serializeAlternativeContainer(alternative.labels.map(({ name, labelXml, parts: bound }) => ({ id: `${prefix}${name}`, labelXml, parts: bound })), contentTypes));
+  const document = root.ownerDocument;
+  if (!container.ok || document === null) {
+    throw new Error('An alternative label container that is not well-formed XML');
+  }
+  root.appendChild(document.importNode(container.root, true));
+  return signedWithin(
+    new XMLSerializer().serializeToString(document),
+    { signature: `alternative-signature-${number}`, manifest: `alternative-parts-${number}`, properties: `alternative-signing-time-${number}` },
+    `//*[local-name(.)='MetadataBinding' and namespace-uri(.)='${BINDING_NAMESPACE}' and starts-with(@Id, '${prefix}')]`,
+    { reference: `/*/*[local-name(.)='Signature' and namespace-uri(.)='${SIGNATURE_NAMESPACE}'][last()]`, action: 'after' },
+    parts,
+    signing,
+  ).xml;
+}
+
+// The identifiers a signature carries, and those of its Manifest and its
+// properties, which its references name.
+interface SignatureIds {
+  signature: string;
+  manifest: string;
+  properties: string;
+}
+
+// A binding signed with a signature that covers the MetadataBindings the
+// XPath `metadataBindings` selects, a Manifest of the parts, and its
+// properties: the signing time and the document signed for. The signature
+// goes where `location` says.
+function signedWithin(
+  bindingXml: string,
+  ids: SignatureIds,
+  metadataBindings: string,
+  location: { reference: string; action: 'prepend' | 'after' },
+  parts: ReadonlyMap<string, Uint8Array>,
   { signer, signWith, now, documentId }: SigningContext,
 ): SignedBinding {
   const digest = DIGEST_ALGORITHMS[signWith.digest].uri;
@@ -264,38 +353,31 @@ export function signedDocumentBinding(
     objects: [
       {
         content:
-          `<Manifest Id="${MANIFEST_ID}">${references.join('')}</Manifest>` +
-          `<SignatureProperties Id="${PROPERTIES_ID}"><SignatureProperty Target="#${SIGNATURE_ID}">` +
+          `<Manifest Id="${ids.manifest}">${references.join('')}</Manifest>` +
+          `<SignatureProperties Id="${ids.properties}"><SignatureProperty Target="#${ids.signature}">` +
           `<wsu:Timestamp xmlns:wsu="${WSU_NAMESPACE}" xmlns:xsd="${XSD_NAMESPACE}"><wsu:Created ValueType="xsd:dateTime">${now.toISOString()}</wsu:Created></wsu:Timestamp>` +
           '</SignatureProperty>' +
           (documentId === null
             ? ''
-            : `<SignatureProperty Target="#${SIGNATURE_ID}"><sig:document xmlns:sig="${SIGNED_DOCUMENT_NAMESPACE}">${escapeXml(documentId)}</sig:document></SignatureProperty>`) +
+            : `<SignatureProperty Target="#${ids.signature}"><sig:document xmlns:sig="${SIGNED_DOCUMENT_NAMESPACE}">${escapeXml(documentId)}</sig:document></SignatureProperty>`) +
           '</SignatureProperties>',
       },
     ],
   });
   signature.HashAlgorithms = HASH_ALGORITHMS;
   signature.SignatureAlgorithms = { [signatureMethod]: signingAlgorithmWith(signWith.signature, signer) };
+  signature.addReference({ xpath: metadataBindings, transforms: [EXCLUSIVE_C14N], digestAlgorithm: digest });
+  signature.addReference({ xpath: `//*[@Id='${ids.manifest}']`, transforms: [EXCLUSIVE_C14N], digestAlgorithm: digest, type: `${SIGNATURE_NAMESPACE}Manifest` });
   signature.addReference({
-    xpath: `//*[local-name(.)='MetadataBinding' and namespace-uri(.)='${BINDING_NAMESPACE}']`,
-    transforms: [EXCLUSIVE_C14N],
-    digestAlgorithm: digest,
-  });
-  signature.addReference({ xpath: `//*[@Id='${MANIFEST_ID}']`, transforms: [EXCLUSIVE_C14N], digestAlgorithm: digest, type: `${SIGNATURE_NAMESPACE}Manifest` });
-  signature.addReference({
-    xpath: `//*[@Id='${PROPERTIES_ID}']`,
+    xpath: `//*[@Id='${ids.properties}']`,
     transforms: [EXCLUSIVE_C14N],
     digestAlgorithm: digest,
     type: `${SIGNATURE_NAMESPACE}SignatureProperties`,
   });
-  signature.computeSignature(serializeDocumentBinding(labelXml, [...parts.keys()], contentTypes), {
-    attrs: { Id: SIGNATURE_ID },
-    location: { reference: '/*', action: 'prepend' },
-  });
+  signature.computeSignature(bindingXml, { attrs: { Id: ids.signature }, location });
   const xml = signature.getSignedXml();
   const parsed = parseXml(xml);
-  const signed = parsed.ok ? childrenNamed(parsed.root, SIGNATURE_NAMESPACE, 'Signature')[0] : undefined;
+  const signed = parsed.ok ? childrenNamed(parsed.root, SIGNATURE_NAMESPACE, 'Signature').find((candidate) => candidate.getAttribute('Id') === ids.signature) : undefined;
   if (signed === undefined) {
     throw new Error('A binding signed without its signature');
   }
@@ -350,35 +432,132 @@ export async function verifyDocumentBinding(
     return bindingAltered('The binding is not well-formed XML');
   }
   const { root } = parsed;
-  const signature = childrenNamed(root, SIGNATURE_NAMESPACE, 'Signature')[0];
+  const [signature, ...alternativeSignatures] = childrenNamed(root, SIGNATURE_NAMESPACE, 'Signature');
   if (signature === undefined) {
     const enveloped = Array.from(root.getElementsByTagNameNS(SIGNATURE_NAMESPACE, 'Signature')).some((nested) => ancestorNamed(nested, BINDING_NAMESPACE, 'MetadataBinding'));
     return enveloped ? signedByAnotherTool('The signature lies inside its MetadataBinding') : { status: 'unsigned' };
   }
-  const layoutVerdict = layoutVerdictOf(root, signature);
+  const layoutVerdict = layoutVerdictOf(root, signature, alternativeSignatures);
   if (layoutVerdict?.status === 'altered') {
     return layoutVerdict;
   }
-  const unaccepted = unacceptedAlgorithmOf(signature, trust.algorithms);
+  const checked = checkedSignatureOf(signature, bindingXml, trust.algorithms);
+  if (!checked.ok) {
+    return checked.verdict;
+  }
+  // The originator's signature covers every MetadataBinding but those of the
+  // containers of alternative labels, wherever it lies.
+  const alternatives = alternativeContainersOf(root);
+  const originatorBindings = Array.from(root.getElementsByTagNameNS(BINDING_NAMESPACE, 'MetadataBinding')).filter(
+    (binding) => !alternatives.some((alternative) => parentElementOf(binding) === alternative.container),
+  );
+  if (!originatorBindings.every((binding) => isCovered(binding, checked.referencedUris))) {
+    return bindingAltered('The binding holds what its signature does not cover');
+  }
+  const required = metadataBindingOf(root)?.getAttribute('Id') === DOCUMENT_BINDING_ID ? bindable.labelAuthority : bindable.tables;
+  const changedParts = changedPartsOf(checked.signed, parts, required);
+  if (changedParts.length > 0) {
+    return { status: 'altered', reason: 'Parts changed since signing', changedParts };
+  }
+  if (layoutVerdict !== null) {
+    return layoutVerdict;
+  }
+  const signedFor = signedForVerdict(checked.properties, served);
+  if (signedFor !== null) {
+    return signedFor;
+  }
+  if (served.latestSignature !== null && signatureValueOf(signature) !== served.latestSignature) {
+    return bindingAltered('Not the latest signed version');
+  }
+  // Each container of alternative labels has a signature of its own, which
+  // must hold, cover it alone, and find the parts unchanged since, as the
+  // originator's: any that does not makes the binding altered, as one the
+  // portal no longer releases the document under does.
+  const alternativeSignings: HeldSignature[] = [];
+  for (const alternative of alternatives) {
+    const covering = alternativeSignatures.filter((candidate) => alternative.ids.some((id) => signedInfoReferencesOf(candidate).some((reference) => reference.getAttribute('URI') === `#${id}`)));
+    const [alternativeSignature, ...others] = covering;
+    if (alternativeSignature === undefined || others.length > 0) {
+      return bindingAltered('The binding holds what its signature does not cover');
+    }
+    const alternativeChecked = checkedSignatureOf(alternativeSignature, bindingXml, trust.algorithms);
+    if (!alternativeChecked.ok) {
+      return alternativeChecked.verdict.status === 'untrusted' ? alternativeChecked.verdict : bindingAltered('The signature does not hold');
+    }
+    const coveredIds = alternativeChecked.referencedUris.filter((uri) => uri.startsWith('#mb-')).map((uri) => uri.slice(1));
+    if (!alternative.ids.every((id) => coveredIds.includes(id)) || !coveredIds.every((id) => alternative.ids.includes(id))) {
+      return bindingAltered('The binding holds what its signature does not cover');
+    }
+    const alternativeChanged = changedPartsOf(alternativeChecked.signed, parts, required);
+    if (alternativeChanged.length > 0) {
+      return { status: 'altered', reason: 'Parts changed since signing', changedParts: alternativeChanged };
+    }
+    const alternativeFor = signedForVerdict(alternativeChecked.properties, served);
+    if (alternativeFor !== null) {
+      return alternativeFor;
+    }
+    if (served.releases !== null && alternative.kind === 'release' && !served.releases.some((policy) => policy === alternative.policy)) {
+      return bindingAltered('Released under a policy the document is no longer released under');
+    }
+    alternativeSignings.push(alternativeChecked);
+  }
+  for (const { certificate, carried, properties } of [checked, ...alternativeSignings]) {
+    const distrust = await trust.certificates.distrustOf(
+      certificate,
+      carried.filter((other) => other !== certificate),
+      signingTimeOf(properties),
+    );
+    if (distrust !== null) {
+      return verificationOf(distrust);
+    }
+  }
+  return { status: 'valid' };
+}
+
+// What checking one signature of a binding finds: the algorithm the
+// deployment does not accept, or the construct the verifier does not
+// support, that it uses, or that it does not hold; or, once it holds, the
+// certificate it holds with among those it carries, what its references
+// name, the elements it signed, and its properties.
+type CheckedSignature = { ok: false; verdict: BindingVerification } | HeldSignature;
+interface HeldSignature {
+  ok: true;
+  certificate: X509Certificate;
+  carried: X509Certificate[];
+  referencedUris: string[];
+  signed: string[];
+  properties: Element | null;
+}
+
+function checkedSignatureOf(signature: Element, bindingXml: string, algorithms: AcceptedAlgorithms): CheckedSignature {
+  const unaccepted = unacceptedAlgorithmOf(signature, algorithms);
   if (unaccepted !== null) {
-    return { status: 'untrusted', reason: unaccepted };
+    return { ok: false, verdict: { status: 'untrusted', reason: unaccepted } };
   }
   const unsupported = unsupportedConstructOf(signature);
   if (unsupported !== null) {
-    return unsupported;
+    return { ok: false, verdict: unsupported };
   }
   const carried = carriedCertificatesOf(signature);
   const signing = carried === null ? null : signingVerifierOf(carried, signature.toString(), bindingXml);
   if (carried === null || signing === null) {
-    return bindingAltered('The signature does not hold');
+    return { ok: false, verdict: bindingAltered('The signature does not hold') };
   }
-  const { verifier, certificate } = signing;
-  const referencedUris = verifier.getReferences().map((reference) => reference.uri ?? '');
-  if (!Array.from(root.getElementsByTagNameNS(BINDING_NAMESPACE, 'MetadataBinding')).every((binding) => isCovered(binding, referencedUris))) {
-    return bindingAltered('The binding holds what its signature does not cover');
-  }
-  const signed = verifier.getSignedReferences();
-  const properties = signedElementsNamed(signed, 'SignatureProperties')[0] ?? null;
+  const signed = signing.verifier.getSignedReferences();
+  return {
+    ok: true,
+    certificate: signing.certificate,
+    carried,
+    referencedUris: signing.verifier.getReferences().map((reference) => reference.uri ?? ''),
+    signed,
+    properties: signedElementsNamed(signed, 'SignatureProperties')[0] ?? null,
+  };
+}
+
+// The parts whose digests changed since a signature that holds, among those
+// the Manifests it covers name, and those among `required` that no Manifest
+// names: added since signing, or left out by an earlier signature.
+function changedPartsOf(signed: readonly string[], parts: ReadonlyMap<string, Uint8Array>, required: readonly string[]): string[] {
   const references = signedElementsNamed(signed, 'Manifest').flatMap((manifest) => childrenNamed(manifest, SIGNATURE_NAMESPACE, 'Reference')).map((reference) => {
     const uri = reference.getAttribute('URI') ?? '';
     const method = childrenNamed(reference, SIGNATURE_NAMESPACE, 'DigestMethod')[0]?.getAttribute('Algorithm') ?? '';
@@ -390,17 +569,16 @@ export async function verifyDocumentBinding(
     return algorithm !== null && part !== null && digestOf(algorithm, part) === digest ? [] : [name ?? uri];
   });
   const named = new Set(references.map(({ name }) => name));
-  const required = metadataBindingOf(root)?.getAttribute('Id') === DOCUMENT_BINDING_ID ? bindable.labelAuthority : bindable.tables;
   const unreferenced = required.filter((part) => !named.has(part));
   // A Manifest that the signature covers twice, by itself and by the object
   // that holds it, names its parts twice.
-  const changedParts = [...new Set([...digestChanged, ...unreferenced])].sort();
-  if (changedParts.length > 0) {
-    return { status: 'altered', reason: 'Parts changed since signing', changedParts };
-  }
-  if (layoutVerdict !== null) {
-    return layoutVerdict;
-  }
+  return [...new Set([...digestChanged, ...unreferenced])].sort();
+}
+
+// Why a signature does not match the document the portal serves its binding
+// as: it names no document, or another; null when it matches, or when the
+// portal does not say.
+function signedForVerdict(properties: Element | null, served: ServedDocument): BindingVerification | null {
   const signedDocument = signedPropertyText(properties, SIGNED_DOCUMENT_NAMESPACE, 'document');
   if (served.documentId !== null && signedDocument === null) {
     return bindingAltered('The signature names no document');
@@ -408,15 +586,34 @@ export async function verifyDocumentBinding(
   if (served.documentId !== null && signedDocument !== served.documentId) {
     return bindingAltered('Signed for another document');
   }
-  if (served.latestSignature !== null && signatureValueOf(signature) !== served.latestSignature) {
-    return bindingAltered('Not the latest signed version');
-  }
-  const distrust = await trust.certificates.distrustOf(
-    certificate,
-    carried.filter((other) => other !== certificate),
-    signingTimeOf(properties),
-  );
-  return distrust === null ? { status: 'valid' } : verificationOf(distrust);
+  return null;
+}
+
+// A container of alternative labels: those it holds are alternative labels
+// alone, each in a MetadataBinding whose identifier says which kind of
+// alternative labels the container holds; with the identifiers of its
+// MetadataBindings and the policy of its labels, as the first names it.
+export interface AlternativeContainer {
+  container: Element;
+  kind: AlternativeKind;
+  policy: string;
+  ids: string[];
+}
+
+// The containers of alternative labels that a binding holds, in their order.
+export function alternativeContainersOf(root: Element): AlternativeContainer[] {
+  return childrenNamed(root, BINDING_NAMESPACE, 'MetadataBindingContainer').flatMap((container) => {
+    const bindings = childrenNamed(container, BINDING_NAMESPACE, 'MetadataBinding');
+    const labels = bindings.map((binding) => childrenNamed(binding, BINDING_NAMESPACE, 'Metadata').flatMap((metadata) => childElements(metadata)));
+    const kinds = bindings.map((binding) => ALTERNATIVE_BINDING_ID.exec(binding.getAttribute('Id') ?? '')?.[1] ?? null);
+    const [kind] = kinds;
+    const alternativeOnly = labels.every((held) => held.length > 0 && held.every((label) => isElement(label, LABEL_NAMESPACE, 'alternativeConfidentialityLabel')));
+    if (bindings.length === 0 || !alternativeOnly || (kind !== 'release' && kind !== 'governing') || !kinds.every((other) => other === kind)) {
+      return [];
+    }
+    const policy = labels[0]?.[0]?.getElementsByTagNameNS(LABEL_NAMESPACE, 'PolicyIdentifier')[0]?.textContent?.trim() ?? '';
+    return [{ container, kind, policy, ids: bindings.map((binding) => binding.getAttribute('Id') ?? '') }];
+  });
 }
 
 export function bindingAltered(reason: AlterationReason): BindingVerification {
@@ -526,33 +723,39 @@ export function certificateNameOf(certificate: X509Certificate): CertificateName
 // What the layout of a signed binding says before its signature is checked,
 // null when the verifier supports it. A label outside a MetadataBinding,
 // which a reader could take for the document's, makes the binding altered.
-// The signature lies beside MetadataBinding containers that hold
-// MetadataBindings only, and holds only what XML Signature puts in one:
-// anything else, which the signature cannot cover, makes the binding altered
-// too. A signature that envelops a MetadataBinding, or a binding that holds
-// several, reads as signed by another tool and not validated, once the
-// signature holds and covers every MetadataBinding.
-function layoutVerdictOf(root: Element, signature: Element): BindingVerification | null {
-  const labels = Array.from(root.getElementsByTagNameNS(LABEL_NAMESPACE, 'originatorConfidentialityLabel'));
+// The signatures lie beside MetadataBinding containers that hold
+// MetadataBindings only, and hold only what XML Signature puts in one: the
+// originator's first, then one for each container of alternative labels
+// (ADatP-4774.4 §2.4). Anything else, which no signature can cover, makes
+// the binding altered too. A signature that envelops a MetadataBinding, or
+// an originator's container that holds several, reads as signed by another
+// tool and not validated, once the signature holds and covers every
+// MetadataBinding.
+function layoutVerdictOf(root: Element, signature: Element, alternativeSignatures: readonly Element[]): BindingVerification | null {
+  const labels = ['originatorConfidentialityLabel', 'alternativeConfidentialityLabel'].flatMap((localName) => Array.from(root.getElementsByTagNameNS(LABEL_NAMESPACE, localName)));
   if (!labels.every((label) => ancestorNamed(label, BINDING_NAMESPACE, 'MetadataBinding') !== null)) {
     return bindingAltered('The binding holds a label outside its MetadataBinding');
   }
-  if (signature.getElementsByTagNameNS(BINDING_NAMESPACE, 'MetadataBinding').length > 0) {
+  const signatures = [signature, ...alternativeSignatures];
+  if (signatures.some((one) => one.getElementsByTagNameNS(BINDING_NAMESPACE, 'MetadataBinding').length > 0)) {
     return signedByAnotherTool('The signature envelops its MetadataBinding');
   }
   const children = childElements(root);
   const containers = children.filter((child) => isElement(child, BINDING_NAMESPACE, 'MetadataBindingContainer'));
   const bindings = containers.flatMap((container) => childElements(container));
+  const alternatives = alternativeContainersOf(root);
+  const originatorBindings = containers.filter((container) => !alternatives.some((alternative) => alternative.container === container)).flatMap((container) => childElements(container));
   if (
-    children.length !== containers.length + 1 ||
+    children.length !== containers.length + signatures.length ||
     containers.some((container) => childElements(container).length === 0) ||
-    bindings.length === 0 ||
+    originatorBindings.length === 0 ||
     !bindings.every((binding) => isElement(binding, BINDING_NAMESPACE, 'MetadataBinding')) ||
-    !holdsOnlySignatureElements(signature)
+    !signatures.every(holdsOnlySignatureElements) ||
+    alternativeSignatures.length !== alternatives.length
   ) {
     return bindingAltered('The binding holds what its signature does not cover');
   }
-  return bindings.length > 1 ? signedByAnotherTool('The binding holds several MetadataBindings') : null;
+  return originatorBindings.length > 1 ? signedByAnotherTool('The binding holds several MetadataBindings') : null;
 }
 
 // Whether a signature holds the elements XML Signature gives it, in their
