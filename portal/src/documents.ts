@@ -18,6 +18,9 @@ export interface StoredDocument {
   // The mission whose space the document belongs to (ADR 0022); null for a
   // document outside any mission.
   mission: string | null;
+  // The policies the document is released under, in the order of their
+  // releases (ADR 0026).
+  releases: readonly string[];
 }
 
 export interface DocumentTemplate {
@@ -83,6 +86,9 @@ const METADATA_EXTENSION = '.meta.json';
 // Beside a document's file, the value of the latest signature the portal
 // stored for it, in a file of its own that metadata writes never touch.
 const LATEST_SIGNATURE_EXTENSION = '.signature';
+// Beside it, the policies the document is released under, which releases,
+// their ends and saves write one at a time, in the document's queue.
+const RELEASES_EXTENSION = '.releases.json';
 const DOCUMENT_ID_PATTERN = /^[a-z0-9][a-z0-9-]{0,99}$/;
 
 export async function listDocuments(directory: string): Promise<StoredDocument[]> {
@@ -111,6 +117,7 @@ export async function findDocument(directory: string, id: string): Promise<Store
     key: documentKey(id, metadata),
     latestSignature: await latestSignatureOf(directory, id),
     mission: metadata.mission ?? null,
+    releases: await releasesOf(directory, id),
   };
 }
 
@@ -317,10 +324,38 @@ export async function latestSignatureOf(directory: string, id: string): Promise<
 
 // Replaces the value whole, so that a reader never sees half of one.
 async function recordLatestSignature(directory: string, id: string, value: string): Promise<void> {
-  const filePath = path.join(directory, `${id}${LATEST_SIGNATURE_EXTENSION}`);
+  await replaceFile(path.join(directory, `${id}${LATEST_SIGNATURE_EXTENSION}`), value);
+}
+
+async function replaceFile(filePath: string, content: string): Promise<void> {
   const temporaryPath = `${filePath}.${randomBytes(4).toString('hex')}.tmp`;
-  await writeFile(temporaryPath, value);
+  await writeFile(temporaryPath, content);
   await rename(temporaryPath, filePath);
+}
+
+// The policies a document is released under; none before its first release.
+// A file that holds no list of names counts as none, and is replaced at the
+// next release.
+async function releasesOf(directory: string, id: string): Promise<string[]> {
+  let read: unknown;
+  try {
+    read = JSON.parse(await readFile(path.join(directory, `${id}${RELEASES_EXTENSION}`), 'utf8'));
+  } catch (error: unknown) {
+    if (isNotFound(error) || error instanceof SyntaxError) {
+      return [];
+    }
+    throw error;
+  }
+  return Array.isArray(read) ? read.filter((policy): policy is string => typeof policy === 'string') : [];
+}
+
+// Records the policies a document is released under, whole: the caller runs
+// in the document's queue, so that no other write comes in between.
+export async function recordReleases(directory: string, id: string, releases: readonly string[]): Promise<void> {
+  if (!DOCUMENT_ID_PATTERN.test(id)) {
+    throw new Error(`Invalid document identifier ${id}`);
+  }
+  await replaceFile(path.join(directory, `${id}${RELEASES_EXTENSION}`), JSON.stringify(releases));
 }
 
 async function writeMetadata(directory: string, id: string, metadata: DocumentMetadata): Promise<DocumentMetadata> {

@@ -3,7 +3,7 @@ import pg from 'pg';
 import type { UserIdentity } from './auth/sessions.ts';
 
 // What an entry records, as administrators filter the journal.
-export const JOURNAL_CATEGORIES = ['label', 'upload', 'save', 'clearance', 'session', 'stored-file', 'export', 'mission'] as const;
+export const JOURNAL_CATEGORIES = ['label', 'upload', 'save', 'clearance', 'session', 'stored-file', 'export', 'mission', 'release'] as const;
 export type JournalCategory = (typeof JOURNAL_CATEGORIES)[number];
 
 // What a person was to an entry: who acted, who took part in an editing

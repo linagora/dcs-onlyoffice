@@ -1,5 +1,5 @@
 import path from 'node:path';
-import { type Document, type Element, type Node, XMLSerializer } from '@xmldom/xmldom';
+import { type Document, Element, type Node, XMLSerializer } from '@xmldom/xmldom';
 import JSZip from 'jszip';
 import { parsePackageXml } from './xml.ts';
 
@@ -15,10 +15,11 @@ const CUSTOM_XML_RELATIONSHIPS: readonly string[] = [
 const RELATIONSHIPS_PART = /^(?:(.*)\/)?_rels\/([^/]+)\.rels$/;
 const SIGNATURE_NAMESPACE = 'http://www.w3.org/2000/09/xmldsig#';
 
-// The signature of an earlier save covers the parts as they were: it is
+// The signatures of an earlier save cover the parts as they were: they are
 // dropped before the policy service signs the binding again, with the parts
 // the saved package holds, so that a binding it could not sign is stored
-// unsigned.
+// unsigned; and so are the alternative labels they signed (ADR 0026), which
+// a signed save gets again.
 export async function withoutSignature(file: Uint8Array): Promise<Uint8Array> {
   const zip = await JSZip.loadAsync(file);
   let changed = false;
@@ -27,11 +28,11 @@ export async function withoutSignature(file: Uint8Array): Promise<Uint8Array> {
     if (!isBinding(root)) {
       continue;
     }
-    const signatures = signaturesOf(root);
-    for (const signature of signatures) {
-      root.removeChild(signature);
+    const dropped = [...signaturesOf(root), ...alternativeContainersOf(root)];
+    for (const node of dropped) {
+      root.removeChild(node);
     }
-    if (signatures.length > 0) {
+    if (dropped.length > 0) {
       zip.file(name, new XMLSerializer().serializeToString(document));
       changed = true;
     }
@@ -65,6 +66,18 @@ function isBinding(root: Element | null): root is Element {
 // The XML signatures of a binding.
 function signaturesOf(binding: Element): Node[] {
   return Array.from(binding.childNodes).filter((node) => node.namespaceURI === SIGNATURE_NAMESPACE && node.localName === 'Signature');
+}
+
+// The containers of a binding that hold alternative labels.
+function alternativeContainersOf(binding: Element): Element[] {
+  return Array.from(binding.childNodes).flatMap((node) =>
+    node instanceof Element &&
+    node.namespaceURI === BINDING_NAMESPACE &&
+    node.localName === 'MetadataBindingContainer' &&
+    node.getElementsByTagNameNS(LABEL_NAMESPACE, 'alternativeConfidentialityLabel').length > 0
+      ? [node]
+      : [],
+  );
 }
 
 // The Custom XML parts of a package, parsed, whatever their names: the

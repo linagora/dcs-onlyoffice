@@ -108,7 +108,11 @@ export function registerUploads(app: FastifyInstance, options: UploadOptions): v
         return refuse(reply, 422, `${signed.refused}.`);
       }
       await storeNewDocument(options.documentsDirectory, documentId, signed.content, prepared.value.format, name, signed.signatureValue, missionId);
-      options.labelJournal.recordUpload({ documentId, base: kept, read: carried, signature: reading.signature, mission: missionId }, lowering, user, sealedCopyLabel);
+      // A file whose labels have no equivalent under the policy that governs
+      // its place is uploaded all the same, without alternative labels there,
+      // and its entry says why (ADR 0026).
+      const alternative = signed.alternatives.find(({ kind }) => kind === 'governing') ?? null;
+      options.labelJournal.recordUpload({ documentId, base: kept, read: carried, signature: reading.signature, mission: missionId, alternative }, lowering, user, sealedCopyLabel);
       // The editor's page tells the uploader that another tool's signature
       // could not be validated, rather than nothing, as for one that does not
       // match.

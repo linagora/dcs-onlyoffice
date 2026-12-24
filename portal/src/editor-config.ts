@@ -43,7 +43,17 @@ export interface PluginOptions {
   copyGuard: boolean;
   mission: string | null;
   policy: string | null;
+  // The policies the document is released under, which the panel lists, and
+  // the alternative labels its stored file holds under the policy that
+  // governs its place, each with the originator label it stands for, which
+  // the panel shows instead while that label stays the document's; null
+  // when it holds none (ADR 0026).
+  releases: readonly string[];
+  governingAlternatives: { policy: string; labels: { from: string; code: string }[] } | null;
 }
+
+// What the panel shows of a document's releases.
+export type ReleaseOptions = Pick<PluginOptions, 'releases' | 'governingAlternatives'>;
 
 export interface EditorPlugin {
   guid: string;
@@ -86,6 +96,7 @@ export function buildEditorConfig(
   language: EditorLanguage,
   config: PortalConfig,
   policy: string | null,
+  releases: ReleaseOptions,
 ): EditorConfig {
   return {
     document: {
@@ -109,7 +120,14 @@ export function buildEditorConfig(
         autostart: [plugin.guid],
         pluginsData: [mode === 'view' ? plugin.viewConfigUrl : plugin.configUrl],
         options: {
-          [plugin.guid]: { opentdfUrl: config.opentdfPublicUrl, documentId: document.id, copyGuard: config.copyGuard, mission: document.mission, policy } satisfies PluginOptions,
+          [plugin.guid]: {
+            opentdfUrl: config.opentdfPublicUrl,
+            documentId: document.id,
+            copyGuard: config.copyGuard,
+            mission: document.mission,
+            policy,
+            ...releases,
+          } satisfies PluginOptions,
         },
       },
     },

@@ -68,6 +68,13 @@ export class DocumentAccessCheck {
     return decision?.marking ?? null;
   }
 
+  // The markings of labels, by their codes, as the policy service shows
+  // them: null for one it shows none of, and for each when it cannot tell.
+  async markingsOf(user: UserIdentity, codes: readonly string[]): Promise<(Marking | null)[]> {
+    const decisions = await this.#decisions(user, [...codes]);
+    return codes.map((_code, index) => decisions?.[index]?.marking ?? null);
+  }
+
   // Undefined when the stored file cannot be read.
   async #storedLabelsOf(document: StoredDocument): Promise<Pick<FileLabels, 'base' | 'label'> | undefined> {
     try {

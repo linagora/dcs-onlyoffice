@@ -165,6 +165,7 @@ const JOURNAL_CATEGORY_NAMES: Readonly<Record<JournalCategory, string>> = {
   'stored-file': 'Stored file alert',
   export: 'Sealed copy export',
   mission: 'Mission profile',
+  release: 'Release',
 };
 
 // What the upload form takes: the largest file, and the OpenTDF platform that
@@ -292,7 +293,8 @@ function renderNoLongerOpen(documents: ListedDocument[], options: ListOptions): 
 }
 
 // The rows of documents, each name opening its editor or its reader, the
-// restricted documents last.
+// restricted documents last. A document that may be modified may be released
+// under another policy (ADR 0026), and each of its releases ended.
 function documentTable(documents: ListedDocument[], options: ListOptions, opens: 'edit' | 'view', empty: string): string {
   const openRows = documents.flatMap(({ document, decision }) =>
     decision.open
@@ -305,6 +307,12 @@ function documentTable(documents: ListedDocument[], options: ListOptions, opens:
       options.sealedCopyExport
         ? `\n    <a href="/documents/${document.id}/export" aria-label="Export sealed copy of ${escapeHtml(document.fileName)}">Export sealed copy</a>`
         : ''
+    }${
+      opens === 'edit'
+        ? `\n    <a href="/documents/${document.id}/release" aria-label="Release ${escapeHtml(document.fileName)} under another policy">Release under…</a>${document.releases
+            .map((policy) => `\n    ${releaseEndForm(document, policy)}`)
+            .join('')}`
+        : ''
     }
   </td>
 </tr>`,
@@ -316,6 +324,59 @@ function documentTable(documents: ListedDocument[], options: ListOptions, opens:
     .sort()
     .map((text) => `<tr class="restricted-document">\n  <td colspan="2">Restricted document: ${text}</td>\n</tr>`);
   return documents.length === 0 ? (empty === '' ? '' : `<p>${empty}</p>`) : `<table>${[...openRows, ...restrictedRows].join('')}</table>`;
+}
+
+// Ends a release of the document under a policy.
+function releaseEndForm(document: StoredDocument, policy: string): string {
+  return `<form class="release-end" method="post" action="/documents/${document.id}/releases/end">
+      <input type="hidden" name="policy" value="${escapeHtml(policy)}">
+      <button type="submit" aria-label="End the release of ${escapeHtml(document.fileName)} under ${escapeHtml(policy)}">End release under ${escapeHtml(policy)}</button>
+    </form>`;
+}
+
+// What the release page of a document shows: the policies its place lets it
+// be released under, null when the policy service cannot tell, and what
+// became of the last release or end asked, if any.
+export interface ReleasePageView {
+  document: StoredDocument;
+  targets: string[] | null;
+  notice: { kind: 'done' | 'error'; text: string } | null;
+}
+
+// A release gives the document alternative labels under another policy
+// (ADR 0026): it is offered under the policies the document's place lets it
+// be released under, besides those it is released under already, which the
+// page lists, each with a way to end it.
+export function renderReleasePage(user: UserIdentity, view: ReleasePageView): string {
+  const { document, targets, notice } = view;
+  const released =
+    document.releases.length === 0
+      ? '<p>It is released under no other policy.</p>'
+      : `<ul>${document.releases.map((policy) => `<li>${escapeHtml(policy)}\n    ${releaseEndForm(document, policy)}</li>`).join('')}</ul>`;
+  const offered = targets?.filter((policy) => !document.releases.includes(policy)) ?? null;
+  const form =
+    offered === null
+      ? '<p>The policies this document may be released under cannot be told right now. Try again later.</p>'
+      : offered.length === 0
+        ? `<p>Its place lets it be released under no${targets?.length === 0 ? '' : ' more'} other policy.</p>`
+        : `<form class="release" method="post" action="/documents/${document.id}/releases">
+    <label>Policy <select name="policy" required>${offered.map((policy) => `<option value="${escapeHtml(policy)}">${escapeHtml(policy)}</option>`).join('')}</select></label>
+    <button type="submit">Release</button>
+  </form>`;
+  return page(
+    'Release',
+    `${renderHeader(user)}
+<main>
+  <h2>Release ${escapeHtml(document.fileName)}</h2>
+  ${notice === null ? '' : notice.kind === 'done' ? `<p class="notice" role="status">${escapeHtml(notice.text)}</p>` : `<p class="notice error" role="alert">${escapeHtml(notice.text)}</p>`}
+  <p>A release gives the document alternative labels under another policy, which the equivalences of its own policy give its labels, for those who work under that policy. It takes effect at once, and every save gives them again. Who may open the document stays as it is.</p>
+  <h3>Releases</h3>
+  ${released}
+  <h3>Release under another policy</h3>
+  ${form}
+  <p><a href="/">Back to the documents</a></p>
+</main>`,
+  );
 }
 
 // A button for each template, which creates a document in the mission's
@@ -721,7 +782,7 @@ export function renderJournalPage(user: UserIdentity, query: JournalQuery, journ
     `${renderHeader(user)}
 <main>
   <h2>Journal</h2>
-  <p>Every change of labels and of access, every copy in clear that a labelling panel finds, every alert on a stored file, every sealed copy exported or refused, and every mission profile imported or refused, newest first. Entries are only ever added, and never hold a portion's text. Times are UTC.</p>
+  <p>Every change of labels and of access, every copy in clear that a labelling panel finds, every alert on a stored file, every sealed copy exported or refused, every mission profile imported or refused, and every release of a document under another policy, refused or ended, newest first. Entries are only ever added, and never hold a portion's text. Times are UTC.</p>
   <form class="journal-filters" method="get" action="/admin/journal" aria-label="Journal filters">
     <label>Document <input name="document" value="${escapeHtml(query.document)}"></label>
     <label>Person <input name="person" value="${escapeHtml(query.person)}"></label>

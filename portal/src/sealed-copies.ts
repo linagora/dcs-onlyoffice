@@ -3,7 +3,7 @@ import { type CreateTDFOptions, OpenTDF, type OpenTDFOptions } from '@opentdf/sd
 import type { FastifyBaseLogger } from 'fastify';
 import type { UserIdentity } from './auth/sessions.ts';
 import { LABEL_NAMESPACE } from './binding.ts';
-import { type CheckedDocument, DOCUMENT_ID_HEADER, LATEST_SIGNATURE_HEADER, NOT_THE_LATEST } from './binding-signature.ts';
+import { type CheckedDocument, NOT_THE_LATEST, servedHeaders } from './binding-signature.ts';
 import { DOCUMENT_FORMATS, type StoredDocument } from './documents.ts';
 import { type Journal, journalPerson, KAS_KEY_FIELD, PORTION_KAS_KEYS_FIELD, SEALED_COPY_EXPORTED } from './journal.ts';
 import { kasKeysOf, portionEnvelopesIn } from './portion-envelopes.ts';
@@ -294,14 +294,13 @@ export class SealedCopies {
 
   // Sends the stored file, with its format's media type, to a route of the
   // policy service that only the portal may call, along with the document it
-  // is stored as and the latest signature stored for it.
+  // is stored as, the latest signature stored for it and its releases.
   async #post(route: string, file: Uint8Array, document: CheckedDocument, headers: Record<string, string> = {}): Promise<Response> {
     return fetch(new URL(route, this.#policyUrl), {
       method: 'POST',
       headers: {
         ...headers,
-        [DOCUMENT_ID_HEADER]: document.id,
-        ...(document.latestSignature === null ? {} : { [LATEST_SIGNATURE_HEADER]: document.latestSignature }),
+        ...servedHeaders(document),
         authorization: `Bearer ${this.#secret}`,
         'content-type': DOCUMENT_FORMATS[document.format].contentType,
       },

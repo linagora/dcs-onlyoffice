@@ -1,6 +1,6 @@
 import type { FastifyBaseLogger } from 'fastify';
 import type { UserIdentity } from './auth/sessions.ts';
-import type { CarriedLabel, UploadReading } from './binding-signature.ts';
+import type { AlternativeOutcome, CarriedLabel, UploadReading } from './binding-signature.ts';
 import type { FileLabels } from './document-labels.ts';
 import { type Journal, type JournalCategory, type JournalPerson, journalPerson } from './journal.ts';
 import type { PolicyService } from './policy-service.ts';
@@ -71,6 +71,9 @@ export interface DocumentUpload {
   signature: UploadReading['signature'];
   // The mission whose space the file was uploaded into, null for none.
   mission: string | null;
+  // What became of its alternative labels under the policy that governs its
+  // place, when its labels are under another (ADR 0026); null otherwise.
+  alternative: AlternativeOutcome | null;
 }
 
 // A document created from a template in a mission's space, with the base
