@@ -3,7 +3,6 @@ import path from 'node:path';
 import { type Document, XMLSerializer } from '@xmldom/xmldom';
 import type { FastifyInstance, FastifyReply } from 'fastify';
 import type JSZip from 'jszip';
-import { escapeXml } from './adatp4774.ts';
 import { BINDING_NAMESPACE, bindablePartsOf, serializeDocumentBinding } from './adatp4778.ts';
 import { type LabelMapping, labelOfSensitivityLabel } from './label-mapping.ts';
 import { type PlaceRefusal, requestedMission } from './mission-profile/spaces.ts';
@@ -11,7 +10,7 @@ import { appendRelationship, CONTENT_TYPES_PART, customXmlParts, declareContentT
 import { bindingLabelXml, bindingVerdict, DOCX_TYPE, type DocumentLabelOf, type PackageLabels, packageBody, readPackageLabels, XLSX_TYPE } from './package-signing.ts';
 import type { BindingTrust } from './binding-signature.ts';
 import { removeLabelInformation } from './sensitivity-label.ts';
-import { parseXml } from './xml.ts';
+import { escapeXml, parseXml } from './xml.ts';
 
 // The media type of a prepared package of each kind.
 const PACKAGE_TYPES: Readonly<Record<PackageKind, string>> = { 'text-document': DOCX_TYPE, workbook: XLSX_TYPE };

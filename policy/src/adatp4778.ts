@@ -1,6 +1,6 @@
 import type JSZip from 'jszip';
-import { escapeXml } from './adatp4774.ts';
 import { CONTENT_TYPES_PART, customXmlParts, mainPartOf, PACKAGE_RELATIONSHIPS_PART, type PackageKind, partNamesOf, RELATIONSHIPS_PART } from './opc.ts';
+import { escapeXml } from './xml.ts';
 
 export const BINDING_NAMESPACE = 'urn:nato:stanag:4778:bindinginformation:1:0';
 

@@ -33,6 +33,15 @@ export function parseXml(text: string): ParsedXml {
   return { ok: false, error: `not well-formed XML (${problems.join('; ')})` };
 }
 
+export function escapeXml(value: string): string {
+  return value
+    .replaceAll('&', '&amp;')
+    .replaceAll('<', '&lt;')
+    .replaceAll('>', '&gt;')
+    .replaceAll('"', '&quot;')
+    .replaceAll("'", '&apos;');
+}
+
 // The child elements of an element, in any namespace.
 export function childElements(parent: Element): Element[] {
   const result: Element[] = [];

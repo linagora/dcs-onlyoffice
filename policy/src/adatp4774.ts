@@ -1,7 +1,7 @@
 import type { Element } from '@xmldom/xmldom';
 import { requireTagSet, type Label, type LabelRequest } from './labels.ts';
 import type { SecurityPolicy } from './spif/model.ts';
-import { childElements, childrenNamed, parseXml } from './xml.ts';
+import { childElements, childrenNamed, escapeXml, parseXml } from './xml.ts';
 
 export const LABEL_NAMESPACE = 'urn:nato:stanag:4774:confidentialitymetadatalabel:1:0';
 
@@ -182,13 +182,4 @@ export function reviewDateFor(creation: Date, reviewPeriodYears: number): Date {
 
 function formatDateTime(date: Date): string {
   return date.toISOString().replace(/\.\d{3}Z$/, 'Z');
-}
-
-export function escapeXml(value: string): string {
-  return value
-    .replaceAll('&', '&amp;')
-    .replaceAll('<', '&lt;')
-    .replaceAll('>', '&gt;')
-    .replaceAll('"', '&quot;')
-    .replaceAll("'", '&apos;');
 }

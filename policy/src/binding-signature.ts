@@ -2,7 +2,7 @@ import { type BinaryLike, createPublicKey, type KeyLike, KeyObject, X509Certific
 import type { KeySigner } from '@dcs/pkcs11';
 import { type Element, XMLSerializer } from '@xmldom/xmldom';
 import { type HashAlgorithm, type SignatureAlgorithm, SignedXml } from 'xml-crypto';
-import { escapeXml, LABEL_NAMESPACE } from './adatp4774.ts';
+import { LABEL_NAMESPACE } from './adatp4774.ts';
 import { BINDING_NAMESPACE, DOCUMENT_BINDING_ID, packPartName, packUri, serializeAlternativeContainer, serializeDocumentBinding } from './adatp4778.ts';
 import {
   type AcceptedAlgorithms,
@@ -20,7 +20,7 @@ import {
   signingCurveFor,
 } from './algorithms.ts';
 import { type Distrust, distinguishedName, MAX_PATH_CERTIFICATES, type RevokedReason, type SignatureTrust, type StatusUnknownReason, type UntrustedReason } from './certification-paths.ts';
-import { childElements, childrenNamed, childrenWithLocalName, parentElementOf, parseXml } from './xml.ts';
+import { childElements, childrenNamed, childrenWithLocalName, escapeXml, parentElementOf, parseXml } from './xml.ts';
 
 // Mission profiles are signed as bindings are (mission-profile/signatures.ts).
 export const SIGNATURE_NAMESPACE = 'http://www.w3.org/2000/09/xmldsig#';
