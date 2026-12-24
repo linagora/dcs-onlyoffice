@@ -4,7 +4,7 @@ import type { BindingSignatures } from './binding-signature.ts';
 import { withoutSignature } from './binding.ts';
 import type { PortalConfig } from './config.ts';
 import { type FileLabels, fileLabelsOf } from './document-labels.ts';
-import { DocumentQueues } from './document-queues.ts';
+import type { DocumentQueues } from './document-queues.ts';
 import { DOCUMENT_FORMATS, findDocument, type SaveKind, saveDocumentContent, type StoredDocument } from './documents.ts';
 import type { EditingSessions } from './editing-sessions.ts';
 import { INTERNAL_DOCUMENTS_PATH, internalDocumentUrl } from './editor-config.ts';
@@ -18,18 +18,22 @@ import {
   readVerifiedDownloadUrl,
   toInternalUrl,
 } from './onlyoffice.ts';
+import type { Releases } from './releases.ts';
 
 interface DocumentParams {
   id: string;
 }
 
 // What a save needs besides the file: the policy service's signature of its
-// binding, the journal that records the labels it lowers, and the editing
-// sessions that follow it.
+// binding, the journal that records the labels it lowers, the editing
+// sessions that follow it, the releases it ends, and the documents' queues,
+// which releases share.
 export interface SaveServices {
   signatures: BindingSignatures;
   labelJournal: LabelJournal;
   editingSessions: EditingSessions;
+  releases: Releases;
+  queues: DocumentQueues;
 }
 
 // Routes the Document Server calls to load and save documents.
@@ -64,7 +68,12 @@ export function registerDocumentServerRoutes(app: FastifyInstance, config: Porta
     if (callback.joined.length > 0) {
       admitInBackground(config, services.editingSessions, request.log, request.params.id, callback);
     }
-    const saved = await callbackQueues.run(request.params.id, async () => storeCallbackFile(config, services, request.log, request.params.id, callback));
+    // The Document Server may call back for a document while an earlier
+    // callback is still downloading or writing it. Each document's callbacks
+    // run one at a time, in arrival order, in the document's queue, so that an
+    // older snapshot never replaces a newer one and a callback from an ended
+    // session meets the new key.
+    const saved = await services.queues.run(request.params.id, async () => storeCallbackFile(config, services, request.log, request.params.id, callback));
     if (saved === 'failed') {
       request.log.error({ documentId: request.params.id, status: callback.status }, 'Saving the document failed');
       return reply.send(CALLBACK_FAILED);
@@ -103,12 +112,6 @@ function isForwarded(request: FastifyRequest): boolean {
 }
 
 type CallbackOutcome = 'saved' | 'ignored' | 'failed';
-
-// The Document Server may call back for a document while an earlier callback
-// is still downloading or writing it. Each document's callbacks run one at a
-// time, in arrival order, so that an older snapshot never replaces a newer one
-// and a callback from an ended session meets the new key.
-const callbackQueues = new DocumentQueues();
 
 // Whoever joins a session is decided again, against the stored base label:
 // the Document Server waits for the callback's answer, so this runs aside.
@@ -201,6 +204,7 @@ async function storeCallbackFile(
   if (saved === null) {
     return 'failed';
   }
+  await services.releases.endUnissued(documentId, signing.file.alternatives, editingSessions.people('session', sessionUsers));
   if (before !== null && after !== null) {
     // Logged in the background: the Document Server waits for this answer.
     services.labelJournal.recordSave(documentId, before, after, editingSessions.people('session', sessionUsers)).catch((error: unknown) => {

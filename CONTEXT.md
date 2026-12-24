@@ -194,6 +194,14 @@ _Avoid_: hidden document, protected document
 The label of the whole document, computed from its base label and its portion labels, and bound to the file as ADatP-4778.2 prescribes, in a binding the policy service signs. It keeps the time it was set, and the date of its review, as long as it stays the same.
 _Avoid_: global label, rollup
 
+**Alternative label**:
+A label under another security policy that stands for one of a document's labels, its document label, its base label or a portion label, which the equivalences of a SPIF give it; the label authority binds a document's alternative labels under one policy apart from its own labels, and signs them apart. Readers who work under that policy see them in place of the labels they stand for; who may open the document or a portion still follows its own labels.
+_Avoid_: translated label, equivalent label
+
+**Release**:
+A document's having alternative labels under another security policy than its own, which someone who may modify it and whose clearance allows all its labels asks for, and which every save gives again until someone ends the release or a label has no equivalent there. It changes nothing of who may open the document.
+_Avoid_: export (for the concept); a mission profile's release nations, its `Release` element, are the nations its documents may be released to, not releases
+
 **Page marking**:
 The marking of the document label, repeated at the top and the bottom of every page. In a text document it sits in a place of its own that authors cannot edit; in a workbook, in the headers and footers of every sheet, which only printing and PDF show.
 _Avoid_: banner, header label

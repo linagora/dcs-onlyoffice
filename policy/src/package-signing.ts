@@ -6,8 +6,11 @@ import { LABEL_NAMESPACE } from './adatp4774.ts';
 import { BINDING_NAMESPACE, bindablePartsOf, serializeDocumentBinding, tablePartsOf } from './adatp4778.ts';
 import type { SigningAlgorithms } from './algorithms.ts';
 import { holdsSecret } from './bearer.ts';
+import type { AlternativeRefusal } from './alternative-labels.ts';
 import {
   type AlterationReason,
+  type AlternativeKind,
+  type AlternativeLabels,
   bindingAltered,
   type BindingSigner,
   type BindingTrust,
@@ -16,6 +19,7 @@ import {
   type ServedDocument,
   signedDocumentBinding,
   verifyDocumentBinding,
+  withAlternativeContainer,
 } from './binding-signature.ts';
 import type { PlaceRefusal } from './mission-profile/spaces.ts';
 import { customXmlParts, declaredContentTypes, loadPackage, mainPartOf, partNamesOf } from './opc.ts';
@@ -44,6 +48,9 @@ const LATEST_SIGNATURE_HEADER = 'x-latest-signature';
 // The mission whose space a saved document belongs to, URI-encoded; none
 // for a document outside any mission.
 const DOCUMENT_MISSION_HEADER = 'x-document-mission';
+// The policies the portal releases a document under, each URI-encoded,
+// separated by commas; none for a document it releases under none.
+const DOCUMENT_RELEASES_HEADER = 'x-document-releases';
 
 // The document label that a base label and portion labels give, as the panel
 // computes it: its code and its ADatP-4774 label element, which keeps the
@@ -73,8 +80,37 @@ export interface PackageSignatureOptions {
   // (ADR 0022); a document without a base label counts as one with the
   // default label of the policy that governs outside missions.
   placeRefusalOf: (mission: string | null, baseCode: string | null, portionCodes: readonly string[]) => PlaceRefusal | null;
+  alternativesOf: AlternativesOf;
   now: () => Date;
 }
+
+// The alternative labels that a save's labels give, as ADatP-4774 label
+// elements, under each policy the portal releases the document under, and
+// under the policy that governs its place when they are under another; and,
+// for each of these policies, whether they were issued, or why not.
+export type AlternativesOf = (save: AlternativesRequest) => { issued: IssuedAlternatives[]; report: AlternativeReport[] };
+
+export interface AlternativesRequest {
+  mission: string | null;
+  releases: readonly string[];
+  baseCode: string | null;
+  portionCodes: readonly string[];
+  // The document's originator label, whose dates the alternative labels
+  // take.
+  documentLabelXml: string;
+}
+
+// The alternative labels under one policy: of the document, of its base
+// label and of each portion, in their order.
+export interface IssuedAlternatives {
+  policy: string;
+  kind: AlternativeKind;
+  document: string;
+  base: string;
+  portions: string[];
+}
+
+export type AlternativeReport = { policy: string; kind: AlternativeKind; issued: true } | { policy: string; kind: AlternativeKind; issued: false; refusal: AlternativeRefusal };
 
 export interface PackageBinding {
   part: string;
@@ -88,6 +124,10 @@ export interface PackageLabels {
   unreadableBindings: string[];
   baseCode: string | null;
   portionCodes: string[];
+  // The part that holds the base label, null without one, and the part of
+  // each portion, in the order of their labels, null for one without a part.
+  documentPart: string | null;
+  portionParts: (string | null)[];
 }
 
 // The portal has the policy service sign the binding of each save it stores
@@ -114,6 +154,10 @@ export function registerPackageSignatures(app: FastifyInstance, options: Package
     const place = missionOf(request);
     if (!place.ok) {
       return reply.code(400).send({ error: `The ${DOCUMENT_MISSION_HEADER} header must be a URI-encoded mission identifier` });
+    }
+    const releases = releasesOf(request);
+    if (releases === null) {
+      return reply.code(400).send({ error: `The ${DOCUMENT_RELEASES_HEADER} header must list URI-encoded policy names, separated by commas` });
     }
     const { zip } = received;
     const labels = await readPackageLabels(zip);
@@ -150,8 +194,20 @@ export function registerPackageSignatures(app: FastifyInstance, options: Package
     const written = await partsWritten(zip, writtenParts);
     const replacement = before === computed.code ? null : { before, after: computed.code };
     const signing = { signer, signWith, now: options.now(), documentId: headerOf(request, DOCUMENT_ID_HEADER) };
+    const alternatives = options.alternativesOf({
+      mission: place.mission,
+      releases,
+      baseCode: labels.baseCode,
+      portionCodes: labels.portionCodes,
+      documentLabelXml: computed.labelXml,
+    });
     try {
-      return { signed: { part: binding.part, ...signedDocumentBinding(computed.labelXml, parts, contentTypes, signing) }, parts: written, replacement };
+      const signed = signedDocumentBinding(computed.labelXml, parts, contentTypes, signing);
+      const xml = alternatives.issued.reduce(
+        (bindingXml, issued) => withAlternativeContainer(bindingXml, alternativeLabelsOf(issued, [...parts.keys()], labels), parts, contentTypes, signing),
+        signed.xml,
+      );
+      return { signed: { part: binding.part, xml, signatureValue: signed.signatureValue }, parts: written, replacement, alternatives: alternatives.report };
     } catch (error: unknown) {
       if (!(error instanceof SignerUnavailable)) {
         throw error;
@@ -181,10 +237,50 @@ export function registerPackageSignatures(app: FastifyInstance, options: Package
   });
 }
 
-// The document the portal says it serves a package as, and the latest
-// signature it stored for that document.
+// The document the portal says it serves a package as, the latest signature
+// it stored for that document, and the policies it releases the document
+// under, when it says so; a header that does not decode says nothing.
 export function servedDocumentOf(request: FastifyRequest): ServedDocument {
-  return { documentId: headerOf(request, DOCUMENT_ID_HEADER), latestSignature: headerOf(request, LATEST_SIGNATURE_HEADER) };
+  return {
+    documentId: headerOf(request, DOCUMENT_ID_HEADER),
+    latestSignature: headerOf(request, LATEST_SIGNATURE_HEADER),
+    releases: request.headers[DOCUMENT_RELEASES_HEADER] === undefined ? null : releasesOf(request),
+  };
+}
+
+// The policies the portal releases a document under, none without the
+// header; null for a header that does not decode.
+export function releasesOf(request: FastifyRequest): string[] | null {
+  const header = headerOf(request, DOCUMENT_RELEASES_HEADER);
+  if (header === null) {
+    return [];
+  }
+  try {
+    return header.split(',').map((policy) => decodeURIComponent(policy.trim()));
+  } catch (error: unknown) {
+    if (error instanceof URIError) {
+      return null;
+    }
+    throw error;
+  }
+}
+
+// The MetadataBindings of a container of alternative labels: the document's
+// label bound to every part the originator's binds, the base label's to the
+// part that holds it, and each portion label's to its portion's part, when
+// the package holds these parts.
+export function alternativeLabelsOf(issued: IssuedAlternatives, parts: readonly string[], labels: PackageLabels): AlternativeLabels {
+  return {
+    kind: issued.kind,
+    labels: [
+      { name: 'document', labelXml: issued.document, parts },
+      ...(labels.documentPart === null ? [] : [{ name: 'base', labelXml: issued.base, parts: [labels.documentPart] }]),
+      ...issued.portions.flatMap((labelXml, index) => {
+        const part = labels.portionParts[index] ?? null;
+        return part === null ? [] : [{ name: `portion-${index + 1}`, labelXml, parts: [part] }];
+      }),
+    ],
+  };
 }
 
 // The parts written, as the portal stores them.
@@ -200,7 +296,7 @@ function headerOf(request: FastifyRequest, name: string): string | null {
 
 // The mission whose space the portal saves a document of, null for one
 // outside any mission; not ok for a header that does not decode.
-function missionOf(request: FastifyRequest): { ok: true; mission: string | null } | { ok: false } {
+export function missionOf(request: FastifyRequest): { ok: true; mission: string | null } | { ok: false } {
   const header = headerOf(request, DOCUMENT_MISSION_HEADER);
   if (header === null) {
     return { ok: true, mission: null };
@@ -273,7 +369,7 @@ export async function bindingVerdict(
   zip: JSZip,
   labels: PackageLabels,
   trust: BindingTrust,
-  served: ServedDocument = { documentId: null, latestSignature: null },
+  served: ServedDocument = { documentId: null, latestSignature: null, releases: null },
 ): Promise<BindingVerification | { status: 'unlabelled' }> {
   const sole = soleBinding(labels);
   if (!sole.ok) {
@@ -312,7 +408,9 @@ export async function readPackageLabels(zip: JSZip): Promise<PackageLabels> {
   const bindings: PackageBinding[] = [];
   const unreadableBindings: string[] = [];
   let baseCode: string | null = null;
+  let documentPart: string | null = null;
   const partLabels = new Map<string, string>();
+  const portionPartNames = new Map<string, string>();
   for (const part of await customXmlParts(zip)) {
     const xml = (await zip.file(part)?.async('string')) ?? '';
     const parsed = parseXml(xml);
@@ -325,37 +423,54 @@ export async function readPackageLabels(zip: JSZip): Promise<PackageLabels> {
     }
     if (root?.namespaceURI === DOCUMENT_NAMESPACE && root.localName === 'document') {
       baseCode = root.getAttribute('base') || null;
+      documentPart = part;
     }
     const id = root?.getAttribute('id') || null;
     const label = root?.getAttribute('label') || null;
-    if (root?.namespaceURI === PORTION_NAMESPACE && root.localName === 'portion' && id !== null && label !== null) {
-      partLabels.set(id, label);
-    }
-  }
-  const portionCodes = (await mainPartOf(zip))?.kind === 'workbook' ? await workbookPortionCodes(zip, partLabels) : await textDocumentPortionCodes(zip);
-  return { bindings, unreadableBindings, baseCode, portionCodes };
-}
-
-// The portion labels a text document's placeholders, its content controls,
-// hold in their tags.
-async function textDocumentPortionCodes(zip: JSZip): Promise<string[]> {
-  const portionCodes: string[] = [];
-  for (const part of partNamesOf(zip).filter((file) => PLACEHOLDER_PART.test(file))) {
-    const root = await rootOf(zip, part);
-    for (const tag of Array.from(root?.getElementsByTagNameNS(WORD_NAMESPACE, 'tag') ?? [])) {
-      const label = portionLabelOf(tag.getAttributeNS(WORD_NAMESPACE, 'val'));
+    if (root?.namespaceURI === PORTION_NAMESPACE && root.localName === 'portion' && id !== null) {
+      portionPartNames.set(id, part);
       if (label !== null) {
-        portionCodes.push(label);
+        partLabels.set(id, label);
       }
     }
   }
-  return portionCodes;
+  const portions = (await mainPartOf(zip))?.kind === 'workbook' ? await workbookPortions(zip, partLabels) : await textDocumentPortions(zip);
+  return {
+    bindings,
+    unreadableBindings,
+    baseCode,
+    portionCodes: portions.map(({ code }) => code),
+    documentPart,
+    portionParts: portions.map(({ id }) => portionPartNames.get(id) ?? null),
+  };
 }
 
-// The labels of a workbook's portions, by the portion id: a portion counts
-// when its part and its placeholder's user protected range, titled with its
-// id, are both present (ADR 0006).
-async function workbookPortionCodes(zip: JSZip, partLabels: ReadonlyMap<string, string>): Promise<string[]> {
+// A portion's id and label.
+interface PortionLabel {
+  id: string;
+  code: string;
+}
+
+// The portions of a text document's placeholders, its content controls,
+// whose tags hold their ids and labels.
+async function textDocumentPortions(zip: JSZip): Promise<PortionLabel[]> {
+  const portions: PortionLabel[] = [];
+  for (const part of partNamesOf(zip).filter((file) => PLACEHOLDER_PART.test(file))) {
+    const root = await rootOf(zip, part);
+    for (const tag of Array.from(root?.getElementsByTagNameNS(WORD_NAMESPACE, 'tag') ?? [])) {
+      const portion = portionOfTag(tag.getAttributeNS(WORD_NAMESPACE, 'val'));
+      if (portion !== null) {
+        portions.push(portion);
+      }
+    }
+  }
+  return portions;
+}
+
+// The portions of a workbook, with the labels their parts hold: a portion
+// counts when its part and its placeholder's user protected range, titled
+// with its id, are both present (ADR 0006).
+async function workbookPortions(zip: JSZip, partLabels: ReadonlyMap<string, string>): Promise<PortionLabel[]> {
   const anchored = new Set<string>();
   for (const part of partNamesOf(zip).filter((file) => WORKSHEET_PART.test(file))) {
     const root = await rootOf(zip, part);
@@ -366,7 +481,7 @@ async function workbookPortionCodes(zip: JSZip, partLabels: ReadonlyMap<string, 
       anchored.add(range.getAttribute('name') ?? '');
     }
   }
-  return [...partLabels].filter(([id]) => anchored.has(id)).map(([, label]) => label);
+  return [...partLabels].filter(([id]) => anchored.has(id)).map(([id, code]) => ({ id, code }));
 }
 
 // A part's root element, null when the part is missing or not well-formed
@@ -378,11 +493,11 @@ async function rootOf(zip: JSZip, part: string): Promise<Element | null> {
 }
 
 // A placeholder's tag names its portion and its label.
-function portionLabelOf(tag: string | null): string | null {
+function portionOfTag(tag: string | null): PortionLabel | null {
   try {
     const parsed: unknown = JSON.parse(tag ?? 'null');
     return typeof parsed === 'object' && parsed !== null && 'id' in parsed && typeof parsed.id === 'string' && 'label' in parsed && typeof parsed.label === 'string'
-      ? parsed.label
+      ? { id: parsed.id, code: parsed.label }
       : null;
   } catch (error: unknown) {
     if (error instanceof SyntaxError) {
@@ -392,7 +507,7 @@ function portionLabelOf(tag: string | null): string | null {
   }
 }
 
-async function partsOf(zip: JSZip, names: readonly string[]): Promise<Map<string, Uint8Array>> {
+export async function partsOf(zip: JSZip, names: readonly string[]): Promise<Map<string, Uint8Array>> {
   const parts = new Map<string, Uint8Array>();
   for (const name of names) {
     const bytes = await zip.file(name)?.async('uint8array');

@@ -67,9 +67,10 @@ test('the French officer uploads an unlabelled DOCX, which opens in the editor w
   await downloadLink.click();
   expect((await download).suggestedFilename()).toBe(UPLOADED_NAME);
 
-  // The journal records the upload: the document, the person, the base label
-  // and no mission, since the file went into no mission's space, without any
-  // of the document's text.
+  // The journal records the upload: the document, the person, the base label,
+  // no mission, since the file went into no mission's space, and no
+  // alternative label, since the policy of its labels governs there, without
+  // any of the document's text.
   await expect.poll(() => documentLogEntries(since, 'Document uploaded', documentId)).toEqual([
     {
       level: 30,
@@ -81,6 +82,7 @@ test('the French officer uploads an unlabelled DOCX, which opens in the editor w
       read: null,
       signature: 'absent',
       mission: null,
+      alternative: null,
       user: 'alice',
       lowering: false,
       people: [{ role: 'author', id: 'alice', name: 'Alice Martin', email: 'alice.martin@dcs.test' }],

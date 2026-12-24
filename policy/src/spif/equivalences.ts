@@ -193,7 +193,9 @@ function atReception(applied: EquivalenceApplied): boolean {
   return applied !== 'encrypt';
 }
 
-function atOrigination(applied: EquivalenceApplied): boolean {
+// Whether an equivalence applies when a label is issued for the other policy:
+// "encrypt" or "both" (ADatP-4774.1 section 3.6).
+export function atOrigination(applied: EquivalenceApplied): boolean {
   return applied !== 'decrypt';
 }
 

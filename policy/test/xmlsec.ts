@@ -17,6 +17,8 @@ export interface XmlsecVerification {
   manifest: string | null;
   // The package parts the signature's Manifest references.
   references: string[];
+  // What xmlsec1 wrote, for the message of a test that fails.
+  output: string;
 }
 
 // The package file a pack:/// address names: percent-encoded characters, such
@@ -28,12 +30,14 @@ function partNameOf(uri: string): string {
 // Verifies a signed binding with xmlsec1, the independent verifier, against a
 // certificate, with the package parts that its references name, in its
 // Manifests or in its signed info, mapped to their pack:/// addresses.
-// `alter` may change the extracted parts first.
+// `alter` may change the extracted parts first. xmlsec1 verifies the first
+// signature, or the one whose Id is `signatureId`.
 export async function verifyWithXmlsec(
   docx: Uint8Array,
   bindingXml: string,
   certificate: string,
   alter: (directory: string) => Promise<void> = async () => {},
+  signatureId: string | null = null,
 ): Promise<XmlsecVerification> {
   const directory = await mkdtemp(path.join(tmpdir(), 'binding-parts-'));
   try {
@@ -59,12 +63,15 @@ export async function verifyWithXmlsec(
         '--enabled-reference-uris',
         'empty,same-doc,remote',
         ...maps,
+        // xmlsec1 finds a signature by its Id once told the attribute is one.
+        ...(signatureId === null ? [] : [`--id-attr:Id`, `${SIGNATURE_NAMESPACE}:Signature`, '--node-id', signatureId]),
         path.join(directory, 'binding.xml'),
       ],
       { encoding: 'utf8' },
     );
-    const report = /Manifests References \(ok\/all\): (\d+\/\d+)/.exec(`${result.stdout}${result.stderr}`);
-    return { status: result.status, manifest: report?.[1] ?? null, references: uris.map(partNameOf) };
+    const output = `${result.stdout}${result.stderr}`;
+    const report = /Manifests References \(ok\/all\): (\d+\/\d+)/.exec(output);
+    return { status: result.status, manifest: report?.[1] ?? null, references: uris.map(partNameOf), output };
   } finally {
     await rm(directory, { recursive: true, force: true });
   }

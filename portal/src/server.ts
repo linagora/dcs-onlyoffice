@@ -21,6 +21,7 @@ import { createDocumentInSpace, missionOpenTo, missionSpacesOf, openMissionsOf }
 import { type CopyPlace, LabelJournal, type PortionState } from './label-journal.ts';
 import { type DocumentDecision, DocumentAccessCheck } from './document-access.ts';
 import { policyOfCode, StoredLabels, storedPortionPartOf } from './document-labels.ts';
+import { DocumentQueues } from './document-queues.ts';
 import { registerDocumentServerRoutes } from './document-server-routes.ts';
 import { EditingSessions } from './editing-sessions.ts';
 import { registerErrorHandler } from './errors.ts';
@@ -29,19 +30,22 @@ import {
   DOCUMENT_FORMATS,
   fileNameOf,
   findDocument,
-  latestSignatureOf,
   listDocuments,
   listTemplates,
   moveDocumentToNewKey,
+  type StoredDocument,
 } from './documents.ts';
 import { buildEditorConfig, type EditorMode, isEditorLanguage, signEditorConfig } from './editor-config.ts';
 import { type CommandService, requestForceSave } from './onlyoffice.ts';
 import { registerOpentdfRelay } from './opentdf-relay.ts';
 import {
+  type ListedDocument,
+  type ReleasePageView,
   renderDocumentListPage,
   renderEditorPage,
   renderMessagePage,
   renderPortionPage,
+  renderReleasePage,
   renderRestrictedDocumentPage,
   renderSavingDocumentPage,
   sendMessagePage,
@@ -49,6 +53,7 @@ import {
 import { registerPluginRoutes } from './plugin-routes.ts';
 import { registerPolicyRelay } from './policy-relay.ts';
 import { PolicyService } from './policy-service.ts';
+import { governingAlternativeOf, governingAlternativesOf, Releases } from './releases.ts';
 import { SealedCopies } from './sealed-copies.ts';
 import { registerUploads, UPLOAD_LIMIT_MEGABYTES } from './uploads.ts';
 
@@ -136,8 +141,18 @@ export function buildServer(config: PortalConfig): FastifyInstance {
   const documentAccess = new DocumentAccessCheck(policyService, storedLabels, app.log);
   const labelJournal = new LabelJournal(policyService, journal, app.log);
   const bindingSignatures = new BindingSignatures(config.policyInternalUrl, config.bindingSignatureSecret, journal, app.log, async (id) =>
-    latestSignatureOf(config.documentsDirectory, id),
+    findDocument(config.documentsDirectory, id),
   );
+  // Saves, releases and their ends run one at a time for each document.
+  const documentQueues = new DocumentQueues();
+  const releases = new Releases({
+    policyInternalUrl: config.policyInternalUrl,
+    secret: config.bindingSignatureSecret,
+    documentsDirectory: config.documentsDirectory,
+    queues: documentQueues,
+    journal,
+    log: app.log,
+  });
   const sealedCopies = new SealedCopies(
     {
       policyInternalUrl: config.policyInternalUrl,
@@ -147,7 +162,7 @@ export function buildServer(config: PortalConfig): FastifyInstance {
     },
     journal,
     app.log,
-    async (id) => latestSignatureOf(config.documentsDirectory, id),
+    async (id) => findDocument(config.documentsDirectory, id),
   );
   const commands: CommandService = { internalUrl: config.onlyofficeInternalUrl, secret: config.onlyofficeJwtSecret };
   const editingSessions = new EditingSessions(
@@ -176,13 +191,64 @@ export function buildServer(config: PortalConfig): FastifyInstance {
   app.addHook('onClose', async () => {
     clearInterval(clearanceCheck);
   });
+  // A document the person may not open is shown by the marking of its base
+  // label, which is that of the alternative label under the policy that
+  // governs the document's place that stands for it, when its stored file
+  // holds one, as the panel would show it (ADR 0026).
+  const governingCodeOf = async (document: StoredDocument, decision: DocumentDecision): Promise<string | null> => {
+    if (decision.open || decision.reason !== 'clearance') {
+      return null;
+    }
+    const labels = await storedLabels.of(document);
+    return labels.alternatives ? governingAlternativeOf(await releases.of(document), labels.base) : null;
+  };
   // A document the person may not open answers every address the same way,
   // without its name.
-  const refuse = (reply: FastifyReply, user: UserIdentity, decision: Exclude<DocumentDecision, { open: true }>): FastifyReply =>
-    reply
+  const refuse = async (reply: FastifyReply, user: UserIdentity, document: StoredDocument, decision: Exclude<DocumentDecision, { open: true }>): Promise<FastifyReply> => {
+    const code = await governingCodeOf(document, decision);
+    const marking = code === null ? null : ((await documentAccess.markingsOf(user, [code]))[0] ?? null);
+    return reply
       .code(decision.reason === 'clearance' ? 403 : 503)
       .type('text/html; charset=utf-8')
-      .send(renderRestrictedDocumentPage(user, decision));
+      .send(renderRestrictedDocumentPage(user, marking === null || decision.reason !== 'clearance' ? decision : { ...decision, marking }));
+  };
+  const withGoverningMarkings = async (user: UserIdentity, listed: ListedDocument[]): Promise<ListedDocument[]> => {
+    const alternatives = await Promise.all(listed.map(async ({ document, decision }) => governingCodeOf(document, decision)));
+    const codes = alternatives.filter((code): code is string => code !== null);
+    const markings = codes.length === 0 ? [] : await documentAccess.markingsOf(user, codes);
+    return listed.map((entry, index) => {
+      const code = alternatives[index] ?? null;
+      const marking = code === null ? null : (markings[codes.indexOf(code)] ?? null);
+      return marking === null || entry.decision.open || entry.decision.reason !== 'clearance' ? entry : { ...entry, decision: { ...entry.decision, marking } };
+    });
+  };
+  // Only someone who may modify a document releases it, or ends a release:
+  // someone who may open it, in its editor, outside any mission or in the
+  // space of a mission open to them (ADR 0022); the label authority then
+  // decides on their clearance.
+  const modifiable = async (request: FastifyRequest<{ Params: DocumentParams }>, reply: FastifyReply): Promise<{ user: UserIdentity; document: StoredDocument } | null> => {
+    const document = await findDocument(config.documentsDirectory, request.params.id);
+    if (document === null) {
+      await reply.code(404).send({ error: 'Document not found' });
+      return null;
+    }
+    const { user } = requireSession(request);
+    const decision = await documentAccess.decideOne(user, document);
+    if (!decision.open) {
+      await refuse(reply, user, document, decision);
+      return null;
+    }
+    const open = document.mission === null ? null : await missionOpenTo(policyService, user, request.log, document.mission);
+    if (open !== null && !open.ok) {
+      await sendMessagePage(reply, 503, 'Release unavailable', 'The policy service cannot tell which missions are open to you. Try again later.');
+      return null;
+    }
+    if (open !== null && open.mission === null) {
+      await sendMessagePage(reply, 403, 'Release refused', 'The mission of this document is no longer open: it is read only.');
+      return null;
+    }
+    return { user, document };
+  };
 
   app.get('/', async (request, reply) => {
     const session = requireSession(request);
@@ -191,9 +257,14 @@ export function buildServer(config: PortalConfig): FastifyInstance {
       listTemplates(config.templatesDirectory),
       openMissionsOf(policyService, session.user, request.log),
     ]);
-    storedLabels.retain(new Set(documents.map((document) => document.id)));
+    const ids = new Set(documents.map((document) => document.id));
+    storedLabels.retain(ids);
+    releases.retain(ids);
     const decisions = await documentAccess.decide(session.user, documents);
-    const listed = documents.map((document, index) => ({ document, decision: decisions[index] ?? { open: false, reason: 'unavailable' } as const }));
+    const listed = await withGoverningMarkings(
+      session.user,
+      documents.map((document, index) => ({ document, decision: decisions[index] ?? { open: false, reason: 'unavailable' } as const })),
+    );
     return reply
       .type('text/html; charset=utf-8')
       .send(
@@ -284,7 +355,7 @@ export function buildServer(config: PortalConfig): FastifyInstance {
     const { user } = requireSession(request);
     const decision = await documentAccess.decideOne(user, document);
     if (!decision.open) {
-      return refuse(reply, user, decision);
+      return refuse(reply, user, document, decision);
     }
     // A document of a mission that is no longer open opens to be read only,
     // without an editing session (ADR 0022), as when the policy service
@@ -300,12 +371,26 @@ export function buildServer(config: PortalConfig): FastifyInstance {
     if (editingSessions.isRetiring(document.id)) {
       return reply.code(503).header('Retry-After', '2').type('text/html; charset=utf-8').send(renderSavingDocumentPage(user));
     }
+    const storedFileLabels = await storedLabels.of(document);
+    const held = storedFileLabels.alternatives ? await releases.of(document) : null;
+    const governing = governingAlternativesOf(held);
     const editorConfig = await signEditorConfig(
-      buildEditorConfig(document, { id: user.id, name: user.name }, plugin, mode, language, config, mission?.policy ?? policyOfCode((await storedLabels.of(document)).base)),
+      buildEditorConfig(document, { id: user.id, name: user.name }, plugin, mode, language, config, mission?.policy ?? policyOfCode(storedFileLabels.base), {
+        releases: document.releases,
+        governingAlternatives: governing === null ? null : { policy: governing.policy, labels: governing.labels },
+      }),
       config.onlyofficeJwtSecret,
     );
     editingSessions.remember(document, user);
-    const screenMarking = DOCUMENT_FORMATS[document.format].screenMarked ? { initial: await documentAccess.documentLabelMarkingOf(user, document) } : null;
+    // The document label shows as its alternative label under the policy that
+    // governs the place, as the panel shows it (ADR 0026).
+    const shownDocumentLabel = governingAlternativeOf(held, storedFileLabels.label);
+    const screenMarking = DOCUMENT_FORMATS[document.format].screenMarked
+      ? {
+          initial:
+            shownDocumentLabel === null ? await documentAccess.documentLabelMarkingOf(user, document) : ((await documentAccess.markingsOf(user, [shownDocumentLabel]))[0] ?? null),
+        }
+      : null;
     return reply.type('text/html; charset=utf-8').send(
       renderEditorPage({
         title: document.fileName,
@@ -329,7 +414,7 @@ export function buildServer(config: PortalConfig): FastifyInstance {
     const { user } = requireSession(request);
     const decision = await documentAccess.decideOne(user, document);
     if (!decision.open) {
-      return refuse(reply, user, decision);
+      return refuse(reply, user, document, decision);
     }
     const content = await readFile(document.filePath);
     bindingSignatures.checkAside(content, document, 'download', user);
@@ -352,7 +437,7 @@ export function buildServer(config: PortalConfig): FastifyInstance {
       const { user } = requireSession(request);
       const decision = await documentAccess.decideOne(user, document);
       if (!decision.open) {
-        return refuse(reply, user, decision);
+        return refuse(reply, user, document, decision);
       }
       const sealed = await sealedCopies.seal(document, user);
       if (sealed.status === 'refused') {
@@ -373,6 +458,48 @@ export function buildServer(config: PortalConfig): FastifyInstance {
     });
   }
 
+  // The releases of a document under other policies (ADR 0026): the page that
+  // lists them and offers another, and the forms that release the document,
+  // or end a release, which come back to it with what became of them.
+  const releasePage = async (reply: FastifyReply, user: UserIdentity, document: StoredDocument, status: number, notice: ReleasePageView['notice']): Promise<FastifyReply> =>
+    reply
+      .code(status)
+      .type('text/html; charset=utf-8')
+      .send(renderReleasePage(user, { document, targets: (await releases.of(document))?.releaseTargets ?? null, notice }));
+  app.get<{ Params: DocumentParams; Querystring: { released?: unknown; ended?: unknown } }>('/documents/:id/release', async (request, reply) => {
+    const allowed = await modifiable(request, reply);
+    if (allowed === null) {
+      return reply;
+    }
+    const { released, ended } = request.query;
+    const done =
+      typeof released === 'string' ? `Released under ${released}.` : typeof ended === 'string' ? `The release under ${ended} has ended.` : null;
+    return releasePage(reply, allowed.user, allowed.document, 200, done === null ? null : { kind: 'done', text: done });
+  });
+  const releaseRoute = (change: 'release' | 'end') => async (request: FastifyRequest<{ Params: DocumentParams }>, reply: FastifyReply): Promise<FastifyReply> => {
+    const allowed = await modifiable(request, reply);
+    if (allowed === null) {
+      return reply;
+    }
+    const { user, document } = allowed;
+    const policy = request.body instanceof URLSearchParams ? (request.body.get('policy') ?? '') : '';
+    if (policy === '') {
+      return releasePage(reply, user, document, 400, { kind: 'error', text: 'Choose a policy.' });
+    }
+    const outcome = change === 'release' ? await releases.release(document.id, policy, user) : await releases.end(document.id, policy, user);
+    const current = (await findDocument(config.documentsDirectory, document.id)) ?? document;
+    switch (outcome.status) {
+      case 'done':
+        return reply.redirect(`/documents/${document.id}/release?${new URLSearchParams({ [change === 'release' ? 'released' : 'ended']: policy }).toString()}`, 303);
+      case 'refused':
+        return releasePage(reply, user, current, 409, { kind: 'error', text: outcome.message });
+      case 'unavailable':
+        return releasePage(reply, user, current, 503, { kind: 'error', text: 'The label authority could not be reached. Try again later.' });
+    }
+  };
+  app.post<{ Params: DocumentParams }>('/documents/:id/releases', releaseRoute('release'));
+  app.post<{ Params: DocumentParams }>('/documents/:id/releases/end', releaseRoute('end'));
+
   // A protected portion read outside the editor, on its portion page. The
   // portal decides on the document as it does to open it, and hands the page
   // the portion's part as stored, envelope and all: the reader's browser
@@ -391,7 +518,7 @@ export function buildServer(config: PortalConfig): FastifyInstance {
     const { user } = requireSession(request);
     const decision = await documentAccess.decideOne(user, document);
     if (!decision.open) {
-      return refuse(reply, user, decision);
+      return refuse(reply, user, document, decision);
     }
     return reply.type('text/html; charset=utf-8').send(
       renderPortionPage(user, {
@@ -415,7 +542,14 @@ export function buildServer(config: PortalConfig): FastifyInstance {
       return reply.code(decision.reason === 'clearance' ? 403 : 503).send({ error: 'Access denied' });
     }
     const stored = await storedPortionPartOf(await readFile(document.filePath), request.params.portion);
-    return stored ?? reply.code(404).send({ error: 'The stored document holds no such portion' });
+    if (stored === null) {
+      return reply.code(404).send({ error: 'The stored document holds no such portion' });
+    }
+    // The page shows the portion's label as the alternative label the stored
+    // file holds under the policy that governs the document's place, if any
+    // (ADR 0026).
+    const governing = (await storedLabels.of(document)).alternatives ? governingAlternativesOf(await releases.of(document)) : null;
+    return { ...stored, governingAlternatives: governing === null ? null : { policy: governing.policy, labels: governing.labels } };
   });
 
   app.post<{ Params: DocumentParams }>('/documents/:id/forcesave', async (request, reply) => {
@@ -498,7 +632,7 @@ export function buildServer(config: PortalConfig): FastifyInstance {
     return reply.code(outcome === 'failed' ? 502 : 202).send({ outcome });
   });
 
-  registerDocumentServerRoutes(app, config, { signatures: bindingSignatures, labelJournal, editingSessions });
+  registerDocumentServerRoutes(app, config, { signatures: bindingSignatures, labelJournal, editingSessions, releases, queues: documentQueues });
 
   return app;
 }

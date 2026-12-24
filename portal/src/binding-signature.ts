@@ -13,7 +13,11 @@ const STORED_DOCUMENT_LABEL_HEADER = 'x-stored-document-label';
 export const DOCUMENT_ID_HEADER = 'x-document-id';
 export const LATEST_SIGNATURE_HEADER = 'x-latest-signature';
 // The mission whose space a document to sign belongs to, URI-encoded.
-const DOCUMENT_MISSION_HEADER = 'x-document-mission';
+export const DOCUMENT_MISSION_HEADER = 'x-document-mission';
+// The policies a document is released under, URI-encoded and separated by
+// commas: a save gets alternative labels under each (ADR 0026), and a stored
+// file whose alternative labels stand for another release is altered.
+export const DOCUMENT_RELEASES_HEADER = 'x-document-releases';
 // Beyond these, once encoded, the headers could together exceed what the
 // policy service accepts, 16 KiB.
 const STORED_CUSTOM_PROPERTIES_LIMIT = 8 * 1024;
@@ -42,7 +46,18 @@ interface SignatureAnswer {
   // that hold the sensitivity label (ADR 0005).
   parts: WrittenPart[];
   replacement: { before: string | null; after: string } | null;
+  alternatives: AlternativeOutcome[];
 }
+
+// What became of a file's alternative labels under a policy, once signed
+// (ADR 0026): those of a release of the document, or those under the policy
+// that governs its place, issued, or not, with the policy service's
+// refusal, which the journal keeps as it is.
+export type AlternativeOutcome =
+  | { policy: string; kind: AlternativeKind; issued: true }
+  | { policy: string; kind: AlternativeKind; issued: false; refusal: Record<string, unknown> };
+
+export type AlternativeKind = 'release' | 'governing';
 
 // The certificate whose status the policy service could not learn, by its
 // names.
@@ -75,8 +90,9 @@ export type ServedTo = 'document-server' | 'download';
 
 // The stored document a package is, as the policy service needs to know it:
 // the mission whose space it belongs to holds its labels to the mission's
-// terms (ADR 0022).
-type DocumentRef = Pick<StoredDocument, 'id' | 'format' | 'mission'>;
+// terms (ADR 0022), and it gets alternative labels under the policies it is
+// released under (ADR 0026).
+type DocumentRef = Pick<StoredDocument, 'id' | 'format' | 'mission' | 'releases'>;
 
 // A save or an upload that the policy service refuses to sign, with the
 // reason: its labels take the document out of its mission's space, or into
@@ -87,19 +103,43 @@ export interface RefusedSigning {
 }
 
 // A stored document whose file is being served, with the latest signature
-// the portal stored for it when it looked the document up, before it read
-// the file.
-export type CheckedDocument = Pick<StoredDocument, 'id' | 'format' | 'latestSignature'>;
+// the portal stored for it and the policies it releases it under, when it
+// looked the document up, before it read the file.
+export type CheckedDocument = Pick<StoredDocument, 'id' | 'format' | 'latestSignature' | 'releases'>;
 
 // The reason the policy service gives a file whose signature is not the
 // latest the portal sent it.
 export const NOT_THE_LATEST = 'Not the latest signed version';
 
-// A file to store, and the value of its signature: null when the policy
-// service could not sign it.
+// The reason it gives a file that holds the alternative labels of a release
+// the portal did not send it.
+const NO_LONGER_RELEASED = 'Released under a policy the document is no longer released under';
+
+// Whether a file found altered for `reason` was stored after the portal
+// looked its document up, as the document as it is now shows: by a save,
+// when its latest signature moved on since; by a release or the end of one,
+// when its releases changed. A release is recorded before its alternative
+// labels are stored, and the alternative labels of a release that ends are
+// removed before it is (Releases), so that a file read after the lookup never
+// holds the alternative labels of a release that neither the lookup nor the
+// document as it is now has.
+export function supersededSince(reason: string, looked: CheckedDocument, now: CheckedDocument | null): boolean {
+  switch (reason) {
+    case NOT_THE_LATEST:
+      return (now?.latestSignature ?? null) !== looked.latestSignature;
+    case NO_LONGER_RELEASED:
+      return releasesHeader(now?.releases ?? []) !== releasesHeader(looked.releases);
+    default:
+      return false;
+  }
+}
+
+// A file to store, the value of its signature, null when the policy service
+// could not sign it, and what became of its alternative labels, none then.
 export interface SignedFile {
   content: Uint8Array;
   signatureValue: string | null;
+  alternatives: AlternativeOutcome[];
 }
 
 // What becomes of a save: the file to store; or why the portal does not
@@ -176,20 +216,20 @@ export class BindingSignatures {
   #secret: string;
   #journal: Journal;
   #log: FastifyBaseLogger;
-  #latestSignatureOf: (documentId: string) => Promise<string | null>;
+  #currentDocumentOf: (documentId: string) => Promise<CheckedDocument | null>;
 
   constructor(
     policyInternalUrl: string,
     secret: string,
     journal: Journal,
     log: FastifyBaseLogger,
-    latestSignatureOf: (documentId: string) => Promise<string | null>,
+    currentDocumentOf: (documentId: string) => Promise<CheckedDocument | null>,
   ) {
     this.#policyUrl = policyInternalUrl;
     this.#secret = secret;
     this.#journal = journal;
     this.#log = log;
-    this.#latestSignatureOf = latestSignatureOf;
+    this.#currentDocumentOf = currentDocumentOf;
   }
 
   // `stored` is the file as stored before this save. The editor never sees
@@ -210,9 +250,9 @@ export class BindingSignatures {
           this.#log.error({ documentId: document.id, mission: document.mission }, 'A save is not stored: the policy service could not check its labels');
           return { ok: false, refused: UNCHECKED_LABELS };
         }
-        return { ok: true, file: { content: file, signatureValue: null } };
+        return { ok: true, file: { content: file, signatureValue: null, alternatives: [] } };
       case 'none':
-        return { ok: true, file: { content: file, signatureValue: null } };
+        return { ok: true, file: { content: file, signatureValue: null, alternatives: [] } };
     }
   }
 
@@ -269,7 +309,7 @@ export class BindingSignatures {
   // mission's space or outside any mission when it is null; null when the
   // policy service could not sign it.
   async signedUpload(prepared: PreparedUpload, documentId: string, mission: string | null): Promise<SignedFile | RefusedSigning | null> {
-    const written = await this.#withWrittenBinding(prepared.file, { id: documentId, format: prepared.format, mission }, {}, 'The binding of an upload could not be signed');
+    const written = await this.#withWrittenBinding(prepared.file, { id: documentId, format: prepared.format, mission, releases: [] }, {}, 'The binding of an upload could not be signed');
     if (written.outcome === 'refused') {
       return { refused: written.reason };
     }
@@ -289,7 +329,7 @@ export class BindingSignatures {
         file,
         document.format,
         readSignatureAnswer,
-        { ...headers, [DOCUMENT_ID_HEADER]: document.id, ...placed },
+        { ...headers, [DOCUMENT_ID_HEADER]: document.id, [DOCUMENT_RELEASES_HEADER]: releasesHeader(document.releases), ...placed },
         readFailedSigning,
       );
     } catch (error: unknown) {
@@ -316,7 +356,11 @@ export class BindingSignatures {
     }
     return {
       outcome: 'written',
-      file: { content: await zip.generateAsync({ type: 'uint8array', compression: 'DEFLATE' }), signatureValue: answer.signed?.signatureValue ?? null },
+      file: {
+        content: await zip.generateAsync({ type: 'uint8array', compression: 'DEFLATE' }),
+        signatureValue: answer.signed?.signatureValue ?? null,
+        alternatives: answer.alternatives,
+      },
     };
   }
 
@@ -336,12 +380,11 @@ export class BindingSignatures {
 
   async #check(file: Uint8Array, document: CheckedDocument, servedTo: ServedTo, downloader: UserIdentity | null): Promise<void> {
     const documentId = document.id;
-    const served = { [DOCUMENT_ID_HEADER]: documentId, ...(document.latestSignature === null ? {} : { [LATEST_SIGNATURE_HEADER]: document.latestSignature }) };
+    const served = servedHeaders(document);
     const verification = await this.#ask('/bindings/verify', file, document.format, readVerification, served);
-    // A save that came between the lookup and the reading of the file moved
-    // the latest signature on: the file served was the newer one.
-    const superseded =
-      verification.status === 'altered' && verification.reason === NOT_THE_LATEST && (await this.#latestSignatureOf(documentId)) !== document.latestSignature;
+    // A save, a release or the end of one that came between the lookup and
+    // the reading of the file: the file served was the newer one.
+    const superseded = verification.status === 'altered' && supersededSince(verification.reason, document, await this.#currentDocumentOf(documentId));
     const people = downloader === null ? [] : [journalPerson('downloader', downloader)];
     const alert = (level: 'info' | 'warn', message: string, fields: Record<string, unknown>): void => {
       this.#journal.record({ category: 'stored-file', level, message, documentId, fields: { servedTo, ...fields }, people });
@@ -466,6 +509,22 @@ export class BindingSignatures {
   }
 }
 
+// The headers that say which document the portal serves a stored file as:
+// its identifier, the latest signature it stored for it, and the policies
+// it releases it under, none included, so that the alternative labels of an
+// ended release make the file altered.
+export function servedHeaders(document: CheckedDocument): Record<string, string> {
+  return {
+    [DOCUMENT_ID_HEADER]: document.id,
+    ...(document.latestSignature === null ? {} : { [LATEST_SIGNATURE_HEADER]: document.latestSignature }),
+    [DOCUMENT_RELEASES_HEADER]: releasesHeader(document.releases),
+  };
+}
+
+export function releasesHeader(releases: readonly string[]): string {
+  return releases.map(encodeURIComponent).join(',');
+}
+
 function readVerification(body: unknown): BindingVerification | null {
   if (typeof body !== 'object' || body === null || !('status' in body) || !('labelInformationPart' in body)) {
     return null;
@@ -512,10 +571,40 @@ function readSignatureAnswer(body: unknown): SignatureAnswer | null {
   const signatureValue: unknown = typeof signed === 'object' && signed !== null && 'signatureValue' in signed ? signed.signatureValue : null;
   const signedPart = written === null || typeof signatureValue !== 'string' ? null : { ...written, signatureValue };
   const others = readOtherParts(body);
-  if ((signed !== null && signedPart === null) || others === null) {
+  // An answer without labels has no alternative labels to say anything of.
+  const alternatives = 'alternatives' in body ? readAlternativeOutcomes(body.alternatives) : [];
+  if ((signed !== null && signedPart === null) || others === null || alternatives === null) {
     return null;
   }
-  return { signed: signedPart, unsigned: null, ...others };
+  return { signed: signedPart, unsigned: null, ...others, alternatives };
+}
+
+// Null for what does not read as a list of outcomes.
+function readAlternativeOutcomes(value: unknown): AlternativeOutcome[] | null {
+  if (!Array.isArray(value)) {
+    return null;
+  }
+  const outcomes: AlternativeOutcome[] = [];
+  // SAFETY: Array.isArray found an array; its elements are read as unknown.
+  for (const outcome of value as unknown[]) {
+    if (typeof outcome !== 'object' || outcome === null || !('policy' in outcome) || !('kind' in outcome) || !('issued' in outcome)) {
+      return null;
+    }
+    const { policy, kind, issued } = outcome;
+    const refusal: unknown = 'refusal' in outcome ? outcome.refusal : null;
+    if (typeof policy !== 'string' || (kind !== 'release' && kind !== 'governing')) {
+      return null;
+    }
+    if (issued === true) {
+      outcomes.push({ policy, kind, issued });
+    } else if (issued === false && typeof refusal === 'object' && refusal !== null) {
+      // SAFETY: a non-null object, which the journal keeps as it is.
+      outcomes.push({ policy, kind, issued, refusal: refusal as Record<string, unknown> });
+    } else {
+      return null;
+    }
+  }
+  return outcomes;
 }
 
 // The status of the policy service's answer when its token could not sign.
@@ -545,7 +634,7 @@ function readUnsignedAnswer(status: number, body: unknown): SignatureAnswer | nu
   if (binding === null || others === null) {
     return null;
   }
-  return { signed: null, unsigned: { binding, reason: body.error }, ...others };
+  return { signed: null, unsigned: { binding, reason: body.error }, ...others, alternatives: [] };
 }
 
 // The parts other than the binding that a signing answer gives, and the label

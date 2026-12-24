@@ -1,6 +1,7 @@
 import type { JSX } from 'preact';
 import { render } from 'preact';
 import { useEffect, useState } from 'preact/hooks';
+import { type PlaceLabels, readGoverningAlternatives, shownInPlace } from './alternative-labels.ts';
 import { useCopyGuard } from './copy-guard.ts';
 import { EnvelopeClient } from './envelopes.ts';
 import { field } from './json.ts';
@@ -21,7 +22,7 @@ type PortionView =
   | { status: 'reading' }
   | { status: 'gone' }
   | { status: 'failed'; reason: string }
-  | { status: 'read'; portion: StoredPortion; reading: PortionReading; labels: KnownLabels };
+  | { status: 'read'; portion: StoredPortion; reading: PortionReading; labels: KnownLabels; place: PlaceLabels };
 
 // What the portal's page gives the script: the portion, the OpenTDF platform
 // that delivers its key, and whether the page refuses to copy the portion's
@@ -50,9 +51,14 @@ async function readPortion({ documentId, portionId, opentdfUrl }: PortionPageSet
     return { status: 'failed', reason: 'unexpected portion answer' };
   }
   const portion = storedPortionOf(portionId, placeholderLabelCode, part);
+  // The portion's label shows as the alternative label the stored file holds
+  // under the policy that governs the document's place, if any (ADR 0026).
+  const alternatives = readGoverningAlternatives(field(body, 'governingAlternatives'));
+  const alternativeCodes = alternatives?.labels.map(({ code }) => code) ?? [];
   const reader = new PortionReader(new EnvelopeClient(opentdfUrl), policyService);
-  const [[clearLabel], reading] = await Promise.all([fetchLabelDecisions([portion.labelCode]), reader.read(portion)]);
-  return { status: 'read', portion, reading, labels: new Map([[portion.labelCode, clearLabel?.label ?? null]]) };
+  const [[clearLabel, ...alternativeDecisions], reading] = await Promise.all([fetchLabelDecisions([portion.labelCode, ...alternativeCodes]), reader.read(portion)]);
+  const place = { alternatives, labels: new Map(alternativeCodes.map((code, index) => [code, alternativeDecisions[index]?.label ?? null])) };
+  return { status: 'read', portion, reading, labels: new Map([[portion.labelCode, clearLabel?.label ?? null]]), place };
 }
 
 function PortionPage({ settings }: { settings: PortionPageSettings }): JSX.Element {
@@ -96,7 +102,7 @@ function PortionContent({ view }: { view: PortionView }): JSX.Element {
         </>
       );
     case 'read': {
-      const shown = shownLabelOf(view.portion, view.reading, view.labels);
+      const shown = shownInPlace(shownLabelOf(view.portion, view.reading, view.labels), view.place);
       return (
         <>
           <PortionMarking marking={shown.marking} />

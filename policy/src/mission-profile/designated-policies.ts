@@ -26,7 +26,9 @@ export interface GoverningPolicy {
   terms: MissionTerms;
 }
 
-export type PolicyCheck = { ok: true; governing: GoverningPolicy } | { ok: false; reason: string };
+// The policies a profile designates besides the governing one are those
+// under which the mission's documents may be released.
+export type PolicyCheck = { ok: true; governing: GoverningPolicy; releasePolicies: SecurityPolicy[] } | { ok: false; reason: string };
 
 // The policy that governs the mission of a profile, among those the service
 // loads, and what the mission takes from it, once every policy the profile
@@ -43,11 +45,15 @@ export async function checkedPolicies(xml: string, policies: readonly SecurityPo
   if (!governingPolicy.ok) {
     return governingPolicy;
   }
+  const releasePolicies: SecurityPolicy[] = [];
   for (const designation of [governing, ...designations.filter((designated) => designated !== governing)]) {
     const loaded = loadedAsDesignated(designation, policies);
     const problem = loaded.ok ? await spifProblem(loaded.policy) : loaded.reason;
     if (problem !== null) {
       return { ok: false, reason: problem };
+    }
+    if (loaded.ok && designation !== governing) {
+      releasePolicies.push(loaded.policy);
     }
   }
   const { policy } = governingPolicy;
@@ -57,7 +63,7 @@ export async function checkedPolicies(xml: string, policies: readonly SecurityPo
     return values;
   }
   const labelProblem = profileLabelProblem(profileLabelOf(xml), policy);
-  return labelProblem === null ? { ok: true, governing: { policy, terms: { ...terms, ...values.named } } } : { ok: false, reason: labelProblem };
+  return labelProblem === null ? { ok: true, governing: { policy, terms: { ...terms, ...values.named } }, releasePolicies } : { ok: false, reason: labelProblem };
 }
 
 // A mission's context value and release nations, as the profile tool and

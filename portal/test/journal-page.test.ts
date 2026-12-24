@@ -1,0 +1,26 @@
+import assert from 'node:assert/strict';
+import { describe, it } from 'node:test';
+import type { UserIdentity } from '../src/auth/sessions.ts';
+import type { JournalPage } from '../src/journal.ts';
+import { renderJournalPage } from '../src/pages.ts';
+
+// An administrator, as the portal's sign-in names them.
+const ADMINISTRATOR: UserIdentity = {
+  issuer: 'https://idp.dcs.test/',
+  id: 'alice',
+  name: 'Alice Martin',
+  email: 'alice.martin@dcs.test',
+  username: 'alice',
+  groups: [],
+  administrator: true,
+};
+
+describe('the journal page', () => {
+  it('lets administrators filter the releases', () => {
+    const journal: JournalPage = { entries: [], older: null };
+    const html = renderJournalPage(ADMINISTRATOR, { document: '', person: '', from: '', through: '', category: 'release', before: '' }, journal);
+
+    assert.match(html, /<option value="release" selected>Release<\/option>/);
+    assert.match(html, /every release of a document under another policy, refused or ended/);
+  });
+});

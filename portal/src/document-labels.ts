@@ -1,7 +1,7 @@
 import { readFile, stat } from 'node:fs/promises';
 import { type Document, XMLSerializer } from '@xmldom/xmldom';
 import JSZip from 'jszip';
-import { customXmlParts } from './binding.ts';
+import { customXmlParts, LABEL_NAMESPACE } from './binding.ts';
 import type { StoredDocument } from './documents.ts';
 import { parsePackageXml } from './xml.ts';
 
@@ -160,24 +160,33 @@ function portionTagOf(tag: string | null): { id: string; label: string } | null 
   }
 }
 
+export interface StoredFileLabels extends Pick<FileLabels, 'base' | 'label'> {
+  // Whether the file's binding holds alternative labels (ADR 0026), which
+  // only the policy service reads: a file without any spares it the call.
+  alternatives: boolean;
+}
+
 // The labels a stored file names, its base label and its document label,
 // read once for each version of the file. A file that cannot be read fails,
 // so that its document stays closed.
 export class StoredLabels {
-  #known = new Map<string, { version: string } & Pick<FileLabels, 'base' | 'label'>>();
+  #known = new Map<string, { version: string } & StoredFileLabels>();
 
   // The base label, and the document label the panel last wrote beside it;
   // null for a label the file does not name.
-  async of(document: StoredDocument): Promise<Pick<FileLabels, 'base' | 'label'>> {
+  async of(document: StoredDocument): Promise<StoredFileLabels> {
     const { mtimeMs, size } = await stat(document.filePath);
     const version = `${mtimeMs}:${size}`;
     const known = this.#known.get(document.id);
     if (known?.version === version) {
       return known;
     }
-    const { base, label } = await fileLabelsOf(await readFile(document.filePath));
-    this.#known.set(document.id, { version, base, label });
-    return { base, label };
+    const zip = await JSZip.loadAsync(await readFile(document.filePath));
+    const parts = await customXmlParts(zip);
+    const { base, label } = await labelsIn(zip, parts);
+    const alternatives = parts.some(({ document: part }) => part.getElementsByTagNameNS(LABEL_NAMESPACE, 'alternativeConfidentialityLabel').length > 0);
+    this.#known.set(document.id, { version, base, label, alternatives });
+    return { base, label, alternatives };
   }
 
   // Forgets the documents that are no longer stored.

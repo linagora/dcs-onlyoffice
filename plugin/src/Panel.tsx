@@ -1,5 +1,6 @@
 import type { JSX } from 'preact';
 import { useCallback, useEffect, useMemo, useState } from 'preact/hooks';
+import { type GoverningAlternatives, governingAlternativesOf, type PlaceLabels, releasesOf, shownInPlace } from './alternative-labels.ts';
 import type { BubbleContent } from './bubble-channel.ts';
 import type { SelectedContent } from './commands.ts';
 import { type CopyInClear, offersToProtect, watchedTextsOf } from './copies.ts';
@@ -29,7 +30,16 @@ import { useGivableLabels, useLabelSteps } from './label-steps.ts';
 import { logProblem } from './log.ts';
 import { messages } from './messages.ts';
 import { type EditorType, editorTypeOf, type PluginInfo } from './onlyoffice.ts';
-import { type DeclaredPolicy, type DocumentLabelRequest, fetchPolicy, type LabelQuestion, type LabelView, type LockHolder, policyService } from './policy.ts';
+import {
+  type DeclaredPolicy,
+  type DocumentLabelRequest,
+  fetchPolicy,
+  type LabelQuestion,
+  type LabelView,
+  type LockHolder,
+  type Marking,
+  policyService,
+} from './policy.ts';
 import { documentIdOf, missionOf, policyOf, reportBaseLabelChange, reportExistingContentProtection } from './portal.ts';
 import { PortionChangeForm, PortionDeletionForm, PortionForm, type ProtectionOffer } from './PortionForm.tsx';
 import { PortionList } from './PortionList.tsx';
@@ -48,6 +58,8 @@ import { type KnownLabels, labelOfCode, type PortionReading, PortionReader, show
 
 // One empty list, so that the portions' readings do not restart on every render.
 const NO_PORTIONS: StoredPortion[] = [];
+const NO_RELEASES: string[] = [];
+const NO_LABEL_CODES: string[] = [];
 
 export interface PanelProps {
   pluginReady: Promise<PluginInfo>;
@@ -76,7 +88,15 @@ export function Panel({ pluginReady }: PanelProps): JSX.Element {
   // clear, asked to protect the selection, and the label the latest asked to
   // protect it under: null leaves the choice to the author.
   const [protectionRequest, setProtectionRequest] = useState<{ count: number; labelCode: string | null }>({ count: 0, labelCode: null });
-  const editorInfo = useLoadable<{ type: EditorType; documentId: string | null; userId: string | null; copyGuard: boolean; mission: string | null }>(async () => {
+  const editorInfo = useLoadable<{
+    type: EditorType;
+    documentId: string | null;
+    userId: string | null;
+    copyGuard: boolean;
+    mission: string | null;
+    releases: string[];
+    alternatives: GoverningAlternatives | null;
+  }>(async () => {
     const info = await pluginReady;
     return {
       type: editorTypeOf(info),
@@ -84,12 +104,23 @@ export function Panel({ pluginReady }: PanelProps): JSX.Element {
       userId: typeof info.userId === 'string' ? info.userId : null,
       copyGuard: copyGuardOf(info),
       mission: missionOf(info),
+      releases: releasesOf(info),
+      alternatives: governingAlternativesOf(info),
     };
   }, [pluginReady]);
   const editorType = editorInfo.status === 'loaded' ? editorInfo.value.type : null;
   const documentId = editorInfo.status === 'loaded' ? editorInfo.value.documentId : null;
   const userId = editorInfo.status === 'loaded' ? editorInfo.value.userId : null;
   const mission = editorInfo.status === 'loaded' ? editorInfo.value.mission : null;
+  const releases = editorInfo.status === 'loaded' ? editorInfo.value.releases : NO_RELEASES;
+  // A label under another policy than the one that governs the document's
+  // place shows as the alternative label its stored file holds there, while
+  // it stays the label that one was generated from (ADR 0026).
+  const alternatives = editorInfo.status === 'loaded' ? editorInfo.value.alternatives : null;
+  const alternativeLabels = useKnownLabels(alternatives?.policy ?? null, alternatives?.labels.map(({ code }) => code) ?? NO_LABEL_CODES);
+  const place = useMemo((): PlaceLabels => ({ alternatives, labels: alternativeLabels }), [alternatives, alternativeLabels]);
+  const inPlace = (label: LabelView | null, marking: Marking | null): Marking | null =>
+    label === null ? marking : shownInPlace({ label, marking: label.marking, warning: null }, place).marking;
   // Until the editor says otherwise, the guard is on.
   const copyGuard = editorInfo.status !== 'loaded' || editorInfo.value.copyGuard;
   const copyRefused = useCopyGuard(copyGuard);
@@ -119,6 +150,7 @@ export function Panel({ pluginReady }: PanelProps): JSX.Element {
   // The labels of the portions, in clear and bound to what the panel read.
   const portionLabelCodes = [...portions.map((portion) => portion.labelCode), ...(reader?.boundLabelCodes() ?? [])];
   const labels = useKnownLabels(policy, storedBaseLabelCode === null ? portionLabelCodes : [storedBaseLabelCode, ...portionLabelCodes]);
+  const storedBase = storedBaseLabelCode === null ? null : labelOfCode(labels, storedBaseLabelCode);
   // Who else is changing the portions, and which of their labels the person
   // may no longer read: a revocation applies at once.
   const { othersLocks, unreadable } = usePortionLocks(documentId, userId, portionLabelCodes);
@@ -128,7 +160,7 @@ export function Panel({ pluginReady }: PanelProps): JSX.Element {
   const activePortion = portions.find((portion) => portion.id === activePortionId) ?? null;
   usePortionBubble(
     pluginReady,
-    activePortion === null ? null : bubbleContentOf(activePortion, readings.get(activePortion.id) ?? null, labels, copyGuard),
+    activePortion === null ? null : bubbleContentOf(activePortion, readings.get(activePortion.id) ?? null, labels, place, copyGuard),
     selectionChanges,
   );
 
@@ -140,7 +172,8 @@ export function Panel({ pluginReady }: PanelProps): JSX.Element {
     [policy, baseLabelCode, documentState],
   );
   const { label: documentLabel, moreRestrictiveLabels } = useDocumentLabel(labelRequest, documentState, !readOnly, editorType);
-  useScreenMarking(documentLabel, editorType);
+  // The page around a workbook shows the document label as the panel does.
+  useScreenMarking(documentLabel === null ? null : (shownInPlace({ label: documentLabel, marking: documentLabel.marking, warning: null }, place).label ?? documentLabel), editorType);
 
   // The portions whose text a copy in clear would expose: those more
   // restrictive than the base label, whose text this panel holds, the one it
@@ -333,8 +366,9 @@ export function Panel({ pluginReady }: PanelProps): JSX.Element {
       {declaredPolicy.status === 'loaded' && (
         <>
           <DocumentLabel
-            baseMarking={storedBaseLabelCode === null ? (defaultLabel?.marking ?? null) : labelOfCode(labels, storedBaseLabelCode).marking}
-            documentLabel={documentLabel}
+            baseMarking={storedBase === null ? (defaultLabel?.marking ?? null) : inPlace(storedBase.label, storedBase.marking)}
+            documentMarking={inPlace(documentLabel, null)}
+            releases={releases}
             question={readOnly || documentState === null ? null : questionAbout('base', storedBaseLabelCode)}
             onBaseLabelChange={changeBaseLabel}
           />
@@ -360,6 +394,7 @@ export function Panel({ pluginReady }: PanelProps): JSX.Element {
         portions={portions}
         readings={readings}
         labels={labels}
+        place={place}
         activePortionId={activePortionId}
         onSelect={selectPortion}
         notices={portionNotices(othersLocks, edit.notice)}
@@ -392,12 +427,12 @@ export function Panel({ pluginReady }: PanelProps): JSX.Element {
 // What the bubble shows of the portion that holds the cursor: only a text its
 // reader has, with the marking and the warning the panel shows next to it,
 // and whether the bubble refuses to copy the text out.
-function bubbleContentOf(portion: StoredPortion, reading: PortionReading | null, labels: KnownLabels, copyGuard: boolean): BubbleContent | null {
+function bubbleContentOf(portion: StoredPortion, reading: PortionReading | null, labels: KnownLabels, place: PlaceLabels, copyGuard: boolean): BubbleContent | null {
   const text = reading?.status === 'opened' || reading?.status === 'unencrypted' ? reading.text : null;
   if (reading === null || text === null) {
     return null;
   }
-  const shown = shownLabelOf(portion, reading, labels);
+  const shown = shownInPlace(shownLabelOf(portion, reading, labels), place);
   return {
     marking: shown.marking,
     text,

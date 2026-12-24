@@ -2,7 +2,17 @@ import { randomUUID } from 'node:crypto';
 import type { KeySigner } from '@dcs/pkcs11';
 import { fastify, type FastifyInstance, type FastifyRequest } from 'fastify';
 import { accessDecision, clearanceBounds } from './access.ts';
-import { type DesignatedLabel, type LabelDates, type Originator, readOriginatorLabel, reviewDateFor, serializeOriginatorLabel } from './adatp4774.ts';
+import {
+  type DesignatedLabel,
+  type LabelDates,
+  type Originator,
+  readAlternativeLabel,
+  readOriginatorLabel,
+  reviewDateFor,
+  serializeAlternativeLabel,
+  serializeOriginatorLabel,
+} from './adatp4774.ts';
+import { alternativesOf, type DocumentLabels, type ReleasePlace, releaseTargets } from './alternative-labels.ts';
 import { DEFAULT_DOCUMENT_PARTS, serializeDocumentBinding } from './adatp4778.ts';
 import { registerErrorHandler } from './errors.ts';
 import { algorithmSettingFrom } from './algorithms.ts';
@@ -46,7 +56,7 @@ import {
 } from './mission-profile/spaces.ts';
 import type { PackageKind } from './opc.ts';
 import { deriveOpentdfState, labelAttributes } from './opentdf.ts';
-import { acceptPackages, type DocumentLabelOf, registerPackageSignatures } from './package-signing.ts';
+import { acceptPackages, type AlternativesOf, type DocumentLabelOf, registerPackageSignatures } from './package-signing.ts';
 import {
   computeDocumentLabel,
   type DocumentLabelResult,
@@ -63,6 +73,7 @@ import { PortionLocks, registerPortionLocks } from './portion-locks.ts';
 import type { MappedSensitivityLabel } from './sensitivity-label.ts';
 import { distinguishedNameOf, labelAuthorityTrust } from './signature-trust.ts';
 import { loadPolicies } from './spif/reader.ts';
+import { registerReleases } from './releases.ts';
 import { registerSealedCopies } from './sealed-copies.ts';
 import { type ReadLabel, registerUploads } from './uploads.ts';
 
@@ -725,6 +736,30 @@ export async function buildPolicyServer(options: PolicyServerOptions): Promise<F
     return found?.ok === true ? { ok: true, code: labelCode(found.policy, found.label) } : { ok: false, refusal: 'invalid-label' };
   };
 
+  // The place of a document of that mission's space, or outside missions when
+  // it is null, as its releases see it; null for a mission that is not open.
+  const releasePlaceOf = (mission: string | null): ReleasePlace | null => {
+    if (mission === null) {
+      return { governing, missionReleasePolicies: null };
+    }
+    const open = openMissionOf(missionProfiles?.openMissions() ?? [], mission);
+    return open === null ? null : { governing: open.governing.policy, missionReleasePolicies: open.releasePolicies };
+  };
+
+  // The labels of a document, from its base label, as the panel counts one
+  // without, its portion labels and its originator label; null when one
+  // designates no valid label of the base label's policy.
+  const documentLabelsOf = (baseCode: string | null, portionCodes: readonly string[], documentLabelXml: string): DocumentLabels | null => {
+    const base = baseCode === null ? defaultLabelOfGoverningPolicy() : labelOfCode(baseCode);
+    const designated = readOriginatorLabel(documentLabelXml);
+    const document = designated === null ? null : designatedLabel(designated);
+    const portions = base === null ? [] : portionCodes.map((code) => labelFromCode(base.policy, code));
+    if (base === null || document === null || !document.ok || document.policy !== base.policy || portions.some((portion) => portion === null)) {
+      return null;
+    }
+    return { policy: base.policy, document: document.label, base: base.label, portions: portions.filter((portion): portion is Label => portion !== null) };
+  };
+
   // The dates of a stored document label, while the document label stays the
   // one it designates: CreationDateTime records when the label was set, and
   // the review it plans can come (ADatP-4774 Appendix 1).
@@ -756,6 +791,36 @@ export async function buildPolicyServer(options: PolicyServerOptions): Promise<F
       }
       const code = labelCode(base.policy, result.label);
       return { ok: true, code, labelXml: originatorLabelXml(base.policy, result.label, labelAuthority, storedDates(storedLabelXml, code)) };
+    };
+    // The alternative labels a save gets name the label authority as their
+    // originator, which generates them now from the originator labels, and
+    // keep the review date of the document's (ADatP-4774.4 §2.2).
+    const alternativesOfSave: AlternativesOf = ({ mission, releases, baseCode, portionCodes, documentLabelXml }) => {
+      const place = releasePlaceOf(mission);
+      const labels = documentLabelsOf(baseCode, portionCodes, documentLabelXml);
+      if (place === null || labels === null) {
+        return { issued: [], report: [] };
+      }
+      const creationDateTime = now();
+      const metadata = {
+        originator: labelAuthority,
+        creationDateTime,
+        reviewDateTime: readOriginatorLabel(documentLabelXml)?.dates?.reviewDateTime ?? reviewDateFor(creationDateTime, reviewPeriodYears),
+      };
+      const outcomes = alternativesOf(policies, labels, place, releases);
+      return {
+        issued: outcomes.flatMap((outcome) => {
+          if (!('issued' in outcome)) {
+            return [];
+          }
+          const { policy, document, base, portions } = outcome.issued;
+          const xml = (label: Label): string => serializeAlternativeLabel(policy, label, metadata);
+          return [{ policy: outcome.policy, kind: outcome.kind, document: xml(document), base: xml(base), portions: portions.map(xml) }];
+        }),
+        report: outcomes.map((outcome) =>
+          'issued' in outcome ? { policy: outcome.policy, kind: outcome.kind, issued: true } : { policy: outcome.policy, kind: outcome.kind, issued: false, refusal: outcome.refusal },
+        ),
+      };
     };
     const { trust, bindingChain, previous, vouchedBoundLabelCertificates, unknownStatuses, refreshStatuses } = await labelAuthorityTrust(
       {
@@ -812,6 +877,7 @@ export async function buildPolicyServer(options: PolicyServerOptions): Promise<F
       },
       documentLabelOf,
       placeRefusalOf: (mission, baseCode, portionCodes) => placeRefusalOf(mission, baseCode === null ? defaultLabelOfGoverningPolicy() : labelOfCode(baseCode), portionCodes),
+      alternativesOf: alternativesOfSave,
     });
     // Uploads share the portal's secret, and end signed as a save.
     registerUploads(app, {
@@ -833,6 +899,54 @@ export async function buildPolicyServer(options: PolicyServerOptions): Promise<F
       labelMapping,
       placeRefusalOf: (mission, baseCode, portionCodes) => placeRefusalOf(mission, baseCode === null ? null : labelOfCode(baseCode), portionCodes),
       now,
+    });
+    // Who may release a document, or end a release, needs a clearance, held
+    // or derived, that allows its document label and each portion label: a
+    // refusal names those it does not allow, by their markings.
+    const unallowedLabelsOf = async (request: FastifyRequest, labels: DocumentLabels): Promise<string[]> => {
+      const clearance = await callerClearance(request, labels.policy);
+      const unallowed = [labels.document, ...labels.portions].filter((label) => !accessDecision(labels.policy, clearance, label));
+      return [...new Set(unallowed.map((label) => renderMarking(labels.policy, label, defaultLanguage).text))];
+    };
+    registerReleases(app, {
+      secret: bindingSignature.secret,
+      signer: bindingSigner,
+      signWith: algorithms.signWith,
+      trust: bindingTrust,
+      now,
+      releaseOf: async (request, release) => {
+        const place = releasePlaceOf(release.mission);
+        const labels = documentLabelsOf(release.baseCode, release.portionCodes, release.documentLabelXml);
+        if (place === null || labels === null || !releaseTargets(policies, labels.policy, place).some((policy) => policy.name === release.policy)) {
+          return { ok: false, refusal: { reason: 'not-a-target' } };
+        }
+        const unallowed = await unallowedLabelsOf(request, labels);
+        if (unallowed.length > 0) {
+          return { ok: false, refusal: { reason: 'clearance', labels: unallowed } };
+        }
+        const { issued, report } = alternativesOfSave({ ...release, releases: [release.policy] });
+        const found = issued.find(({ kind, policy }) => kind === 'release' && policy === release.policy);
+        const outcome = report.find(({ kind, policy }) => kind === 'release' && policy === release.policy);
+        if (found !== undefined) {
+          return { ok: true, issued: found };
+        }
+        return { ok: false, refusal: outcome !== undefined && !outcome.issued ? outcome.refusal : { reason: 'not-a-target' } };
+      },
+      endRefusalOf: async (request, release) => {
+        const labels = documentLabelsOf(release.baseCode, release.portionCodes, release.documentLabelXml);
+        const unallowed = labels === null ? [] : await unallowedLabelsOf(request, labels);
+        return unallowed.length > 0 ? { reason: 'clearance', labels: unallowed } : null;
+      },
+      releaseTargetsOf: (mission, baseCode) => {
+        const place = releasePlaceOf(mission);
+        const base = baseCode === null ? defaultLabelOfGoverningPolicy() : labelOfCode(baseCode);
+        return place === null || base === null ? [] : releaseTargets(policies, base.policy, place).map(({ name }) => name);
+      },
+      codeOfLabelXml: (xml) => {
+        const designated = readOriginatorLabel(xml) ?? readAlternativeLabel(xml);
+        const found = designated === null ? null : designatedLabel(designated);
+        return found?.ok === true ? labelCode(found.policy, found.label) : null;
+      },
     });
     // The previous signing certificates the trust keeps still check the
     // bindings of the portions sealed before a change of key; each one set

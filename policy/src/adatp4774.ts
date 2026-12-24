@@ -40,10 +40,26 @@ export interface LabelMetadata extends LabelDates {
   originator: Originator | null;
 }
 
+// The two elements a confidentiality label is written as: the originator's,
+// which nothing ever overwrites, and an alternative label under another
+// policy, which ADatP-4774.4 generates from it (ADatP-4774.1 §4.2).
+export type LabelElement = 'originatorConfidentialityLabel' | 'alternativeConfidentialityLabel';
+
 // Element order follows the ADatP-4774 XSD. ReviewDateTime is always written:
 // the standard requires it when there is no SuccessionHandling. Category values
 // are the SPIF names, never the lacv (ADatP-4774.1 Table 10).
 export function serializeOriginatorLabel(policy: SecurityPolicy, label: Label, metadata: LabelMetadata): string {
+  return serializeLabel('originatorConfidentialityLabel', policy, label, metadata);
+}
+
+// An alternative label has the type of the originator's (ADatP-4774.4 §2.2):
+// its originator is whoever generated it, its CreationDateTime when, and its
+// ReviewDateTime that of the originator label it comes from.
+export function serializeAlternativeLabel(policy: SecurityPolicy, label: Label, metadata: LabelMetadata): string {
+  return serializeLabel('alternativeConfidentialityLabel', policy, label, metadata);
+}
+
+function serializeLabel(element: LabelElement, policy: SecurityPolicy, label: Label, metadata: LabelMetadata): string {
   const categories = label.categories
     .map((category) => {
       const tagSet = requireTagSet(policy, category.tagSet);
@@ -56,7 +72,7 @@ export function serializeOriginatorLabel(policy: SecurityPolicy, label: Label, m
       ? ''
       : `<slab:OriginatorID IDType="${metadata.originator.idType}">${escapeXml(metadata.originator.name)}</slab:OriginatorID>`;
   return (
-    `<slab:originatorConfidentialityLabel xmlns:slab="${LABEL_NAMESPACE}" ReviewDateTime="${formatDateTime(metadata.reviewDateTime)}">` +
+    `<slab:${element} xmlns:slab="${LABEL_NAMESPACE}" ReviewDateTime="${formatDateTime(metadata.reviewDateTime)}">` +
     '<slab:ConfidentialityInformation>' +
     `<slab:PolicyIdentifier URI="urn:oid:${escapeXml(policy.oid)}">${escapeXml(policy.name)}</slab:PolicyIdentifier>` +
     `<slab:Classification>${escapeXml(label.classification)}</slab:Classification>` +
@@ -64,7 +80,7 @@ export function serializeOriginatorLabel(policy: SecurityPolicy, label: Label, m
     '</slab:ConfidentialityInformation>' +
     originator +
     `<slab:CreationDateTime>${formatDateTime(metadata.creationDateTime)}</slab:CreationDateTime>` +
-    '</slab:originatorConfidentialityLabel>'
+    `</slab:${element}>`
   );
 }
 
@@ -75,8 +91,18 @@ export function serializeOriginatorLabel(policy: SecurityPolicy, label: Label, m
 // privacy mark, a succession, and elements and attributes of other
 // namespaces, which other systems MAY ignore.
 export function readOriginatorLabel(xml: string): DesignatedLabel | null {
+  return readLabel(xml, 'originatorConfidentialityLabel');
+}
+
+// Reverse of serializeAlternativeLabel, as readOriginatorLabel reads an
+// originator label.
+export function readAlternativeLabel(xml: string): DesignatedLabel | null {
+  return readLabel(xml, 'alternativeConfidentialityLabel');
+}
+
+function readLabel(xml: string, element: LabelElement): DesignatedLabel | null {
   const parsed = parseXml(xml);
-  if (!parsed.ok || parsed.root.namespaceURI !== LABEL_NAMESPACE || parsed.root.localName !== 'originatorConfidentialityLabel') {
+  if (!parsed.ok || parsed.root.namespaceURI !== LABEL_NAMESPACE || parsed.root.localName !== element) {
     return null;
   }
   const information = onlyChild(parsed.root, 'ConfidentialityInformation');
