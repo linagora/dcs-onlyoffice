@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
-import { receptionTranslation, releaseTargets, releaseTranslation } from '../src/alternative-labels.ts';
+import { receptionAlternative, releaseAlternative, releaseTargets } from '../src/alternative-labels.ts';
 import type { Label } from '../src/labels.ts';
 import type { SecurityPolicy } from '../src/spif/model.ts';
 import { loadPolicies } from '../src/spif/reader.ts';
@@ -27,7 +27,7 @@ describe('the alternative label of a release', () => {
   it('gives a label the equivalents that the SPIF of its policy declares toward the policy released under, applied at origination', async () => {
     const { homeland, league } = await bothPolicies();
 
-    const released = releaseTranslation(homeland, league)(homelandLabel('CONFIDENTIAL', { 'Special Handling': ['CRYPTO', 'EYES ONLY'], 'Releasable To': ['LEAGUE'] }));
+    const released = releaseAlternative(homeland, league)(homelandLabel('CONFIDENTIAL', { 'Special Handling': ['CRYPTO', 'EYES ONLY'], 'Releasable To': ['LEAGUE'] }));
 
     assert.deepEqual(released, {
       ok: true,
@@ -47,17 +47,17 @@ describe('the alternative label of a release', () => {
 
     // SECRET and XHM are equivalent to the league's at reception only; XAB is
     // equivalent to nothing.
-    assert.deepEqual(releaseTranslation(homeland, league)(homelandLabel('SECRET', { 'Releasable To': ['LEAGUE', 'XHM', 'XAB'] })), {
+    assert.deepEqual(releaseAlternative(homeland, league)(homelandLabel('SECRET', { 'Releasable To': ['LEAGUE', 'XHM', 'XAB'] })), {
       ok: false,
       refusal: { reason: 'no-equivalent', values: ['SECRET', 'Releasable To:XHM', 'Releasable To:XAB'] },
     });
   });
 
-  it('adds the categories that the equivalence of its classification requires of the equivalent label (ADatP-4774.1 Tables 7 and 8)', async () => {
+  it('adds the categories that the equivalence of its classification requires of the alternative label (ADatP-4774.1 Tables 7 and 8)', async () => {
     const { homeland, league } = await bothPolicies();
 
     // RESTRICTED is equivalent to LEAGUE RESTRICTED releasable to the league.
-    const released = releaseTranslation(homeland, league)(homelandLabel('RESTRICTED', { 'Special Handling': ['CRYPTO'] }));
+    const released = releaseAlternative(homeland, league)(homelandLabel('RESTRICTED', { 'Special Handling': ['CRYPTO'] }));
 
     assert.deepEqual(released, {
       ok: true,
@@ -78,7 +78,7 @@ describe('the alternative label of a release', () => {
     const anyRelease = (spif: string): string =>
       spif.replace('<spif:categoryGroup tagSetRef="Releasable To" tagType="enumerated" enumType="permissive" lacv="1"/>', '<spif:categoryGroup tagSetRef="Releasable To" tagType="enumerated" enumType="permissive"/>');
     const { homeland, league } = await bothPolicies(folderWithEquivalences({ homeland: anyRelease }));
-    const release = releaseTranslation(homeland, league);
+    const release = releaseAlternative(homeland, league);
 
     assert.deepEqual(release(homelandLabel('RESTRICTED', { 'Special Handling': ['CRYPTO'] })), {
       ok: false,
@@ -95,7 +95,7 @@ describe('the alternative label of a release', () => {
       );
     const { homeland, league } = await bothPolicies(folderWithEquivalences({ homeland: discardingXab }));
 
-    assert.deepEqual(releaseTranslation(homeland, league)(homelandLabel('OPEN', { 'Releasable To': ['LEAGUE', 'XAB'] })), {
+    assert.deepEqual(releaseAlternative(homeland, league)(homelandLabel('OPEN', { 'Releasable To': ['LEAGUE', 'XAB'] })), {
       ok: true,
       label: { policy: 'LEAGUE', classification: 'LEAGUE UNCLASSIFIED', categories: [{ tagSet: 'Releasable To', type: 'PERMISSIVE', values: ['LEAGUE'] }] },
     });
@@ -136,7 +136,7 @@ describe('the alternative label of an upload under the policy that governs its p
   it('reads a label as the SPIF of the governing policy reads it at reception, as derived clearances do', async () => {
     const { homeland, league } = await bothPolicies();
 
-    const read = receptionTranslation(homeland, league)(leagueLabel('LEAGUE RESTRICTED', { 'Special Handling': ['CRYPTO'], 'Releasable To': ['LEAGUE', 'XHM'] }));
+    const read = receptionAlternative(homeland, league)(leagueLabel('LEAGUE RESTRICTED', { 'Special Handling': ['CRYPTO'], 'Releasable To': ['LEAGUE', 'XHM'] }));
 
     assert.deepEqual(read, {
       ok: true,
@@ -153,7 +153,7 @@ describe('the alternative label of an upload under the policy that governs its p
 
   it('gives no alternative label to a label that holds values without an equivalent at reception, and names them', async () => {
     const { homeland, league } = await bothPolicies();
-    const read = receptionTranslation(homeland, league);
+    const read = receptionAlternative(homeland, league);
 
     // LEAGUE CONFIDENTIAL and EYES ONLY are equivalent to the nation's at
     // origination only, and XAB to nothing; LEAGUE RESTRICTED reads as

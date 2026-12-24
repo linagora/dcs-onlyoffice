@@ -224,7 +224,7 @@ describe('the alternative labels of a document released under another policy', (
     assert.deepEqual(await verdictOf(await withBinding(docx, xml)), { status: 'valid', labelInformationPart: null });
   });
 
-  it('signs a save whose labels no longer translate without alternative labels under that policy, and says which values have no equivalent', async () => {
+  it('signs a save whose labels no longer have an alternative under that policy without alternative labels there, and says which values have no equivalent', async () => {
     // FRA has no equivalent under the alliance's policy.
     const docx = await labelledDocument('DEMO-FR:2/2.1+2');
 
@@ -362,7 +362,7 @@ describe('the alternative labels of a document released under another policy', (
     assert.deepEqual(await verdictOf(await withBinding(docx, ended.body.xml), served), { status: 'valid', labelInformationPart: null });
   });
 
-  it('refuses a release that the place does not allow, that the caller cannot read, or whose labels do not translate, and says why', async () => {
+  it('refuses a release that the place does not allow, that the caller cannot read, or whose labels have no alternative under that policy, and says why', async () => {
     const { docx, served } = await storedDocument(RESTRICTED_TO_NATO);
 
     assert.deepEqual((await release('releases', docx, 'DEMO-FR', ALICE, served)).body.refusal, { reason: 'not-a-target' });
