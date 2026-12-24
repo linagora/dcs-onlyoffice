@@ -9,6 +9,7 @@
     "typecheck": "tsc -p tsconfig.json"
   },
   "dependencies": {
+    "@dcs/journal": "workspace:*",
     "@dcs/pkcs11": "workspace:*",
     "@fastify/cookie": "11.1.2",
     "@fastify/multipart": "10.1.2",

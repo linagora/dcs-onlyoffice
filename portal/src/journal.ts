@@ -1,3 +1,4 @@
+import type { JournalDatabaseSettings } from '@dcs/journal';
 import type { FastifyBaseLogger } from 'fastify';
 import pg from 'pg';
 import type { UserIdentity } from './auth/sessions.ts';
@@ -61,14 +62,6 @@ export interface JournalFilters {
 export interface JournalPage {
   entries: StoredJournalEntry[];
   older: string | null;
-}
-
-export interface JournalDatabaseSettings {
-  host: string;
-  port: number;
-  database: string;
-  user: string;
-  password: string;
 }
 
 // The role may add these columns only: the database gives an entry its

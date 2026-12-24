@@ -1,4 +1,5 @@
-import { documentsDirectoryFrom, journalDatabaseFrom } from './config.ts';
+import { journalDatabaseFrom } from '@dcs/journal';
+import { documentsDirectoryFrom } from './config.ts';
 import { sealedCopyExports } from './journal.ts';
 import { protectedByKasKey } from './protected-by-kas-key.ts';
 

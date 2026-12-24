@@ -4,7 +4,7 @@ import { readFile } from 'node:fs/promises';
 import path from 'node:path';
 import { promisify } from 'node:util';
 import pg from 'pg';
-import type { DatabaseSettings } from '../src/directory/store.ts';
+import type { JournalDatabaseSettings } from './settings.ts';
 
 const run = promisify(execFile);
 
@@ -29,10 +29,10 @@ async function stackImage(): Promise<string> {
 // schema, and OpenTDF's entity resolution reads it as the reader role.
 export interface ThrowawayDatabase {
   // The policy service's role, and OpenTDF's entity resolution's.
-  directory: DatabaseSettings;
-  reader: DatabaseSettings;
+  directory: JournalDatabaseSettings;
+  reader: JournalDatabaseSettings;
   // Runs a statement as the given role.
-  query(role: DatabaseSettings, sql: string, values?: unknown[]): Promise<pg.QueryResult>;
+  query(role: JournalDatabaseSettings, sql: string, values?: unknown[]): Promise<pg.QueryResult>;
   stop(): Promise<void>;
 }
 
@@ -60,7 +60,7 @@ export async function throwawayDatabase(): Promise<ThrowawayDatabase> {
   };
   try {
     const port = Number((await run('docker', ['port', container, '5432/tcp'])).stdout.trim().split(':').at(-1));
-    const settings = (user: string, rolePassword: string): DatabaseSettings => ({ host: '127.0.0.1', port, database: 'opentdf', user, password: rolePassword });
+    const settings = (user: string, rolePassword: string): JournalDatabaseSettings => ({ host: '127.0.0.1', port, database: 'opentdf', user, password: rolePassword });
     await untilReachable(settings('opentdf', superuser));
     await run('docker', ['cp', SETUP, `${container}:/tmp/setup.sh`]);
     await run('docker', [
@@ -104,7 +104,7 @@ export async function throwawayDatabase(): Promise<ThrowawayDatabase> {
 // The image's entry point starts the server twice, the first time on its
 // socket only, to create the database: a connection over TCP waits for the
 // second.
-async function untilReachable(settings: DatabaseSettings): Promise<void> {
+async function untilReachable(settings: JournalDatabaseSettings): Promise<void> {
   const deadline = Date.now() + 60_000;
   for (;;) {
     const client = new pg.Client(settings);

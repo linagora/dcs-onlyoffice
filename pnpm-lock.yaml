@@ -44,6 +44,22 @@ importers:
         specifier: 7.0.2
         version: 7.0.2
 
+  journal:
+    dependencies:
+      pg:
+        specifier: 8.23.0
+        version: 8.23.0
+    devDependencies:
+      '@types/node':
+        specifier: ^22.0.0
+        version: 22.20.4
+      '@types/pg':
+        specifier: 8.23.1
+        version: 8.23.1
+      typescript:
+        specifier: 7.0.2
+        version: 7.0.2
+
   pkcs11:
     dependencies:
       pkcs11js:
@@ -127,6 +143,9 @@ importers:
         specifier: 6.3.2
         version: 6.3.2
     devDependencies:
+      '@dcs/journal':
+        specifier: workspace:*
+        version: link:../journal
       '@types/node':
         specifier: ^22.0.0
         version: 22.20.4
@@ -142,6 +161,9 @@ importers:
 
   portal:
     dependencies:
+      '@dcs/journal':
+        specifier: workspace:*
+        version: link:../journal
       '@dcs/pkcs11':
         specifier: workspace:*
         version: link:../pkcs11
