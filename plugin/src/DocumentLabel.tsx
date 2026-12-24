@@ -6,7 +6,7 @@ import { LabelChoice } from './LabelChoice.tsx';
 import { LabelMarking } from './LabelMarking.tsx';
 import { logProblem } from './log.ts';
 import { messages } from './messages.ts';
-import { type LabelQuestion, type LabelView, type Marking, UNKNOWN_MARKING } from './policy.ts';
+import { type LabelQuestion, type Marking, UNKNOWN_MARKING } from './policy.ts';
 
 // What a new base label came to: a base label that someone else changed since
 // its author started choosing is not written over.
@@ -15,7 +15,11 @@ export type BaseLabelOutcome = WriteOutcome | 'changed-meanwhile';
 export interface DocumentLabelProps {
   // The marking of the base label in force, null until it is known.
   baseMarking: Marking | null;
-  documentLabel: LabelView | null;
+  // The marking of the document label, null until it is known.
+  documentMarking: Marking | null;
+  // The policies the document is released under (ADR 0026), which the panel
+  // lists: a release is made from the portal's document list.
+  releases: readonly string[];
   // What a new base label is chosen for; null while none can be, as in the
   // read-only editor.
   question: LabelQuestion | null;
@@ -25,14 +29,24 @@ export interface DocumentLabelProps {
 // The base label covers the document's unprotected content; the document
 // label follows from it and from the portions' labels. A new base label is
 // chosen step by step, and written once, when its author saves it.
-export function DocumentLabel({ baseMarking, documentLabel, question, onBaseLabelChange }: DocumentLabelProps): JSX.Element {
+export function DocumentLabel({ baseMarking, documentMarking, releases, question, onBaseLabelChange }: DocumentLabelProps): JSX.Element {
   const [changing, setChanging] = useState(false);
   return (
     <section class="document-label" aria-labelledby="document-label-title">
       <h2 id="document-label-title">{messages.documentLabelTitle}</h2>
       <p class="marking">
-        <LabelMarking marking={documentLabel?.marking ?? UNKNOWN_MARKING} testId="document-label-marking" />
+        <LabelMarking marking={documentMarking ?? UNKNOWN_MARKING} testId="document-label-marking" />
       </p>
+      {releases.length > 0 && (
+        <>
+          <span class="caption">{messages.releasedUnder}</span>
+          <ul class="releases" data-testid="releases">
+            {releases.map((policy) => (
+              <li key={policy}>{policy}</li>
+            ))}
+          </ul>
+        </>
+      )}
       {question !== null && (
         <>
           <span class="caption">{messages.baseLabel}</span>

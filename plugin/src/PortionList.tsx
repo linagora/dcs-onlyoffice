@@ -1,4 +1,5 @@
 import type { JSX } from 'preact';
+import { type PlaceLabels, shownInPlace } from './alternative-labels.ts';
 import { GUARDED_TEXT } from './copy-guard.ts';
 import type { PortionEditKind, PortionEditRequest } from './hooks.ts';
 import { LabelMarking } from './LabelMarking.tsx';
@@ -12,6 +13,9 @@ export interface PortionListProps {
   // By portion id; a portion not read yet is being decrypted.
   readings: ReadonlyMap<string, PortionReading>;
   labels: KnownLabels;
+  // The alternative labels a portion's label is shown as in the document's
+  // place; a change or a deletion still starts from its own label.
+  place: PlaceLabels;
   activePortionId: string | null;
   onSelect: (portion: StoredPortion) => void;
   // What to say next to a portion, by portion id: who is changing it, or why
@@ -30,6 +34,7 @@ export function PortionList({
   portions,
   readings,
   labels,
+  place,
   activePortionId,
   onSelect,
   notices,
@@ -47,6 +52,7 @@ export function PortionList({
           {portions.map((portion) => {
             const reading = readings.get(portion.id) ?? null;
             const shown = shownLabelOf(portion, reading, labels);
+            const seen = shownInPlace(shown, place);
             const label = shown.label;
             const notice = notices.get(portion.id) ?? null;
             const opened = reading?.status === 'opened' ? reading : null;
@@ -73,8 +79,8 @@ export function PortionList({
                     onSelect(portion);
                   }}
                 >
-                  <PortionMarking marking={shown.marking} />
-                  <PortionBody reading={reading} labelWarning={shown.warning} />
+                  <PortionMarking marking={seen.marking} />
+                  <PortionBody reading={reading} labelWarning={seen.warning} />
                 </button>
                 {notice !== null && (
                   <p class="portion-notice warning" data-testid="portion-status">
