@@ -122,6 +122,12 @@ export function kasKeyReport(keyId: string): unknown {
   return JSON.parse(compose('exec', '-T', 'portal', 'node', 'src/kas-key-report.ts', keyId));
 }
 
+// What the verifier finds out about the journal, as its command prints it when
+// the journal is intact: the command fails otherwise.
+export function journalVerification(): unknown {
+  return JSON.parse(compose('exec', '-T', 'portal', 'node', '/repo/journal/src/verify.ts'));
+}
+
 // Restarts the policy service with settings other than those of
 // deploy/.env, as a change of signing key or a revocation list would, while
 // `during` runs; then with those of deploy/.env again. A run interrupted
