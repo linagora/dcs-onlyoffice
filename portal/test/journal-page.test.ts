@@ -23,4 +23,18 @@ describe('the journal page', () => {
     assert.match(html, /<option value="release" selected>Release<\/option>/);
     assert.match(html, /every release of a document under another policy, refused or ended/);
   });
+
+  it('shows the entry that starts the chain, by the number that the verifier names entries by', () => {
+    const journal: JournalPage = {
+      entries: [
+        { id: '4807', recordedAt: new Date('2026-12-24T18:30:15.250Z'), category: 'journal', message: 'Journal chain started', documentId: null, people: [], fields: {} },
+      ],
+      older: null,
+    };
+    const html = renderJournalPage(ADMINISTRATOR, { document: '', person: '', from: '', through: '', category: 'journal', before: '' }, journal);
+
+    assert.match(html, /<option value="journal" selected>Journal<\/option>/);
+    assert.match(html, /<th>Number<\/th><th>Time<\/th><th>Category<\/th><th>Entry<\/th>/);
+    assert.match(html, /<td>4807<\/td>\s*<td>2026-12-24 18:30:15<\/td>\s*<td>Journal<\/td>\s*<td>Journal chain started<\/td>/);
+  });
 });

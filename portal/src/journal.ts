@@ -3,8 +3,9 @@ import type { FastifyBaseLogger } from 'fastify';
 import pg from 'pg';
 import type { UserIdentity } from './auth/sessions.ts';
 
-// What an entry records, as administrators filter the journal.
-export const JOURNAL_CATEGORIES = ['label', 'upload', 'save', 'clearance', 'session', 'stored-file', 'export', 'mission', 'release'] as const;
+// What an entry records, as administrators filter the journal. The database
+// setup writes the one entry of the journal itself, which starts its chain.
+export const JOURNAL_CATEGORIES = ['label', 'upload', 'save', 'clearance', 'session', 'stored-file', 'export', 'mission', 'release', 'journal'] as const;
 export type JournalCategory = (typeof JOURNAL_CATEGORIES)[number];
 
 // What a person was to an entry: who acted, who took part in an editing

@@ -166,6 +166,7 @@ const JOURNAL_CATEGORY_NAMES: Readonly<Record<JournalCategory, string>> = {
   export: 'Sealed copy export',
   mission: 'Mission profile',
   release: 'Release',
+  journal: 'Journal',
 };
 
 // What the upload form takes: the largest file, and the OpenTDF platform that
@@ -792,7 +793,7 @@ export function renderJournalPage(user: UserIdentity, query: JournalQuery, journ
     <button type="submit">Filter</button>
   </form>
   <table class="journal">
-    <thead><tr><th>Time</th><th>Category</th><th>Entry</th><th>Document</th><th>People</th><th>Details</th></tr></thead>
+    <thead><tr><th>Number</th><th>Time</th><th>Category</th><th>Entry</th><th>Document</th><th>People</th><th>Details</th></tr></thead>
     <tbody>${rows}</tbody>
   </table>
   ${journal.entries.length === 0 ? '<p>No entry.</p>' : ''}
@@ -810,6 +811,7 @@ function renderJournalEntry(entry: StoredJournalEntry): string {
     .map(([name, value]) => `${escapeHtml(name)}: ${escapeHtml(value === null ? 'none' : typeof value === 'string' ? value : JSON.stringify(value))}`)
     .join('<br>');
   return `<tr>
+  <td>${escapeHtml(entry.id)}</td>
   <td>${escapeHtml(entry.recordedAt.toISOString().replace('T', ' ').slice(0, 19))}</td>
   <td>${JOURNAL_CATEGORY_NAMES[entry.category]}</td>
   <td>${escapeHtml(entry.message)}</td>
