@@ -15,15 +15,17 @@ export interface Marking {
 }
 
 // Same composition as spiffing: policy (or its replacement phrase), then the
-// classification, then each tag set's values between its prefix and suffix.
+// classification, unless the label leaves it out, then each tag set's values
+// between its prefix and suffix.
 export function renderMarking(policy: SecurityPolicy, label: Label, language: string): Marking {
   const classification = requireClassification(policy, label.classification);
+  const held = heldCategories(policy, label);
   const parts: string[] = [];
-  const policyPart = replacementPhrase(policy, classification, label, language) ?? policy.name;
+  const policyPart = replacementPhrase(policy, classification, held, language) ?? policy.name;
   if (policyPart !== '') {
     parts.push(policyPart);
   }
-  if (!hasCode(classification.markings, 'suppressClassName')) {
+  if (!leavesClassificationOut(classification, held, language)) {
     parts.push(phraseFor(classification.markings, classification.name, language));
   }
   for (const labelCategory of label.categories) {
@@ -71,15 +73,33 @@ function shownPhrase(category: TagCategory, language: string): string {
   return hasCode(category.markings, 'noMarkingDisplay') ? '' : phraseFor(category.markings, category.name, language);
 }
 
-// The phrase that replaces the policy's name in the marking of a label: the
-// classification's, else that of the first category in the SPIF's order that
-// the label holds and that carries one, else the SPIF's own, which spiffing
-// puts first; null when none does.
-function replacementPhrase(policy: SecurityPolicy, classification: SecurityClassification, label: Label, language: string): string | null {
-  const held = policy.tagSets.flatMap((tagSet) => {
+// The categories that a label holds, in the SPIF's order.
+function heldCategories(policy: SecurityPolicy, label: Label): TagCategory[] {
+  return policy.tagSets.flatMap((tagSet) => {
     const values = valuesIn(label, tagSet.name).map((value) => requireCategory(tagSet, value));
     return tagSet.categories.filter((category) => values.includes(category));
   });
+}
+
+// Whether a marking leaves the classification out: the classification's own
+// marking data say so, in any language, or those of one of the label's
+// categories do for the requested language, the only ones spiffing reads.
+function leavesClassificationOut(classification: SecurityClassification, held: readonly TagCategory[], language: string): boolean {
+  return hasCode(classification.markings, 'suppressClassName') || held.some(({ markings }) => hasCode(markingsFor(markings, language), 'suppressClassName'));
+}
+
+// An element's marking data for the requested language: those in that
+// language, else those without one, never those in another.
+function markingsFor(markings: MarkingPhrase[], language: string): MarkingPhrase[] {
+  const localized = markings.filter(inLanguage(language));
+  return localized.length > 0 ? localized : markings.filter((marking) => marking.language === null);
+}
+
+// The phrase that replaces the policy's name in the marking of a label: the
+// classification's, else that of the first category that the label holds, in
+// the SPIF's order, and that carries one, else the SPIF's own, which spiffing
+// puts first; null when none does.
+function replacementPhrase(policy: SecurityPolicy, classification: SecurityClassification, held: readonly TagCategory[], language: string): string | null {
   for (const { markings, name } of [classification, ...held]) {
     const phrase = replacementFor(markings, name, language);
     if (phrase !== null) {

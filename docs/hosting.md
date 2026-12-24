@@ -143,11 +143,12 @@ Of a SPIF's rules, the policy service holds every label to these:
 
 Its markings take:
 - each classification's and category's phrase in the marking's language;
-- `noNameDisplay`, `noMarkingDisplay`, and a classification's `suppressClassName`;
+- `noNameDisplay` and `noMarkingDisplay`;
+- `suppressClassName`, which leaves the classification out of the marking, on the classification itself or on a category of the label. On a category, it counts as in spiffing: from the category's marking data in the marking's language when it has some, else from those without a language;
 - the prefix, separator and suffix of each tag set, and the SPIF's separator;
 - the replacement phrases below.
 
-One marking serves every location that the marking codes name. A category's `suppressClassName` is not applied (#367).
+One marking serves every location that the marking codes name.
 
 Every label holds at least `minSelection` values of each tag set, at every classification, as SPIF schema 2.1 defines it. The panel says how many values of the tag set the label has to hold, at least, and which values count toward it. It chooses the values that the minimum leaves no choice about, and offers no classification at which the minimum cannot be reached. The policy service refuses any other label, at a save as at an upload.
 
