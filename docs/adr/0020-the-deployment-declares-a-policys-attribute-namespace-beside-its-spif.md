@@ -14,6 +14,6 @@ A SPIF that the platform extended still loads, and its extensions still count; s
 
 - The demo SPIF is a SPIF as issued: its settings are in `deploy/spif/demo-fr.spif.json`, and its SHA-256 digest is that of the file without the extensions.
 - A JSON file of the SPIF folder that answers no SPIF, as the label mapping, is no policy settings and is ignored.
-- Every loaded policy must have a rollup indicator under the clear-parts rule, a policy that the platform only releases under too. How a deployment loads a policy for release alone is the decision of the ticket that adds release under another policy.
+- Every loaded policy must have a rollup indicator under the clear-parts rule, a policy that the platform only releases under too. Release under another policy ([ADR 0026](0026-a-release-gives-a-document-alternative-labels.md)) loads that policy whole; how a deployment loads a policy for release alone is left to [#376](https://github.com/linagora/dcs-onlyoffice/issues/376).
 - The Helm chart takes the deployment's SPIFs and their settings in `policy.spifs`, in place of the image's.
 - The settings name a policy's national context too, which a portion of a mission's space may hold in place of the mission's context value (ADR 0022).
