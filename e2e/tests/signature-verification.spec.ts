@@ -183,10 +183,12 @@ test('a save that the token cannot sign is stored with a binding that references
     expect(documentLogEntries(since, 'The binding of a save could not be signed', documentId)).not.toEqual([]);
 
     // An upload is refused meanwhile, not stored unsigned: its uploader still
-    // has the file.
+    // has the file. The page that says so is left to the context: in CI,
+    // closing it just as it took the form's place has lasted until the test's
+    // timeout.
     const home = await page.context().newPage();
     expect(await upload(home, { name: 'Fictional exercise report.docx', mimeType: DOCX_TYPE, buffer: await readFile(TEMPLATE) }, { marking: DIFFUSION_RESTREINTE })).toBe(503);
-    await home.close();
+    await expect(home.getByRole('heading', { name: 'Upload refused' })).toBeVisible();
   });
 
   await setBaseLabel(page, DIFFUSION_RESTREINTE);

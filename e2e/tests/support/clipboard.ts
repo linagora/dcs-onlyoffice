@@ -6,6 +6,12 @@ export async function clipboardText(page: Page): Promise<string> {
   return page.evaluate(async () => navigator.clipboard.readText());
 }
 
+// Empties the clipboard, which the browser contexts of all the tests share: a
+// text that an earlier test copied is still there.
+export async function emptyClipboard(page: Page): Promise<void> {
+  await page.evaluate(async () => navigator.clipboard.writeText(''));
+}
+
 // Copies everything an element holds as a person would: the keyboard's focus
 // goes to the frame that holds the element, by a click on `anchor`, which
 // must do nothing else, since the frame's own selection is the one the shortcut
