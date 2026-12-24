@@ -12,9 +12,8 @@ import { insertPortion, leaveAndWaitForSave, storedDocx, storedFile } from './su
 import { demoAuthorityCertificate, verifyBindingSignature } from './support/signature.ts';
 import { allianceReport, upload, type UploadedFile, uploadedDocumentId } from './support/uploads.ts';
 
-// A release gives a document alternative labels under another policy, into
-// which DEMO-FR's equivalences toward DEMO-ALLIANCE translate its labels
-// (ADR 0026): DIFFUSION RESTREINTE is ALLIANCE RESTRICTED, which requires a
+// A release gives a document alternative labels under another policy, which
+// DEMO-FR's equivalences toward DEMO-ALLIANCE give its labels (ADR 0026): DIFFUSION RESTREINTE is ALLIANCE RESTRICTED, which requires a
 // release to the alliance; NATO is ALLIANCE; SPÉCIAL FRANCE is EYES ONLY when
 // a label is issued; the mark of more restrictive portions is the alliance's.
 // The nations have no equivalent there.
@@ -65,7 +64,7 @@ async function releaseUnder(page: Page, policy: string): Promise<void> {
 // The restricted rows of a person's document list with a marking, whole.
 async function restrictedRows(page: Page, marking: string): Promise<number> {
   await page.goto('/');
-  return page.locator('tr.restricted-document', { hasText: new RegExp(`: ${marking}$`) }).count();
+  return page.locator('tr.restricted-document td', { hasText: new RegExp(`: ${marking}$`) }).count();
 }
 
 test.describe('alice, who may modify a document of the demo policy outside missions', () => {
@@ -163,8 +162,11 @@ test.describe('dan, who holds a clearance under the alliance policy alone', () =
     await alice.context().close();
 
     // Chloe, whose clearance does not allow it, sees it listed with the
-    // marking of that alternative label.
+    // marking of that alternative label, which its refusal names too.
     expect(await restrictedRows(chloe, RELEASABLE_TO_NATO)).toBe(before + 1);
+    const refused = await chloe.goto(`/documents/${documentId}/edit`);
+    expect(refused?.status()).toBe(403);
+    await expect(chloe.locator('main p').first()).toHaveText(`This document's base label is beyond your clearance: ${RELEASABLE_TO_NATO}`);
     await chloe.context().close();
   });
 });

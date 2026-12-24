@@ -192,26 +192,29 @@ export function buildServer(config: PortalConfig): FastifyInstance {
   app.addHook('onClose', async () => {
     clearInterval(clearanceCheck);
   });
+  // A document the person may not open is shown by the marking of its base
+  // label, which is that of the alternative label under the policy that
+  // governs the document's place that stands for it, when its stored file
+  // holds one, as the panel would show it (ADR 0026).
+  const governingCodeOf = async (document: StoredDocument, decision: DocumentDecision): Promise<string | null> => {
+    if (decision.open || decision.reason !== 'clearance') {
+      return null;
+    }
+    const labels = await storedLabels.of(document);
+    return labels.alternatives ? governingAlternativeOf(await releases.of(document), labels.base) : null;
+  };
   // A document the person may not open answers every address the same way,
   // without its name.
-  const refuse = (reply: FastifyReply, user: UserIdentity, decision: Exclude<DocumentDecision, { open: true }>): FastifyReply =>
-    reply
+  const refuse = async (reply: FastifyReply, user: UserIdentity, document: StoredDocument, decision: Exclude<DocumentDecision, { open: true }>): Promise<FastifyReply> => {
+    const code = await governingCodeOf(document, decision);
+    const marking = code === null ? null : ((await documentAccess.markingsOf(user, [code]))[0] ?? null);
+    return reply
       .code(decision.reason === 'clearance' ? 403 : 503)
       .type('text/html; charset=utf-8')
-      .send(renderRestrictedDocumentPage(user, decision));
-  // A restricted row shows the marking of the alternative label under the
-  // policy that governs the document's place that stands for its base label,
-  // when its stored file holds one, as the panel would show it (ADR 0026).
+      .send(renderRestrictedDocumentPage(user, marking === null || decision.reason !== 'clearance' ? decision : { ...decision, marking }));
+  };
   const withGoverningMarkings = async (user: UserIdentity, listed: ListedDocument[]): Promise<ListedDocument[]> => {
-    const alternatives = await Promise.all(
-      listed.map(async ({ document, decision }) => {
-        if (decision.open || decision.reason !== 'clearance') {
-          return null;
-        }
-        const labels = await storedLabels.of(document);
-        return labels.alternatives ? governingAlternativeOf(await releases.of(document), labels.base) : null;
-      }),
-    );
+    const alternatives = await Promise.all(listed.map(async ({ document, decision }) => governingCodeOf(document, decision)));
     const codes = alternatives.filter((code): code is string => code !== null);
     const markings = codes.length === 0 ? [] : await documentAccess.markingsOf(user, codes);
     return listed.map((entry, index) => {
@@ -233,7 +236,7 @@ export function buildServer(config: PortalConfig): FastifyInstance {
     const { user } = requireSession(request);
     const decision = await documentAccess.decideOne(user, document);
     if (!decision.open) {
-      await refuse(reply, user, decision);
+      await refuse(reply, user, document, decision);
       return null;
     }
     const open = document.mission === null ? null : await missionOpenTo(policyService, user, request.log, document.mission);
@@ -353,7 +356,7 @@ export function buildServer(config: PortalConfig): FastifyInstance {
     const { user } = requireSession(request);
     const decision = await documentAccess.decideOne(user, document);
     if (!decision.open) {
-      return refuse(reply, user, decision);
+      return refuse(reply, user, document, decision);
     }
     // A document of a mission that is no longer open opens to be read only,
     // without an editing session (ADR 0022), as when the policy service
@@ -412,7 +415,7 @@ export function buildServer(config: PortalConfig): FastifyInstance {
     const { user } = requireSession(request);
     const decision = await documentAccess.decideOne(user, document);
     if (!decision.open) {
-      return refuse(reply, user, decision);
+      return refuse(reply, user, document, decision);
     }
     const content = await readFile(document.filePath);
     bindingSignatures.checkAside(content, document, 'download', user);
@@ -435,7 +438,7 @@ export function buildServer(config: PortalConfig): FastifyInstance {
       const { user } = requireSession(request);
       const decision = await documentAccess.decideOne(user, document);
       if (!decision.open) {
-        return refuse(reply, user, decision);
+        return refuse(reply, user, document, decision);
       }
       const sealed = await sealedCopies.seal(document, user);
       if (sealed.status === 'refused') {
@@ -516,7 +519,7 @@ export function buildServer(config: PortalConfig): FastifyInstance {
     const { user } = requireSession(request);
     const decision = await documentAccess.decideOne(user, document);
     if (!decision.open) {
-      return refuse(reply, user, decision);
+      return refuse(reply, user, document, decision);
     }
     return reply.type('text/html; charset=utf-8').send(
       renderPortionPage(user, {
