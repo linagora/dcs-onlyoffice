@@ -67,10 +67,23 @@ export interface Validation {
   label?: { code: string; marking: { text: string } };
 }
 
+// A label of the classification given, for the nations XAA and XBB, with the
+// context values given.
+export function pactLabel(classification: string, ...context: string[]): LabelRequest {
+  return { classification, categories: [{ tagSet: 'Context', values: context }, { tagSet: 'Releasable To', values: ['XAA', 'XBB'] }] };
+}
+
 // The policy service's validation of a label under PACT, with its marking in
 // the language given.
 export async function validatedUnderPact(server: FastifyInstance, label: LabelRequest, language = 'en'): Promise<Validation> {
   const response = await server.inject({ headers: asClient, method: 'POST', url: `/policies/PACT/labels/validate?lang=${language}`, payload: label });
   assert.equal(response.statusCode, 200);
   return response.json<Validation>();
+}
+
+// The marking, in the language given, of a label that is valid under PACT.
+export async function markingUnderPact(server: FastifyInstance, label: LabelRequest, language: string): Promise<string> {
+  const answer = await validatedUnderPact(server, label, language);
+  assert.equal(answer.valid, true, JSON.stringify(answer));
+  return answer.label?.marking.text ?? '';
 }
