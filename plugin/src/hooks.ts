@@ -1,7 +1,16 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'preact/hooks';
 import type { BubbleContent } from './bubble-channel.ts';
 import { PortionBubble } from './bubble.ts';
-import { type CopyInClear, CopyReports, findCopiesInClear, sameCells, sameCopies, SHORTEST_COPIED_PORTION_LENGTH, type WatchedText } from './copies.ts';
+import {
+  type CopyInClear,
+  CopyReports,
+  findCopiesInClear,
+  portionIdsLabelledAmong,
+  sameCells,
+  sameCopies,
+  SHORTEST_COPIED_PORTION_LENGTH,
+  type WatchedText,
+} from './copies.ts';
 import { sameJson } from './json.ts';
 import { describeError, logProblem } from './log.ts';
 import { messages } from './messages.ts';
@@ -237,12 +246,12 @@ export function useDocumentState(pluginReady: Promise<PluginInfo>): DocumentStat
 // What the policy service gave of the document label.
 export interface DocumentLabelView {
   label: LabelView | null;
-  // Which of the portions' label codes are more restrictive than the base
-  // label, as the document label was computed.
-  moreRestrictiveLabels: ReadonlySet<string>;
+  // The identifiers of the portions that were more restrictive than the base
+  // label when the document label was computed.
+  moreRestrictivePortionIds: ReadonlySet<string>;
 }
 
-const NO_DOCUMENT_LABEL: DocumentLabelView = { label: null, moreRestrictiveLabels: new Set() };
+const NO_DOCUMENT_LABEL: DocumentLabelView = { label: null, moreRestrictivePortionIds: new Set() };
 
 // The document label computed from the document's content. Two authors
 // inserting at the same moment each write a document label that misses the
@@ -254,7 +263,7 @@ const NO_DOCUMENT_LABEL: DocumentLabelView = { label: null, moreRestrictiveLabel
 // rewrite waits until they leave it.
 export function useDocumentLabel(
   request: DocumentLabelRequest | null,
-  stored: Pick<DocumentState, 'documentLabelCode' | 'pageMarking' | 'cellBeingEdited'> | null,
+  stored: Pick<DocumentState, 'portions' | 'documentLabelCode' | 'pageMarking' | 'cellBeingEdited'> | null,
   canWrite: boolean,
   editor: EditorType | null,
 ): DocumentLabelView {
@@ -271,11 +280,14 @@ export function useDocumentLabel(
       if (cancelled) {
         return;
       }
-      const moreRestrictiveLabels = new Set(computed.moreRestrictiveLabels);
-      // The same labels keep their set, so that what depends on it holds still.
+      const moreRestrictivePortionIds = portionIdsLabelledAmong(stored?.portions ?? [], computed.moreRestrictiveLabels);
+      // The same portions keep their set, so that what depends on it holds
+      // still.
       setView((previous) => ({
         label: computed.label,
-        moreRestrictiveLabels: sameCodes(previous.moreRestrictiveLabels, moreRestrictiveLabels) ? previous.moreRestrictiveLabels : moreRestrictiveLabels,
+        moreRestrictivePortionIds: sameMembers(previous.moreRestrictivePortionIds, moreRestrictivePortionIds)
+          ? previous.moreRestrictivePortionIds
+          : moreRestrictivePortionIds,
       }));
       const storedLabelCode = stored?.documentLabelCode ?? null;
       const pageMarking = stored?.pageMarking ?? null;
@@ -713,7 +725,7 @@ export function usePortionLocks(documentId: string | null, userId: string | null
       const refused = new Set(askedCodes.filter((code) => !current.readable.has(code)));
       if (!cancelled) {
         setLocks((previous) => (sameLocks(previous, others) ? previous : others));
-        setUnreadable((previous) => (sameCodes(previous, refused) ? previous : refused));
+        setUnreadable((previous) => (sameMembers(previous, refused) ? previous : refused));
       }
     };
     const rereadInBackground = (): void => {
@@ -735,8 +747,8 @@ function sameLocks(left: ReadonlyMap<string, LockHolder>, right: ReadonlyMap<str
   return left.size === right.size && [...left].every(([portion, holder]) => right.get(portion)?.id === holder.id);
 }
 
-function sameCodes(left: ReadonlySet<string>, right: ReadonlySet<string>): boolean {
-  return left.size === right.size && [...left].every((code) => right.has(code));
+function sameMembers(left: ReadonlySet<string>, right: ReadonlySet<string>): boolean {
+  return left.size === right.size && [...left].every((member) => right.has(member));
 }
 
 // What the panel says next to one portion.

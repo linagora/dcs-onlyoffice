@@ -1,7 +1,16 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 import type { BodyParagraph } from '../src/commands.ts';
-import { type CopyInClear, CopyReports, findCopiesInClear, offersToProtect, sameCopies, type WatchedText, watchedTextsOf } from '../src/copies.ts';
+import {
+  type CopyInClear,
+  CopyReports,
+  findCopiesInClear,
+  offersToProtect,
+  portionIdsLabelledAmong,
+  sameCopies,
+  type WatchedText,
+  watchedTextsOf,
+} from '../src/copies.ts';
 import type { StoredPortion } from '../src/portions.ts';
 import type { PortionReading } from '../src/readings.ts';
 
@@ -520,19 +529,32 @@ describe('the portions the panel watches for copies in clear', () => {
     partLabel: { status: 'invalid' },
     checkedLabelCode: 'DEMO-FR:2/1.1',
   });
-  const MORE_RESTRICTIVE = new Set(['DEMO-FR:2/1.1']);
 
   it('are those whose label is more restrictive than the base label and whose text the panel holds', () => {
     const portions = [portion('open', 'DEMO-FR:2/1.1'), portion('old', 'DEMO-FR:2/1.1'), portion('lower', 'DEMO-FR:2')];
+    const moreRestrictive = portionIdsLabelledAmong(portions, ['DEMO-FR:2/1.1']);
     const readings = new Map<string, PortionReading>([
       ['open', opened('Text of an opened portion')],
       ['old', { status: 'unencrypted', text: 'Text of a portion written before encryption' }],
       ['lower', opened('Text of a portion that is no more restrictive')],
     ]);
-    assert.deepEqual(watchedTextsOf(portions, readings, MORE_RESTRICTIVE), [
+    assert.deepEqual(watchedTextsOf(portions, readings, moreRestrictive), [
       { portionId: 'open', text: 'Text of an opened portion' },
       { portionId: 'old', text: 'Text of a portion written before encryption' },
     ]);
+  });
+
+  // The panel would otherwise forget the copy of a portion that was the only
+  // one watched, and tell the journal of it again after the answer.
+  it('keep one whose label changes until the policy service has answered for its new label', () => {
+    const readings = new Map<string, PortionReading>([['open', opened('Text of an opened portion')]]);
+    const watched = [{ portionId: 'open', text: 'Text of an opened portion' }];
+    const answered = portionIdsLabelledAmong([portion('open', 'DEMO-FR:2')], ['DEMO-FR:2']);
+    const raised = [portion('open', 'DEMO-FR:2/1.1')];
+    assert.deepEqual(watchedTextsOf(raised, readings, answered), watched);
+    assert.deepEqual(watchedTextsOf(raised, readings, portionIdsLabelledAmong(raised, ['DEMO-FR:2/1.1'])), watched);
+    const lowered = [portion('open', 'DEMO-FR:1')];
+    assert.deepEqual(watchedTextsOf(lowered, readings, portionIdsLabelledAmong(lowered, [])), []);
   });
 
   it('are none where the panel cannot read a portion, or has not read it yet', () => {
@@ -544,7 +566,7 @@ describe('the portions the panel watches for copies in clear', () => {
       ['unavailable', { status: 'unavailable' }],
       ['unreadable', { status: 'unencrypted', text: null }],
     ]);
-    assert.deepEqual(watchedTextsOf(portions, readings, MORE_RESTRICTIVE), []);
+    assert.deepEqual(watchedTextsOf(portions, readings, portionIdsLabelledAmong(portions, ['DEMO-FR:2/1.1'])), []);
   });
 
   it('are none while no label is more restrictive than the base label', () => {
