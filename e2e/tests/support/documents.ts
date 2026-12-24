@@ -1,5 +1,6 @@
 import { type BrowserContext, errors, expect, type Locator, type Page, test } from '@playwright/test';
 import JSZip from 'jszip';
+import { clipboardText, emptyClipboard } from './clipboard.ts';
 import { DOMAIN, PORTAL } from './deployment.ts';
 import { bubble } from './plugin.ts';
 
@@ -289,8 +290,10 @@ export async function typeInDocument(page: Page, text: string): Promise<void> {
 }
 
 // The editor draws the document on a canvas; copying everything is how a user
-// gets its text out, and needs the clipboard permissions.
+// gets its text out, and needs the clipboard permissions. The clipboard is
+// emptied first: until the editor copies, it would give an earlier test's text.
 export async function readDocumentText(page: Page): Promise<string> {
+  await emptyClipboard(page);
   let text = '';
   await expect
     .poll(
@@ -298,7 +301,7 @@ export async function readDocumentText(page: Page): Promise<string> {
         await page.frameLocator('iframe[name="frameEditor"]').locator('#editor_sdk').click({ position: { x: 400, y: 300 } });
         await page.keyboard.press('ControlOrMeta+a');
         await page.keyboard.press('ControlOrMeta+c');
-        text = await page.evaluate(async () => navigator.clipboard.readText());
+        text = await clipboardText(page);
         return text.length;
       },
       { timeout: 30_000, intervals: [500, 1_000, 2_000] },
