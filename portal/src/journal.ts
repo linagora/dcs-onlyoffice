@@ -48,7 +48,7 @@ export interface StoredJournalEntry {
 }
 
 // Which entries a page of the journal shows: null leaves a filter out.
-// `before` is the identifier of the last entry of the newer page.
+// `before` is the number of the last entry of the newer page.
 export interface JournalFilters {
   document: string | null;
   person: string | null;
@@ -58,15 +58,15 @@ export interface JournalFilters {
   before: string | null;
 }
 
-// A page of entries, newest first, and the identifier to give as `before` for
-// the older ones; null when there are none.
+// A page of entries, newest first, and the number to give as `before` for the
+// older ones; null when there are none.
 export interface JournalPage {
   entries: StoredJournalEntry[];
   older: string | null;
 }
 
-// The role may add these columns only: the database gives an entry its
-// identifier and its time.
+// The role may add these columns only: the database gives an entry its number,
+// its time and its digests (ADR 0027).
 const INSERT = `
 INSERT INTO journal.entries (category, message, document_id, people, fields)
 VALUES ($1, $2, $3, $4, $5)`;

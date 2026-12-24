@@ -1,5 +1,7 @@
 # The portal keeps the journal where it may only add entries
 
+> Since [ADR 0027](0027-the-database-chains-each-journal-entry-to-the-one-before-it.md), the database chains the entries, and a verifier names the first one changed, deleted or inserted since.
+
 The journal lived in the portal's container log, which Docker keeps only as long as the container exists, and which administrators could not read in the portal. The portal, which writes every journal entry, now also stores each one in a `journal` schema of the stack's PostgreSQL database, through a role that may add and read entries but never change or delete them: the database setup job creates the schema, which the portal does not own. The portal keeps writing each entry to its log.
 
 ## Considered Options
