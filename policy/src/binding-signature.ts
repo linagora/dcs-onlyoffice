@@ -316,6 +316,27 @@ export function withAlternativeContainer(
   ).xml;
 }
 
+// The binding without the container of alternative labels whose
+// MetadataBindings carry `ids`, nor the signature that covers it, which goes
+// with it.
+export function withoutAlternativeContainer(bindingXml: string, ids: readonly string[]): string {
+  const parsed = parseXml(bindingXml);
+  if (!parsed.ok) {
+    throw new Error('Alternative labels leave a binding that is well-formed XML');
+  }
+  const { root } = parsed;
+  const ended = alternativeContainersOf(root).find((container) => container.ids.join(' ') === ids.join(' '));
+  for (const signature of childrenNamed(root, SIGNATURE_NAMESPACE, 'Signature')) {
+    if (signedInfoReferencesOf(signature).some((reference) => ids.some((id) => reference.getAttribute('URI') === `#${id}`))) {
+      root.removeChild(signature);
+    }
+  }
+  if (ended !== undefined) {
+    root.removeChild(ended.container);
+  }
+  return root.ownerDocument === null ? bindingXml : new XMLSerializer().serializeToString(root.ownerDocument);
+}
+
 // The identifiers a signature carries, and those of its Manifest and its
 // properties, which its references name.
 interface SignatureIds {

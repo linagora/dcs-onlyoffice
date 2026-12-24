@@ -1,5 +1,5 @@
 import { SignerUnavailable } from '@dcs/pkcs11';
-import { type Element, XMLSerializer } from '@xmldom/xmldom';
+import type { Element } from '@xmldom/xmldom';
 import type { FastifyInstance, FastifyRequest } from 'fastify';
 import type JSZip from 'jszip';
 import { LABEL_NAMESPACE } from './adatp4774.ts';
@@ -11,9 +11,8 @@ import {
   alternativeContainersOf,
   type BindingSigner,
   type BindingTrust,
-  SIGNATURE_NAMESPACE,
-  signedInfoReferencesOf,
   withAlternativeContainer,
+  withoutAlternativeContainer,
 } from './binding-signature.ts';
 import { declaredContentTypes } from './opc.ts';
 import {
@@ -29,7 +28,7 @@ import {
   releasesOf,
   servedDocumentOf,
 } from './package-signing.ts';
-import { childrenNamed, parseXml } from './xml.ts';
+import { childrenNamed } from './xml.ts';
 
 // What the portal asks of a release, or of its end: the policy, and the
 // stored file's labels, place and releases in force.
@@ -137,25 +136,7 @@ export function registerReleases(app: FastifyInstance, options: ReleaseOptions):
     if (refusal !== null) {
       return refused(reply, refusal);
     }
-    if (container === undefined) {
-      return { part: binding.part, xml: binding.xml };
-    }
-    // The signature that covers the container goes with it.
-    const parsed = parseXml(binding.xml);
-    if (!parsed.ok) {
-      throw new Error('A verified binding that is not well-formed XML');
-    }
-    const { root } = parsed;
-    const ended = alternativeContainersOf(root).find(({ ids }) => ids.join(' ') === container.ids.join(' '));
-    for (const signature of childrenNamed(root, SIGNATURE_NAMESPACE, 'Signature')) {
-      if (signedInfoReferencesOf(signature).some((reference) => container.ids.some((id) => reference.getAttribute('URI') === `#${id}`))) {
-        root.removeChild(signature);
-      }
-    }
-    if (ended !== undefined) {
-      root.removeChild(ended.container);
-    }
-    return { part: binding.part, xml: root.ownerDocument === null ? binding.xml : new XMLSerializer().serializeToString(root.ownerDocument) };
+    return { part: binding.part, xml: container === undefined ? binding.xml : withoutAlternativeContainer(binding.xml, container.ids) };
   });
 
   // What the portal shows of a stored file's releases: the policies its place
