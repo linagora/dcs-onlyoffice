@@ -1,9 +1,9 @@
 import { X509Certificate } from 'node:crypto';
 import type { FastifyBaseLogger } from 'fastify';
-import type { DesignatedLabel } from '../adatp4774.ts';
 import { carriedCertificatesOf } from '../binding-signature.ts';
 import { type CertificateStatuses, distinguishedName } from '../certification-paths.ts';
 import { FetchedStatuses } from '../fetched-statuses.ts';
+import type { DesignatedLabel } from '../label-codec.ts';
 import { certificatesIn, expectedPemBlocks, pemBlocks } from '../pem.ts';
 import { readRevocationList, revocationListsFrom } from '../revocation-lists.ts';
 import { sameName } from '../spif/lookup.ts';

@@ -1,5 +1,6 @@
 import { XMLSerializer } from '@xmldom/xmldom';
-import { type DesignatedLabel, readOriginatorLabel } from '../adatp4774.ts';
+import { xmlLabelCodec } from '../adatp4774.ts';
+import type { DesignatedLabel } from '../label-codec.ts';
 import { validateLabel } from '../labels.ts';
 import { categoryNamed, sameName, tagSetNamed } from '../spif/lookup.ts';
 import type { SecurityPolicy } from '../spif/model.ts';
@@ -105,7 +106,7 @@ export function profileLabelOf(xml: string): DesignatedLabel | null {
   const { profile } = profileDocument(xml);
   const [label] = childrenNamed(profile, PROFILE_NAMESPACE, 'Label');
   const [originatorLabel] = label === undefined ? [] : childElements(label);
-  return originatorLabel === undefined ? null : readOriginatorLabel(new XMLSerializer().serializeToString(originatorLabel));
+  return originatorLabel === undefined ? null : xmlLabelCodec.read('originator', new XMLSerializer().serializeToString(originatorLabel));
 }
 
 // Why the profile's own label is not a valid label of the governing policy,

@@ -2,7 +2,7 @@ import { SignerUnavailable } from '@dcs/pkcs11';
 import type { Element } from '@xmldom/xmldom';
 import type { FastifyInstance, FastifyRequest } from 'fastify';
 import type JSZip from 'jszip';
-import { LABEL_NAMESPACE } from './adatp4774.ts';
+import { labelElementsIn } from './adatp4774.ts';
 import { BINDING_NAMESPACE, bindablePartsOf } from './adatp4778.ts';
 import type { SigningAlgorithms } from './algorithms.ts';
 import type { AlternativeRefusal } from './alternative-labels.ts';
@@ -178,7 +178,7 @@ function alternativesHeld(root: Element, documentLabelXml: string, labels: Packa
   return alternativeContainersOf(root).map(({ container, kind, policy }) => {
     const pairs = childrenNamed(container, BINDING_NAMESPACE, 'MetadataBinding').flatMap((binding) => {
       const from = originOf(binding.getAttribute('Id') ?? '');
-      const label = binding.getElementsByTagNameNS(LABEL_NAMESPACE, 'alternativeConfidentialityLabel')[0];
+      const [label] = labelElementsIn(binding, 'alternative');
       const code = label === undefined ? null : codeOf(label.toString());
       return from === null || code === null ? [] : [{ from, code }];
     });

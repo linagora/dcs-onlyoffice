@@ -2,7 +2,7 @@ import { type BinaryLike, createPublicKey, type KeyLike, KeyObject, X509Certific
 import type { KeySigner } from '@dcs/pkcs11';
 import { type Element, XMLSerializer } from '@xmldom/xmldom';
 import { type HashAlgorithm, type SignatureAlgorithm, SignedXml } from 'xml-crypto';
-import { LABEL_NAMESPACE } from './adatp4774.ts';
+import { isLabelElement, labelElementsIn, policyNamedBy } from './adatp4774.ts';
 import { BINDING_NAMESPACE, DOCUMENT_BINDING_ID, packPartName, packUri, serializeAlternativeContainer, serializeDocumentBinding } from './adatp4778.ts';
 import {
   type AcceptedAlgorithms,
@@ -628,12 +628,12 @@ export function alternativeContainersOf(root: Element): AlternativeContainer[] {
     const labels = bindings.map((binding) => childrenNamed(binding, BINDING_NAMESPACE, 'Metadata').flatMap((metadata) => childElements(metadata)));
     const kinds = bindings.map((binding) => ALTERNATIVE_BINDING_ID.exec(binding.getAttribute('Id') ?? '')?.[1] ?? null);
     const [kind] = kinds;
-    const alternativeOnly = labels.every((held) => held.length > 0 && held.every((label) => isElement(label, LABEL_NAMESPACE, 'alternativeConfidentialityLabel')));
-    if (bindings.length === 0 || !alternativeOnly || (kind !== 'release' && kind !== 'governing') || !kinds.every((other) => other === kind)) {
+    const alternativeOnly = labels.every((held) => held.length > 0 && held.every((label) => isLabelElement(label, 'alternative')));
+    const firstLabel = labels[0]?.[0];
+    if (firstLabel === undefined || !alternativeOnly || (kind !== 'release' && kind !== 'governing') || !kinds.every((other) => other === kind)) {
       return [];
     }
-    const policy = labels[0]?.[0]?.getElementsByTagNameNS(LABEL_NAMESPACE, 'PolicyIdentifier')[0]?.textContent?.trim() ?? '';
-    return [{ container, kind, policy, ids: bindings.map((binding) => binding.getAttribute('Id') ?? '') }];
+    return [{ container, kind, policy: policyNamedBy(firstLabel), ids: bindings.map((binding) => binding.getAttribute('Id') ?? '') }];
   });
 }
 
@@ -753,7 +753,7 @@ export function certificateNameOf(certificate: X509Certificate): CertificateName
 // tool and not validated, once the signature holds and covers every
 // MetadataBinding.
 function layoutVerdictOf(root: Element, signature: Element, alternativeSignatures: readonly Element[]): BindingVerification | null {
-  const labels = ['originatorConfidentialityLabel', 'alternativeConfidentialityLabel'].flatMap((localName) => Array.from(root.getElementsByTagNameNS(LABEL_NAMESPACE, localName)));
+  const labels = [...labelElementsIn(root, 'originator'), ...labelElementsIn(root, 'alternative')];
   if (!labels.every((label) => ancestorNamed(label, BINDING_NAMESPACE, 'MetadataBinding') !== null)) {
     return bindingAltered('The binding holds a label outside its MetadataBinding');
   }

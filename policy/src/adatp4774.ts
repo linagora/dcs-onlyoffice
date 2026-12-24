@@ -1,65 +1,52 @@
 import type { Element } from '@xmldom/xmldom';
+import type { DesignatedLabel, LabelCodec, LabelKind, LabelMetadata } from './label-codec.ts';
 import { requireTagSet, type Label, type LabelRequest } from './labels.ts';
 import type { SecurityPolicy } from './spif/model.ts';
 import { childElements, childrenNamed, escapeXml, parseXml } from './xml.ts';
 
-export const LABEL_NAMESPACE = 'urn:nato:stanag:4774:confidentialitymetadatalabel:1:0';
+const LABEL_NAMESPACE = 'urn:nato:stanag:4774:confidentialitymetadatalabel:1:0';
 
-// The label an originator label designates: its policy's name and identifier,
-// and the label in the policy's names, still to be validated against it.
-export interface DesignatedLabel {
-  policy: string;
-  // The policy's OID as a URI, urn:oid:…, when the label gives it.
-  policyUri: string | null;
-  request: LabelRequest;
-  // The originator's e-mail address, when the label names a single originator
-  // by one.
-  originatorEmail: string | null;
-  // Null unless the label gives both.
-  dates: LabelDates | null;
-  // Whether its ConfidentialityInformation holds what the reader ignores: a
-  // privacy mark, or elements of other namespaces.
-  ignoredInformation: boolean;
+// The element that each kind of label is written as.
+const LABEL_ELEMENTS: Readonly<Record<LabelKind, string>> = {
+  originator: 'originatorConfidentialityLabel',
+  alternative: 'alternativeConfidentialityLabel',
+};
+
+// The XML syntax of ADatP-4774. The OpenTDF manifest schema lists the
+// xml-structured format. The label authority signs a bound label as its
+// author wrote it, which no reader reformats
+// (docs/specification/protected-portions-in-ooxml.md, section 3.2).
+export const xmlLabelCodec: LabelCodec = {
+  statement: { schema: LABEL_NAMESPACE, format: 'xml-structured', formerFormats: ['xml'] },
+  write: writeLabel,
+  read: readLabel,
+  canonicalForm: (xml) => xml,
+};
+
+// The binding of an Office file is a Custom XML part (ADatP-4778.2 §4.6),
+// whatever syntax bound labels are written in. The three functions below work
+// on the label elements it holds, even those that read as no label.
+
+// The labels of a kind that an element holds, at any depth.
+export function labelElementsIn(parent: Element, kind: LabelKind): Element[] {
+  return Array.from(parent.getElementsByTagNameNS(LABEL_NAMESPACE, LABEL_ELEMENTS[kind]));
 }
 
-// When a label was created, and when it is to be reviewed.
-export interface LabelDates {
-  creationDateTime: Date;
-  reviewDateTime: Date;
+export function isLabelElement(element: Element, kind: LabelKind): boolean {
+  return isNamed(element, LABEL_ELEMENTS[kind]);
 }
 
-// Who a label names as its originator, in one of the forms ADatP-4774
-// Appendix 1 Table 9 lists: an e-mail address, or a distinguished name as a
-// string.
-export interface Originator {
-  idType: 'rfc822Name' | 'directoryName';
-  name: string;
+// The policy that a label element names, whether or not the rest of it reads;
+// empty when it names none.
+export function policyNamedBy(label: Element): string {
+  return label.getElementsByTagNameNS(LABEL_NAMESPACE, 'PolicyIdentifier')[0]?.textContent?.trim() ?? '';
 }
-
-export interface LabelMetadata extends LabelDates {
-  originator: Originator | null;
-}
-
-// The two elements a confidentiality label is written as: the originator's,
-// which nothing ever overwrites, and an alternative label under another
-// policy, which ADatP-4774.4 generates from it (ADatP-4774.1 §4.2).
-export type LabelElement = 'originatorConfidentialityLabel' | 'alternativeConfidentialityLabel';
 
 // Element order follows the ADatP-4774 XSD. ReviewDateTime is always written:
 // the standard requires it when there is no SuccessionHandling. Category values
 // are the SPIF names, never the lacv (ADatP-4774.1 Table 10).
-export function serializeOriginatorLabel(policy: SecurityPolicy, label: Label, metadata: LabelMetadata): string {
-  return serializeLabel('originatorConfidentialityLabel', policy, label, metadata);
-}
-
-// An alternative label has the type of the originator's (ADatP-4774.4 §2.2):
-// its originator is whoever generated it, its CreationDateTime when, and its
-// ReviewDateTime that of the originator label it comes from.
-export function serializeAlternativeLabel(policy: SecurityPolicy, label: Label, metadata: LabelMetadata): string {
-  return serializeLabel('alternativeConfidentialityLabel', policy, label, metadata);
-}
-
-function serializeLabel(element: LabelElement, policy: SecurityPolicy, label: Label, metadata: LabelMetadata): string {
+function writeLabel(kind: LabelKind, policy: SecurityPolicy, label: Label, metadata: LabelMetadata): string {
+  const element = LABEL_ELEMENTS[kind];
   const categories = label.categories
     .map((category) => {
       const tagSet = requireTagSet(policy, category.tagSet);
@@ -84,25 +71,14 @@ function serializeLabel(element: LabelElement, policy: SecurityPolicy, label: La
   );
 }
 
-// Reverse of serializeOriginatorLabel, for a label read from a file or an
-// envelope. Null unless the XML is an originator label with one policy
-// identifier, one classification, and categories that hold generic values
-// only. What else ADatP-4774 Appendix 1 lets a label carry is ignored: a
-// privacy mark, a succession, and elements and attributes of other
-// namespaces, which other systems MAY ignore.
-export function readOriginatorLabel(xml: string): DesignatedLabel | null {
-  return readLabel(xml, 'originatorConfidentialityLabel');
-}
-
-// Reverse of serializeAlternativeLabel, as readOriginatorLabel reads an
-// originator label.
-export function readAlternativeLabel(xml: string): DesignatedLabel | null {
-  return readLabel(xml, 'alternativeConfidentialityLabel');
-}
-
-function readLabel(xml: string, element: LabelElement): DesignatedLabel | null {
+// Null unless the XML is a label of that kind with one policy identifier, one
+// classification, and categories that hold generic values only. What else
+// ADatP-4774 Appendix 1 lets a label carry is ignored: a privacy mark, a
+// succession, and elements and attributes of other namespaces, which other
+// systems MAY ignore.
+function readLabel(kind: LabelKind, xml: string): DesignatedLabel | null {
   const parsed = parseXml(xml);
-  if (!parsed.ok || parsed.root.namespaceURI !== LABEL_NAMESPACE || parsed.root.localName !== element) {
+  if (!parsed.ok || !isLabelElement(parsed.root, kind)) {
     return null;
   }
   const information = onlyChild(parsed.root, 'ConfidentialityInformation');
@@ -120,7 +96,7 @@ function readLabel(xml: string, element: LabelElement): DesignatedLabel | null {
     const tagSet = category.getAttribute('TagName');
     const valueElements = childElements(category);
     const values = valueElements.map(textOf);
-    if (!tagSet || valueElements.length === 0 || !valueElements.every((element) => isLabelElement(element, ['GenericValue'])) || values.includes(null)) {
+    if (!tagSet || valueElements.length === 0 || !valueElements.every((element) => isNamed(element, 'GenericValue')) || values.includes(null)) {
       return null;
     }
     categories.push({ tagSet, values: values.filter((value): value is string => value !== null) });
@@ -156,8 +132,9 @@ function isInformationElement(element: Element): boolean {
   return namespace === LABEL_NAMESPACE ? INFORMATION_ELEMENTS.includes(element.localName ?? '') : namespace !== '';
 }
 
-function isLabelElement(element: Element, localNames: readonly string[]): boolean {
-  return element.namespaceURI === LABEL_NAMESPACE && localNames.includes(element.localName ?? '');
+// Whether an element has that name, in the namespace of labels.
+function isNamed(element: Element, localName: string): boolean {
+  return element.namespaceURI === LABEL_NAMESPACE && element.localName === localName;
 }
 
 // The single child of that name, or null when there is none or several.
@@ -169,15 +146,6 @@ function onlyChild(parent: Element, localName: string): Element | null {
 function textOf(element: Element | null): string | null {
   const text = element?.textContent?.trim() ?? '';
   return text === '' ? null : text;
-}
-
-// The standards leave the review period to the policy; the review falls at the
-// start of the day in UTC.
-export function reviewDateFor(creation: Date, reviewPeriodYears: number): Date {
-  const review = new Date(creation.getTime());
-  review.setUTCFullYear(review.getUTCFullYear() + reviewPeriodYears);
-  review.setUTCHours(0, 0, 0, 0);
-  return review;
 }
 
 function formatDateTime(date: Date): string {

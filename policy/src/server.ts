@@ -2,16 +2,7 @@ import { randomUUID } from 'node:crypto';
 import type { KeySigner } from '@dcs/pkcs11';
 import { fastify, type FastifyInstance, type FastifyRequest } from 'fastify';
 import { accessDecision, clearanceBounds } from './access.ts';
-import {
-  type DesignatedLabel,
-  type LabelDates,
-  type Originator,
-  readAlternativeLabel,
-  readOriginatorLabel,
-  reviewDateFor,
-  serializeAlternativeLabel,
-  serializeOriginatorLabel,
-} from './adatp4774.ts';
+import { xmlLabelCodec } from './adatp4774.ts';
 import { alternativesOf, type DocumentLabels, type ReleasePlace, releaseTargets } from './alternative-labels.ts';
 import { DEFAULT_DOCUMENT_PARTS, serializeDocumentBinding } from './adatp4778.ts';
 import { registerErrorHandler } from './errors.ts';
@@ -40,7 +31,8 @@ import { allBounds, type LabelParts, labelRulesOf } from './label-rules.ts';
 import { type LabelOffer, labelStep, type NamedChoices, partsOf } from './label-steps.ts';
 import { type Marking, renderMarking } from './marking.ts';
 import { isStringList, readField, readTextField, unknownArray } from './guards.ts';
-import { registerLabelAssertions } from './label-assertion.ts';
+import { readBoundLabel, registerLabelAssertions } from './label-assertion.ts';
+import { type DesignatedLabel, type LabelDates, type Originator, reviewDateFor } from './label-codec.ts';
 import { type MissionProfileOptions, MissionProfiles, type OpenMission } from './mission-profile/registry.ts';
 import { registerMissionProfiles } from './mission-profile/routes.ts';
 import {
@@ -282,7 +274,7 @@ export async function buildPolicyServer(options: PolicyServerOptions): Promise<F
   // created now.
   const originatorLabelXml = (policy: SecurityPolicy, label: Label, originator: Originator | null, keptDates: LabelDates | null = null): string => {
     const creationDateTime = now();
-    return serializeOriginatorLabel(policy, label, {
+    return xmlLabelCodec.write('originator', policy, label, {
       ...(keptDates ?? { creationDateTime, reviewDateTime: reviewDateFor(creationDateTime, reviewPeriodYears) }),
       originator,
     });
@@ -662,7 +654,7 @@ export async function buildPolicyServer(options: PolicyServerOptions): Promise<F
   // label in clear.
   app.post<{ Querystring: LanguageQuery }>('/labels/parse', async (request, reply) => {
     const xml = readTextField(request.body, 'xml');
-    const designated = xml === null ? null : readOriginatorLabel(xml);
+    const designated = xml === null ? null : readBoundLabel(xml);
     if (designated === null) {
       return reply.code(400).send({ error: 'Expected { xml } holding an ADatP-4774 originator label' });
     }
@@ -728,7 +720,7 @@ export async function buildPolicyServer(options: PolicyServerOptions): Promise<F
   // or why it designates none: it names another policy, or no valid label of
   // the policy it names.
   const labelOfXml = (xml: string): ReadLabel => {
-    const designated = readOriginatorLabel(xml);
+    const designated = xmlLabelCodec.read('originator', xml);
     if (designated !== null && namedPolicy(designated.policy, designated.policyUri) === null) {
       return { ok: false, refusal: 'foreign-label' };
     }
@@ -751,7 +743,7 @@ export async function buildPolicyServer(options: PolicyServerOptions): Promise<F
   // designates no valid label of the base label's policy.
   const documentLabelsOf = (baseCode: string | null, portionCodes: readonly string[], documentLabelXml: string): DocumentLabels | null => {
     const base = baseCode === null ? defaultLabelOfGoverningPolicy() : labelOfCode(baseCode);
-    const designated = readOriginatorLabel(documentLabelXml);
+    const designated = xmlLabelCodec.read('originator', documentLabelXml);
     const document = designated === null ? null : designatedLabel(designated);
     const portions = base === null ? [] : portionCodes.map((code) => labelFromCode(base.policy, code));
     if (base === null || document === null || !document.ok || document.policy !== base.policy || portions.some((portion) => portion === null)) {
@@ -768,7 +760,7 @@ export async function buildPolicyServer(options: PolicyServerOptions): Promise<F
       return null;
     }
     const stored = labelOfXml(storedLabelXml);
-    return stored.ok && stored.code === code ? (readOriginatorLabel(storedLabelXml)?.dates ?? null) : null;
+    return stored.ok && stored.code === code ? (xmlLabelCodec.read('originator', storedLabelXml)?.dates ?? null) : null;
   };
 
   const { bindingSignature } = options;
@@ -805,7 +797,7 @@ export async function buildPolicyServer(options: PolicyServerOptions): Promise<F
       const metadata = {
         originator: labelAuthority,
         creationDateTime,
-        reviewDateTime: readOriginatorLabel(documentLabelXml)?.dates?.reviewDateTime ?? reviewDateFor(creationDateTime, reviewPeriodYears),
+        reviewDateTime: xmlLabelCodec.read('originator', documentLabelXml)?.dates?.reviewDateTime ?? reviewDateFor(creationDateTime, reviewPeriodYears),
       };
       const outcomes = alternativesOf(policies, labels, place, releases);
       return {
@@ -814,7 +806,7 @@ export async function buildPolicyServer(options: PolicyServerOptions): Promise<F
             return [];
           }
           const { policy, document, base, portions } = outcome.issued;
-          const xml = (label: Label): string => serializeAlternativeLabel(policy, label, metadata);
+          const xml = (label: Label): string => xmlLabelCodec.write('alternative', policy, label, metadata);
           return [{ policy: outcome.policy, kind: outcome.kind, document: xml(document), base: xml(base), portions: portions.map(xml) }];
         }),
         report: outcomes.map((outcome) =>
@@ -943,7 +935,7 @@ export async function buildPolicyServer(options: PolicyServerOptions): Promise<F
         return place === null || base === null ? [] : releaseTargets(policies, base.policy, place).map(({ name }) => name);
       },
       codeOfLabelXml: (xml) => {
-        const designated = readOriginatorLabel(xml) ?? readAlternativeLabel(xml);
+        const designated = xmlLabelCodec.read('originator', xml) ?? xmlLabelCodec.read('alternative', xml);
         const found = designated === null ? null : designatedLabel(designated);
         return found?.ok === true ? labelCode(found.policy, found.label) : null;
       },
@@ -960,8 +952,7 @@ export async function buildPolicyServer(options: PolicyServerOptions): Promise<F
     registerLabelAssertions(app, {
       signer: bindingSignature.boundLabelSigner,
       vouchedCertificates: vouchedBoundLabelCertificates,
-      refusalOf: async (request, labelXml) => {
-        const designated = readOriginatorLabel(labelXml);
+      refusalOf: async (request, designated) => {
         const found = designated === null ? null : designatedLabel(designated);
         if (designated === null || found === null || !found.ok) {
           return { status: 422, error: 'The statement must be an ADatP-4774 originator label of a valid label' };
@@ -985,7 +976,7 @@ export async function buildPolicyServer(options: PolicyServerOptions): Promise<F
       signer: bindingSignature.boundLabelSigner,
       trust: bindingTrust,
       labelOf: (xml) => {
-        const designated = readOriginatorLabel(xml);
+        const designated = xmlLabelCodec.read('originator', xml);
         const found = designated === null ? null : designatedLabel(designated);
         if (found === null) {
           return { ok: false, error: 'It is no ADatP-4774 originator label' };

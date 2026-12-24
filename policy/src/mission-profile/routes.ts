@@ -1,9 +1,9 @@
 import type { FastifyInstance, FastifyRequest } from 'fastify';
 import { accessDecision } from '../access.ts';
-import type { DesignatedLabel } from '../adatp4774.ts';
 import { holdsSecret } from '../bearer.ts';
 import { callerEmail } from '../caller.ts';
 import type { ClearanceTerms } from '../directory/clearance.ts';
+import type { DesignatedLabel } from '../label-codec.ts';
 import type { Label } from '../labels.ts';
 import type { SecurityPolicy } from '../spif/model.ts';
 import type { MissionProfiles, ProfileInForce } from './registry.ts';
