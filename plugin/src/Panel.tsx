@@ -59,6 +59,7 @@ import { type KnownLabels, labelOfCode, type PortionReading, PortionReader, show
 // One empty list, so that the portions' readings do not restart on every render.
 const NO_PORTIONS: StoredPortion[] = [];
 const NO_RELEASES: string[] = [];
+const NO_LABEL_CODES: string[] = [];
 
 export interface PanelProps {
   pluginReady: Promise<PluginInfo>;
@@ -116,7 +117,7 @@ export function Panel({ pluginReady }: PanelProps): JSX.Element {
   // place shows as the alternative label its stored file holds there, while
   // it stays the label that one was generated from (ADR 0026).
   const alternatives = editorInfo.status === 'loaded' ? editorInfo.value.alternatives : null;
-  const alternativeLabels = useKnownLabels(alternatives?.policy ?? null, alternatives?.labels.map(({ code }) => code) ?? NO_RELEASES);
+  const alternativeLabels = useKnownLabels(alternatives?.policy ?? null, alternatives?.labels.map(({ code }) => code) ?? NO_LABEL_CODES);
   const place = useMemo((): PlaceLabels => ({ alternatives, labels: alternativeLabels }), [alternatives, alternativeLabels]);
   const inPlace = (label: LabelView | null, marking: Marking | null): Marking | null =>
     label === null ? marking : shownInPlace({ label, marking: label.marking, warning: null }, place).marking;

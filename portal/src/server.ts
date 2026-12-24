@@ -53,7 +53,7 @@ import {
 import { registerPluginRoutes } from './plugin-routes.ts';
 import { registerPolicyRelay } from './policy-relay.ts';
 import { PolicyService } from './policy-service.ts';
-import { governingAlternativeOf, Releases } from './releases.ts';
+import { governingAlternativeOf, governingAlternativesOf, Releases } from './releases.ts';
 import { SealedCopies } from './sealed-copies.ts';
 import { registerUploads, UPLOAD_LIMIT_MEGABYTES } from './uploads.ts';
 
@@ -373,7 +373,7 @@ export function buildServer(config: PortalConfig): FastifyInstance {
     }
     const storedFileLabels = await storedLabels.of(document);
     const held = storedFileLabels.alternatives ? await releases.of(document) : null;
-    const governing = held?.alternatives.find(({ kind }) => kind === 'governing') ?? null;
+    const governing = governingAlternativesOf(held);
     const editorConfig = await signEditorConfig(
       buildEditorConfig(document, { id: user.id, name: user.name }, plugin, mode, language, config, mission?.policy ?? policyOfCode(storedFileLabels.base), {
         releases: document.releases,
@@ -548,8 +548,7 @@ export function buildServer(config: PortalConfig): FastifyInstance {
     // The page shows the portion's label as the alternative label the stored
     // file holds under the policy that governs the document's place, if any
     // (ADR 0026).
-    const held = (await storedLabels.of(document)).alternatives ? await releases.of(document) : null;
-    const governing = held?.alternatives.find(({ kind }) => kind === 'governing') ?? null;
+    const governing = (await storedLabels.of(document)).alternatives ? governingAlternativesOf(await releases.of(document)) : null;
     return { ...stored, governingAlternatives: governing === null ? null : { policy: governing.policy, labels: governing.labels } };
   });
 

@@ -208,12 +208,17 @@ export class Releases {
   }
 }
 
+// The alternative labels a stored file holds under the policy that governs
+// the document's place, null without them.
+export function governingAlternativesOf(releases: StoredReleases | null): HeldAlternatives | null {
+  return releases?.alternatives.find(({ kind }) => kind === 'governing') ?? null;
+}
+
 // The code of the alternative label under the policy that governs the
 // document's place that stands for a label of the document, null without
 // one.
 export function governingAlternativeOf(releases: StoredReleases | null, code: string | null): string | null {
-  const governing = releases?.alternatives.find(({ kind }) => kind === 'governing');
-  return governing?.labels.find(({ from }) => from === code)?.code ?? null;
+  return governingAlternativesOf(releases)?.labels.find(({ from }) => from === code)?.code ?? null;
 }
 
 function readStoredReleases(body: unknown): StoredReleases | null {

@@ -68,6 +68,11 @@ export function registerDocumentServerRoutes(app: FastifyInstance, config: Porta
     if (callback.joined.length > 0) {
       admitInBackground(config, services.editingSessions, request.log, request.params.id, callback);
     }
+    // The Document Server may call back for a document while an earlier
+    // callback is still downloading or writing it. Each document's callbacks
+    // run one at a time, in arrival order, in the document's queue, so that an
+    // older snapshot never replaces a newer one and a callback from an ended
+    // session meets the new key.
     const saved = await services.queues.run(request.params.id, async () => storeCallbackFile(config, services, request.log, request.params.id, callback));
     if (saved === 'failed') {
       request.log.error({ documentId: request.params.id, status: callback.status }, 'Saving the document failed');
@@ -106,11 +111,6 @@ function isForwarded(request: FastifyRequest): boolean {
   return Object.keys(request.headers).some((name) => name === 'forwarded' || name.startsWith('x-forwarded-'));
 }
 
-// The Document Server may call back for a document while an earlier callback
-// is still downloading or writing it. Each document's callbacks run one at a
-// time, in arrival order, in the document's queue, so that an older snapshot
-// never replaces a newer one and a callback from an ended session meets the
-// new key.
 type CallbackOutcome = 'saved' | 'ignored' | 'failed';
 
 // Whoever joins a session is decided again, against the stored base label:

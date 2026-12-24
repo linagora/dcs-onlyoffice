@@ -53,7 +53,7 @@ export interface PluginOptions {
 }
 
 // What the panel shows of a document's releases.
-export type ReleaseOptions = Pick<PluginOptions, 'releases' | 'governingAlternatives'>;
+export type PanelReleases = Pick<PluginOptions, 'releases' | 'governingAlternatives'>;
 
 export interface EditorPlugin {
   guid: string;
@@ -96,7 +96,7 @@ export function buildEditorConfig(
   language: EditorLanguage,
   config: PortalConfig,
   policy: string | null,
-  releases: ReleaseOptions,
+  releases: PanelReleases,
 ): EditorConfig {
   return {
     document: {

@@ -52,7 +52,9 @@ export function PortionList({
           {portions.map((portion) => {
             const reading = readings.get(portion.id) ?? null;
             const shown = shownLabelOf(portion, reading, labels);
-            const seen = shownInPlace(shown, place);
+            // The marking shows the label as the place reads it; an edit
+            // starts from the portion's own label (ADR 0026).
+            const inPlace = shownInPlace(shown, place);
             const label = shown.label;
             const notice = notices.get(portion.id) ?? null;
             const opened = reading?.status === 'opened' ? reading : null;
@@ -79,8 +81,8 @@ export function PortionList({
                     onSelect(portion);
                   }}
                 >
-                  <PortionMarking marking={seen.marking} />
-                  <PortionBody reading={reading} labelWarning={seen.warning} />
+                  <PortionMarking marking={inPlace.marking} />
+                  <PortionBody reading={reading} labelWarning={inPlace.warning} />
                 </button>
                 {notice !== null && (
                   <p class="portion-notice warning" data-testid="portion-status">

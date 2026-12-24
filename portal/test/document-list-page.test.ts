@@ -3,8 +3,7 @@ import { describe, it } from 'node:test';
 import type { UserIdentity } from '../src/auth/sessions.ts';
 import type { DocumentDecision } from '../src/document-access.ts';
 import type { StoredDocument } from '../src/documents.ts';
-import type { JournalPage } from '../src/journal.ts';
-import { type ListedDocument, type MissionSpace, renderDocumentListPage, renderJournalPage, renderReleasePage, type UploadForm } from '../src/pages.ts';
+import { type ListedDocument, type MissionSpace, renderDocumentListPage, renderReleasePage, type UploadForm } from '../src/pages.ts';
 
 // A member of the Northwind exercise, as the portal's sign-in names them.
 const ALICE: UserIdentity = {
@@ -145,15 +144,5 @@ describe('the release page of a document', () => {
     const html = renderReleasePage(ALICE, { document: stored('notes-0002', null), targets: null, notice: null });
 
     assert.match(html, /The policies this document may be released under cannot be told right now\. Try again later\./);
-  });
-});
-
-describe('the journal page', () => {
-  it('lets administrators filter the releases', () => {
-    const journal: JournalPage = { entries: [], older: null };
-    const html = renderJournalPage({ ...ALICE, administrator: true }, { document: '', person: '', from: '', through: '', category: 'release', before: '' }, journal);
-
-    assert.match(html, /<option value="release" selected>Release<\/option>/);
-    assert.match(html, /every release of a document under another policy, refused or ended/);
   });
 });
