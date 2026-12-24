@@ -2,7 +2,16 @@ import { randomUUID } from 'node:crypto';
 import type { KeySigner } from '@dcs/pkcs11';
 import { fastify, type FastifyInstance, type FastifyRequest } from 'fastify';
 import { accessDecision, clearanceBounds } from './access.ts';
-import { type DesignatedLabel, type LabelDates, type Originator, readOriginatorLabel, reviewDateFor, serializeAlternativeLabel, serializeOriginatorLabel } from './adatp4774.ts';
+import {
+  type DesignatedLabel,
+  type LabelDates,
+  type Originator,
+  readAlternativeLabel,
+  readOriginatorLabel,
+  reviewDateFor,
+  serializeAlternativeLabel,
+  serializeOriginatorLabel,
+} from './adatp4774.ts';
 import { alternativesOf, type DocumentLabels, type ReleasePlace, releaseTargets } from './alternative-labels.ts';
 import { DEFAULT_DOCUMENT_PARTS, serializeDocumentBinding } from './adatp4778.ts';
 import { registerErrorHandler } from './errors.ts';
@@ -927,6 +936,16 @@ export async function buildPolicyServer(options: PolicyServerOptions): Promise<F
         const labels = documentLabelsOf(release.baseCode, release.portionCodes, release.documentLabelXml);
         const unallowed = labels === null ? [] : await unallowedLabelsOf(request, labels);
         return unallowed.length > 0 ? { reason: 'clearance', labels: unallowed } : null;
+      },
+      releaseTargetsOf: (mission, baseCode) => {
+        const place = releasePlaceOf(mission);
+        const base = baseCode === null ? defaultLabelOfGoverningPolicy() : labelOfCode(baseCode);
+        return place === null || base === null ? [] : releaseTargets(policies, base.policy, place).map(({ name }) => name);
+      },
+      codeOfLabelXml: (xml) => {
+        const designated = readOriginatorLabel(xml) ?? readAlternativeLabel(xml);
+        const found = designated === null ? null : designatedLabel(designated);
+        return found?.ok === true ? labelCode(found.policy, found.label) : null;
       },
     });
     // The previous signing certificates the trust keeps still check the

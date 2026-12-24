@@ -269,6 +269,38 @@ describe('the alternative labels of a document released under another policy', (
     assert.deepEqual(await verdictOf(await withBinding(docx, xml), { 'x-document-releases': 'DEMO-ALLIANCE' }), { status: 'valid', labelInformationPart: null });
   });
 
+  // What the portal reads of a stored file's releases.
+  async function releasesIn(docx: Uint8Array): Promise<{ statusCode: number; body: Record<string, unknown> }> {
+    const response = await server.inject({
+      method: 'POST',
+      url: '/bindings/alternatives',
+      headers: { 'content-type': DOCX_TYPE, authorization: `Bearer ${SECRET}` },
+      payload: Buffer.from(docx),
+    });
+    return { statusCode: response.statusCode, body: response.json() };
+  }
+
+  it("gives the portal a stored file's alternative labels, each with the originator label it comes from, and the policies its place lets it be released under", async () => {
+    const released = await labelledDocument(RESTRICTED_TO_NATO);
+    const releasedXml = signedXmlOf((await sign(released, { 'x-document-releases': 'DEMO-ALLIANCE' })).body);
+
+    assert.deepEqual(await releasesIn(await withBinding(released, releasedXml)), {
+      statusCode: 200,
+      body: {
+        releaseTargets: ['DEMO-ALLIANCE'],
+        alternatives: [{ policy: 'DEMO-ALLIANCE', kind: 'release', labels: [{ from: RESTRICTED_TO_NATO, code: 'DEMO-ALLIANCE:2/2.1' }] }],
+      },
+    });
+    // The alliance's SPIF declares no equivalence: its documents are released
+    // under no other policy, and take the governing one's alternative labels.
+    const alliance = await labelledDocument('DEMO-ALLIANCE:2/2.1');
+    const allianceXml = signedXmlOf((await sign(alliance)).body);
+    assert.deepEqual((await releasesIn(await withBinding(alliance, allianceXml))).body, {
+      releaseTargets: [],
+      alternatives: [{ policy: 'DEMO-FR', kind: 'governing', labels: [{ from: 'DEMO-ALLIANCE:2/2.1', code: 'DEMO-FR:2/2.1' }] }],
+    });
+  });
+
   // A stored file, as the portal stores a save of the document, and the
   // headers with which the portal serves it.
   async function storedDocument(base: string): Promise<{ docx: Uint8Array; served: Record<string, string> }> {
@@ -347,5 +379,15 @@ describe('the alternative labels of a document released under another policy', (
     // Nor does the label authority release a file it does not vouch for.
     const otherDocument = await release('releases', docx, 'DEMO-ALLIANCE', ALICE, { ...served, 'x-document-id': 'another-document' });
     assert.deepEqual(otherDocument.body.refusal, { reason: 'unverified', status: 'altered' });
+  });
+
+  it('answers the portal alone: the client secret neither releases a document, nor ends a release, nor reads alternative labels', async () => {
+    const { docx, served } = await storedDocument(RESTRICTED_TO_NATO);
+    const { authorization: _, ...identity } = relayHeaders(ALICE);
+
+    for (const url of ['/bindings/releases?policy=DEMO-ALLIANCE', '/bindings/releases/end?policy=DEMO-ALLIANCE', '/bindings/alternatives']) {
+      const response = await server.inject({ method: 'POST', url, headers: { ...identity, ...served, ...asClient, 'content-type': DOCX_TYPE }, payload: Buffer.from(docx) });
+      assert.equal(response.statusCode, 403, url);
+    }
   });
 });
