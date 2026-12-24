@@ -1,7 +1,9 @@
 import { randomUUID } from 'node:crypto';
+import { readFile } from 'node:fs/promises';
 import { expect, type Locator, type Page } from '@playwright/test';
 import JSZip from 'jszip';
 import { placeSection } from './documents.ts';
+import { BINDING_NAMESPACE, DOCX_TYPE, LABEL_NAMESPACE } from './docx.ts';
 import { chooseLabel } from './labels.ts';
 
 export interface UploadedFile {
@@ -159,6 +161,25 @@ export async function uploadedDocumentId(page: Page, file: UploadedFile, base: s
     throw new Error(`The upload led to ${url} rather than to the editor`);
   }
   return documentId;
+}
+
+const DEMO_TEMPLATE = new URL('../../../deploy/demo/documents/exercise-northwind.docx', import.meta.url);
+const ALLIANCE_OID = '2.25.262009453715340211736487108547298361412';
+
+// A report that a labelling tool of the alliance labelled ALLIANCE RESTRICTED
+// released to the alliance: an ADatP-4778 binding of its document label,
+// unsigned, and no base label part of the platform's.
+export async function allianceReport(): Promise<UploadedFile> {
+  const label =
+    `<slab:originatorConfidentialityLabel xmlns:slab="${LABEL_NAMESPACE}"><slab:ConfidentialityInformation>` +
+    `<slab:PolicyIdentifier URI="urn:oid:${ALLIANCE_OID}">DEMO-ALLIANCE</slab:PolicyIdentifier><slab:Classification>ALLIANCE RESTRICTED</slab:Classification>` +
+    `<slab:Category Type="PERMISSIVE" TagName="Releasable To" URI="urn:oid:${ALLIANCE_OID}.2"><slab:GenericValue>ALLIANCE</slab:GenericValue></slab:Category>` +
+    '</slab:ConfidentialityInformation></slab:originatorConfidentialityLabel>';
+  const binding =
+    `<mb:BindingInformation xmlns:mb="${BINDING_NAMESPACE}"><mb:MetadataBindingContainer><mb:MetadataBinding Id="mb-document">` +
+    `<mb:Metadata>${label}</mb:Metadata><mb:DataReference URI="pack:///word/document.xml"/>` +
+    '</mb:MetadataBinding></mb:MetadataBindingContainer></mb:BindingInformation>';
+  return { name: 'Fictional alliance report.docx', mimeType: DOCX_TYPE, buffer: await withCustomXmlPart(await readFile(DEMO_TEMPLATE), binding, BINDING_NAMESPACE) };
 }
 
 // A DOCX with one more Custom XML part of the main document, with its

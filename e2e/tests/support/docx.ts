@@ -54,6 +54,16 @@ export interface DocumentBinding {
   // The certificate the signature's KeyInfo holds, in base64; null without
   // one.
   signingCertificate: string | null;
+  // The alternative labels that follow the originator's labels, one
+  // container for each policy (ADR 0026), in their order.
+  alternatives: AlternativeLabels[];
+}
+
+// The alternative labels of a document under one policy: that of the
+// document, that of its base label, then those of its portions.
+export interface AlternativeLabels {
+  policy: string;
+  labels: ConfidentialityLabel[];
 }
 
 // A block content control with the colour of its text.
@@ -310,6 +320,10 @@ function readBinding(xml: string): DocumentBinding | null {
     signed: first?.namespaceURI === SIGNATURE_NAMESPACE && first.localName === 'Signature',
     signatureMethod: elements(root, SIGNATURE_NAMESPACE, 'SignatureMethod')[0]?.getAttribute('Algorithm') ?? null,
     signingCertificate: elements(root, SIGNATURE_NAMESPACE, 'X509Certificate')[0]?.textContent?.replace(/\s/g, '') ?? null,
+    alternatives: elements(root, BINDING_NAMESPACE, 'MetadataBindingContainer').flatMap((container) => {
+      const labels = elements(container, LABEL_NAMESPACE, 'alternativeConfidentialityLabel').map(readLabel);
+      return labels.length === 0 ? [] : [{ policy: labels[0]?.policy ?? '', labels }];
+    }),
   };
 }
 

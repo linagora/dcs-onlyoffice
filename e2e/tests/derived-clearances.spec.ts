@@ -1,17 +1,15 @@
-import { readFile } from 'node:fs/promises';
 import type { Locator, Page } from '@playwright/test';
 import { DEMO_ACCOUNTS, signedInPage } from './support/accounts.ts';
 import { CHLOE, entryForm } from './support/clearances.ts';
 import { ALLIANCE_LABELS } from './support/demo-labels.ts';
 import { browserFetch, openDocument, openedDocumentId } from './support/documents.ts';
-import { BINDING_NAMESPACE, DOCX_TYPE, LABEL_NAMESPACE } from './support/docx.ts';
 import { expect, test } from './support/fixtures.ts';
 import { journalFields } from './support/journal.ts';
 import { newPortionForm, offeredClassifications } from './support/labels.ts';
 import { markedText } from './support/marker.ts';
 import { pluginPanel } from './support/plugin.ts';
 import { insertPortion, leaveAndWaitForSave, shownPortions, storedDocx } from './support/portions.ts';
-import { upload, type UploadedFile, withCustomXmlPart } from './support/uploads.ts';
+import { allianceReport, upload } from './support/uploads.ts';
 
 // DEMO-FR says how to read the labels of DEMO-ALLIANCE (ADR 0025): DIFFUSION
 // RESTREINTE released to NATO reads as ALLIANCE RESTRICTED released to the
@@ -21,25 +19,9 @@ import { upload, type UploadedFile, withCustomXmlPart } from './support/uploads.
 // one under DEMO-ALLIANCE, ALLIANCE UNCLASSIFIED, which prevails over the one
 // he would derive; dan holds one under DEMO-ALLIANCE alone.
 
-const TEMPLATE = new URL('../../deploy/demo/documents/exercise-northwind.docx', import.meta.url);
-const ALLIANCE_OID = '2.25.262009453715340211736487108547298361412';
 const { unclassified, restricted, releasable, releasableEyesOnly } = ALLIANCE_LABELS;
-
-// A report that a labelling tool of the alliance labelled ALLIANCE RESTRICTED
-// released to the alliance: an ADatP-4778 binding of its document label,
-// unsigned, and no base label part of the platform's.
-async function allianceReport(): Promise<UploadedFile> {
-  const label =
-    `<slab:originatorConfidentialityLabel xmlns:slab="${LABEL_NAMESPACE}"><slab:ConfidentialityInformation>` +
-    `<slab:PolicyIdentifier URI="urn:oid:${ALLIANCE_OID}">DEMO-ALLIANCE</slab:PolicyIdentifier><slab:Classification>ALLIANCE RESTRICTED</slab:Classification>` +
-    `<slab:Category Type="PERMISSIVE" TagName="Releasable To" URI="urn:oid:${ALLIANCE_OID}.2"><slab:GenericValue>ALLIANCE</slab:GenericValue></slab:Category>` +
-    '</slab:ConfidentialityInformation></slab:originatorConfidentialityLabel>';
-  const binding =
-    `<mb:BindingInformation xmlns:mb="${BINDING_NAMESPACE}"><mb:MetadataBindingContainer><mb:MetadataBinding Id="mb-document">` +
-    `<mb:Metadata>${label}</mb:Metadata><mb:DataReference URI="pack:///word/document.xml"/>` +
-    '</mb:MetadataBinding></mb:MetadataBindingContainer></mb:BindingInformation>';
-  return { name: 'Fictional alliance report.docx', mimeType: DOCX_TYPE, buffer: await withCustomXmlPart(await readFile(TEMPLATE), binding, BINDING_NAMESPACE) };
-}
+// The alternative label of the alliance's report under DEMO-FR.
+const RELEASABLE_TO_NATO = 'DIFFUSION RESTREINTE – DIFFUSION OTAN';
 
 test.describe('dan, who holds a clearance under the alliance policy alone', () => {
   test.use({ account: DEMO_ACCOUNTS.dan });
@@ -51,9 +33,11 @@ test.describe('dan, who holds a clearance under the alliance policy alone', () =
     expect(await upload(page, await allianceReport(), 'carried')).toBe(303);
 
     // Outside missions, the document keeps the label of the alliance, and the
-    // panel offers the alliance's labels.
+    // panel offers the alliance's labels; DEMO-FR governs there, so the panel
+    // shows the alternative label under it that the upload gave the stored
+    // file (ADR 0026).
     const documentId = await openedDocumentId(page);
-    await expect(pluginPanel(page).getByTestId('base-label-marking')).toHaveText(releasable.marking);
+    await expect(pluginPanel(page).getByTestId('base-label-marking')).toHaveText(RELEASABLE_TO_NATO);
     expect(await offeredClassifications(newPortionForm(page))).toEqual(['Choose a classification', unclassified.marking, restricted.marking]);
     const released = markedText('Fictional paragraph released to the alliance');
     const eyesOnly = markedText('Fictional paragraph for the eyes of the alliance only');

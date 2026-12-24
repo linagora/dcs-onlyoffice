@@ -225,14 +225,22 @@ export function isXmlsec12(): boolean {
 // xmlsec1, the independent verifier, against a certificate: xmlsec1 exits
 // with 0 when the signature and the references of its SignedInfo hold, and
 // reports how many of the package parts its Manifest references still match.
-export async function verifyBindingSignature(docx: Buffer, certificate: string): Promise<XmlsecVerification> {
+// The signature is the binding's first, the originator's, unless `signature`
+// names another by its Id, such as that of alternative labels (ADR 0026).
+export async function verifyBindingSignature(docx: Buffer, certificate: string, signature: string | null = null): Promise<XmlsecVerification> {
   const directory = await mkdtemp(path.join(tmpdir(), 'binding-'));
   try {
     const zip = await JSZip.loadAsync(docx);
     const binding = (await bindingPartOf(zip)).xml;
-    const manifestReferences = Array.from(new DOMParser().parseFromString(binding, 'text/xml').getElementsByTagNameNS(SIGNATURE_NAMESPACE, 'Manifest'))
-      .flatMap((manifest) => Array.from(manifest.getElementsByTagNameNS(SIGNATURE_NAMESPACE, 'Reference')))
-      .map((reference) => reference.getAttribute('URI') ?? '');
+    // Every signature's Manifest references the same parts.
+    const manifestReferences = [
+      ...new Set(
+        Array.from(new DOMParser().parseFromString(binding, 'text/xml').getElementsByTagNameNS(SIGNATURE_NAMESPACE, 'Manifest'))
+          .flatMap((manifest) => Array.from(manifest.getElementsByTagNameNS(SIGNATURE_NAMESPACE, 'Reference')))
+          .map((reference) => reference.getAttribute('URI') ?? ''),
+      ),
+    ];
+    const node = signature === null ? [] : ['--id-attr:Id', `${SIGNATURE_NAMESPACE}:Signature`, '--node-id', signature];
     const maps = await mappedParts(zip, manifestReferences, directory);
     await writeFile(path.join(directory, 'binding.xml'), binding);
     await writeFile(path.join(directory, 'certificate.pem'), certificate);
@@ -248,6 +256,7 @@ export async function verifyBindingSignature(docx: Buffer, certificate: string):
         path.join(directory, 'certificate.pem'),
         '--id-attr:Id',
         `${BINDING_NAMESPACE}:MetadataBinding`,
+        ...node,
         '--enabled-reference-uris',
         'same-doc,remote',
         ...maps,
