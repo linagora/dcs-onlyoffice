@@ -311,7 +311,7 @@ async function readMetadata(directory: string, id: string): Promise<DocumentMeta
 
 // The value of the latest signature the portal stored for a document; null
 // before it stored a signed file.
-export async function latestSignatureOf(directory: string, id: string): Promise<string | null> {
+async function latestSignatureOf(directory: string, id: string): Promise<string | null> {
   try {
     return (await readFile(path.join(directory, `${id}${LATEST_SIGNATURE_EXTENSION}`), 'utf8')).trim() || null;
   } catch (error: unknown) {

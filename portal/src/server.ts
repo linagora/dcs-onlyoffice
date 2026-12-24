@@ -30,7 +30,6 @@ import {
   DOCUMENT_FORMATS,
   fileNameOf,
   findDocument,
-  latestSignatureOf,
   listDocuments,
   listTemplates,
   moveDocumentToNewKey,
@@ -142,7 +141,7 @@ export function buildServer(config: PortalConfig): FastifyInstance {
   const documentAccess = new DocumentAccessCheck(policyService, storedLabels, app.log);
   const labelJournal = new LabelJournal(policyService, journal, app.log);
   const bindingSignatures = new BindingSignatures(config.policyInternalUrl, config.bindingSignatureSecret, journal, app.log, async (id) =>
-    latestSignatureOf(config.documentsDirectory, id),
+    findDocument(config.documentsDirectory, id),
   );
   // Saves, releases and their ends run one at a time for each document.
   const documentQueues = new DocumentQueues();
@@ -163,7 +162,7 @@ export function buildServer(config: PortalConfig): FastifyInstance {
     },
     journal,
     app.log,
-    async (id) => latestSignatureOf(config.documentsDirectory, id),
+    async (id) => findDocument(config.documentsDirectory, id),
   );
   const commands: CommandService = { internalUrl: config.onlyofficeInternalUrl, secret: config.onlyofficeJwtSecret };
   const editingSessions = new EditingSessions(

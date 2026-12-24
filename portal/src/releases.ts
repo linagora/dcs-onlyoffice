@@ -159,9 +159,27 @@ export class Releases {
       // document keeps its version and its latest signature.
       const zip = await JSZip.loadAsync(await readFile(document.filePath));
       zip.file(binding.part, binding.xml);
-      await saveDocumentContent(documentsDirectory, documentId, await zip.generateAsync({ type: 'uint8array', compression: 'DEFLATE' }), 'forced', null);
-      const releases = change === 'release' ? [...document.releases.filter((released) => released !== policy), policy] : document.releases.filter((released) => released !== policy);
-      await recordReleases(documentsDirectory, documentId, releases);
+      const content = await zip.generateAsync({ type: 'uint8array', compression: 'DEFLATE' });
+      const others = document.releases.filter((released) => released !== policy);
+      // A file read outside the queue then never holds the alternative labels
+      // of a release that is not recorded yet, or no longer (supersededSince):
+      // a release is recorded before its alternative labels are stored, and
+      // the alternative labels of a release that ends are removed before it
+      // is.
+      if (change === 'release') {
+        await recordReleases(documentsDirectory, documentId, [...others, policy]);
+        try {
+          await saveDocumentContent(documentsDirectory, documentId, content, 'forced', null);
+        } catch (error: unknown) {
+          // Not released after all: no later save gives it alternative labels
+          // that the journal does not account for.
+          await recordReleases(documentsDirectory, documentId, document.releases);
+          throw error;
+        }
+      } else {
+        await saveDocumentContent(documentsDirectory, documentId, content, 'forced', null);
+        await recordReleases(documentsDirectory, documentId, others);
+      }
       record('info', change === 'release' ? 'Document released under a policy' : 'Release ended', {});
       return { status: 'done' };
     });

@@ -111,6 +111,29 @@ export type CheckedDocument = Pick<StoredDocument, 'id' | 'format' | 'latestSign
 // latest the portal sent it.
 export const NOT_THE_LATEST = 'Not the latest signed version';
 
+// The reason it gives a file that holds the alternative labels of a release
+// the portal did not send it.
+const NO_LONGER_RELEASED = 'Released under a policy the document is no longer released under';
+
+// Whether a file found altered for `reason` was stored after the portal
+// looked its document up, as the document as it is now shows: by a save,
+// when its latest signature moved on since; by a release or the end of one,
+// when its releases changed. A release is recorded before its alternative
+// labels are stored, and the alternative labels of a release that ends are
+// removed before it is (Releases), so that a file read after the lookup never
+// holds the alternative labels of a release that neither the lookup nor the
+// document as it is now has.
+export function supersededSince(reason: string, looked: CheckedDocument, now: CheckedDocument | null): boolean {
+  switch (reason) {
+    case NOT_THE_LATEST:
+      return (now?.latestSignature ?? null) !== looked.latestSignature;
+    case NO_LONGER_RELEASED:
+      return releasesHeader(now?.releases ?? []) !== releasesHeader(looked.releases);
+    default:
+      return false;
+  }
+}
+
 // A file to store, the value of its signature, null when the policy service
 // could not sign it, and what became of its alternative labels, none then.
 export interface SignedFile {
@@ -193,20 +216,20 @@ export class BindingSignatures {
   #secret: string;
   #journal: Journal;
   #log: FastifyBaseLogger;
-  #latestSignatureOf: (documentId: string) => Promise<string | null>;
+  #currentDocumentOf: (documentId: string) => Promise<CheckedDocument | null>;
 
   constructor(
     policyInternalUrl: string,
     secret: string,
     journal: Journal,
     log: FastifyBaseLogger,
-    latestSignatureOf: (documentId: string) => Promise<string | null>,
+    currentDocumentOf: (documentId: string) => Promise<CheckedDocument | null>,
   ) {
     this.#policyUrl = policyInternalUrl;
     this.#secret = secret;
     this.#journal = journal;
     this.#log = log;
-    this.#latestSignatureOf = latestSignatureOf;
+    this.#currentDocumentOf = currentDocumentOf;
   }
 
   // `stored` is the file as stored before this save. The editor never sees
@@ -359,10 +382,9 @@ export class BindingSignatures {
     const documentId = document.id;
     const served = servedHeaders(document);
     const verification = await this.#ask('/bindings/verify', file, document.format, readVerification, served);
-    // A save that came between the lookup and the reading of the file moved
-    // the latest signature on: the file served was the newer one.
-    const superseded =
-      verification.status === 'altered' && verification.reason === NOT_THE_LATEST && (await this.#latestSignatureOf(documentId)) !== document.latestSignature;
+    // A save, a release or the end of one that came between the lookup and
+    // the reading of the file: the file served was the newer one.
+    const superseded = verification.status === 'altered' && supersededSince(verification.reason, document, await this.#currentDocumentOf(documentId));
     const people = downloader === null ? [] : [journalPerson('downloader', downloader)];
     const alert = (level: 'info' | 'warn', message: string, fields: Record<string, unknown>): void => {
       this.#journal.record({ category: 'stored-file', level, message, documentId, fields: { servedTo, ...fields }, people });

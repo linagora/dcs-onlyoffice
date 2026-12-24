@@ -3,7 +3,7 @@ import { type CreateTDFOptions, OpenTDF, type OpenTDFOptions } from '@opentdf/sd
 import type { FastifyBaseLogger } from 'fastify';
 import type { UserIdentity } from './auth/sessions.ts';
 import { LABEL_NAMESPACE } from './binding.ts';
-import { type CheckedDocument, NOT_THE_LATEST, servedHeaders } from './binding-signature.ts';
+import { type CheckedDocument, servedHeaders, supersededSince } from './binding-signature.ts';
 import { DOCUMENT_FORMATS, type StoredDocument } from './documents.ts';
 import { type Journal, journalPerson, KAS_KEY_FIELD, PORTION_KAS_KEYS_FIELD, SEALED_COPY_EXPORTED } from './journal.ts';
 import { kasKeysOf, portionEnvelopesIn } from './portion-envelopes.ts';
@@ -85,14 +85,14 @@ export class SealedCopies {
   #secret: string;
   #journal: Journal;
   #log: FastifyBaseLogger;
-  #latestSignatureOf: (documentId: string) => Promise<string | null>;
+  #currentDocumentOf: (documentId: string) => Promise<StoredDocument | null>;
   #webCrypto: CryptoService;
 
   constructor(
     settings: SealedCopySettings,
     journal: Journal,
     log: FastifyBaseLogger,
-    latestSignatureOf: (documentId: string) => Promise<string | null>,
+    currentDocumentOf: (documentId: string) => Promise<StoredDocument | null>,
   ) {
     this.#policyUrl = settings.policyInternalUrl;
     this.#opentdfUrl = settings.opentdfInternalUrl;
@@ -100,7 +100,7 @@ export class SealedCopies {
     this.#secret = settings.secret;
     this.#journal = journal;
     this.#log = log;
-    this.#latestSignatureOf = latestSignatureOf;
+    this.#currentDocumentOf = currentDocumentOf;
     this.#webCrypto = newClient(null).cryptoService;
   }
 
@@ -131,17 +131,17 @@ export class SealedCopies {
     return { status: 'sealed', content: sealing.content };
   }
 
-  // A save that came between the lookup of the document and the reading of its
-  // file moved the latest signature on: the file read was the newer one, and
+  // A save, a release or the end of one that came between the lookup of the
+  // document and the reading of its file: the file read was the newer one, and
   // the refusal is stale. The copy is then made again for the document as it
   // is now.
   async #sealedWithRetry(document: StoredDocument): Promise<Sealing> {
     const first = await this.#sealedOnce(document);
-    if (first.status !== 'refused' || first.reason !== NOT_THE_LATEST) {
+    if (first.status !== 'refused') {
       return first;
     }
-    const latestSignature = await this.#latestSignatureOf(document.id);
-    return latestSignature === document.latestSignature ? first : this.#sealedOnce({ ...document, latestSignature });
+    const current = await this.#currentDocumentOf(document.id);
+    return current === null || !supersededSince(first.reason, document, current) ? first : this.#sealedOnce(current);
   }
 
   async #sealedOnce(document: StoredDocument): Promise<Sealing> {
