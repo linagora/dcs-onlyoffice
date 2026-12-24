@@ -8,6 +8,9 @@ import type { JournalDatabaseSettings } from './settings.ts';
 
 const run = promisify(execFile);
 
+// A role of the database, and how to connect as it.
+export type DatabaseRole = JournalDatabaseSettings;
+
 // The stack's Compose file, which names the image of its PostgreSQL, and the
 // job that readies its roles on every start.
 const COMPOSE = path.join(import.meta.dirname, '..', '..', 'deploy', 'docker-compose.yml');
@@ -26,13 +29,20 @@ async function stackImage(): Promise<string> {
 
 // A throwaway PostgreSQL of the stack's image, which Docker runs, readied by
 // the stack's own setup job: the policy service's role owns the directory's
-// schema, and OpenTDF's entity resolution reads it as the reader role.
+// schema, OpenTDF's entity resolution reads it as the reader role, and the
+// portal adds the journal's entries, and reads them, as the journal's role.
 export interface ThrowawayDatabase {
+  // The database's superuser, which the setup job runs as.
+  superuser: DatabaseRole;
   // The policy service's role, and OpenTDF's entity resolution's.
-  directory: JournalDatabaseSettings;
-  reader: JournalDatabaseSettings;
+  directory: DatabaseRole;
+  reader: DatabaseRole;
+  // The portal's role in the journal.
+  journal: DatabaseRole;
   // Runs a statement as the given role.
-  query(role: JournalDatabaseSettings, sql: string, values?: unknown[]): Promise<pg.QueryResult>;
+  query(role: DatabaseRole, sql: string, values?: unknown[]): Promise<pg.QueryResult>;
+  // Runs the setup job again, as the stack does on every start.
+  setUp(): Promise<void>;
   stop(): Promise<void>;
 }
 
@@ -58,11 +68,7 @@ export async function throwawayDatabase(): Promise<ThrowawayDatabase> {
   const stop = async (): Promise<void> => {
     await run('docker', ['rm', '--force', container]);
   };
-  try {
-    const port = Number((await run('docker', ['port', container, '5432/tcp'])).stdout.trim().split(':').at(-1));
-    const settings = (user: string, rolePassword: string): JournalDatabaseSettings => ({ host: '127.0.0.1', port, database: 'opentdf', user, password: rolePassword });
-    await untilReachable(settings('opentdf', superuser));
-    await run('docker', ['cp', SETUP, `${container}:/tmp/setup.sh`]);
+  const setUp = async (): Promise<void> => {
     await run('docker', [
       'exec',
       '--env',
@@ -81,9 +87,18 @@ export async function throwawayDatabase(): Promise<ThrowawayDatabase> {
       'sh',
       '/tmp/setup.sh',
     ]);
+  };
+  try {
+    const port = Number((await run('docker', ['port', container, '5432/tcp'])).stdout.trim().split(':').at(-1));
+    const settings = (user: string, rolePassword: string): DatabaseRole => ({ host: '127.0.0.1', port, database: 'opentdf', user, password: rolePassword });
+    await untilReachable(settings('opentdf', superuser));
+    await run('docker', ['cp', SETUP, `${container}:/tmp/setup.sh`]);
+    await setUp();
     return {
+      superuser: settings('opentdf', superuser),
       directory: settings('dcs_directory', passwords.directory),
       reader: settings('dcs_directory_reader', passwords.reader),
+      journal: settings('dcs_journal', passwords.journal),
       query: async (role, sql, values = []) => {
         const client = new pg.Client(role);
         await client.connect();
@@ -93,6 +108,7 @@ export async function throwawayDatabase(): Promise<ThrowawayDatabase> {
           await client.end();
         }
       },
+      setUp,
       stop,
     };
   } catch (error) {
@@ -104,7 +120,7 @@ export async function throwawayDatabase(): Promise<ThrowawayDatabase> {
 // The image's entry point starts the server twice, the first time on its
 // socket only, to create the database: a connection over TCP waits for the
 // second.
-async function untilReachable(settings: JournalDatabaseSettings): Promise<void> {
+async function untilReachable(settings: DatabaseRole): Promise<void> {
   const deadline = Date.now() + 60_000;
   for (;;) {
     const client = new pg.Client(settings);
