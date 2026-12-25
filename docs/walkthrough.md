@@ -180,7 +180,7 @@ The last steps work in a mission. The demo policy's Context tag set holds the na
 
 ![The Missions page, with the profile of Exercise NORTHWIND 26 in force](screenshots/walkthrough/25-mission-profile.png)
 
-The replay signs a profile for the occasion, with the keys of the demo authorities that `deploy/scripts/init-env.sh` generated. By hand, `pnpm --filter @dcs/e2e mission-profile` writes one and prints where it is: choose it under **Mission profile**, and press **Import**. The stack keeps every version of a mission's profile, and only imports one newer than those it holds: the replay and the command number theirs by the time, so that each run brings a newer one. It keeps the mission from one demo to the next, as it keeps the documents, until it is reset.
+The replay signs a profile for the occasion, with the keys of the demo authorities that `deploy/scripts/init-env.sh` generated. By hand, `pnpm --filter @dcs/e2e mission-profile` writes one, with the newer version that [step 29](#29-labels-in-json) imports, and prints where each is: choose the first under **Mission profile**, and press **Import**. The stack keeps every version of a mission's profile, and only imports one newer than those it holds: the replay and the command number theirs by the time, so that each run brings a newer one. It keeps the mission from one demo to the next, as it keeps the documents, until it is reset.
 
 ## 26. A mission's space
 
@@ -210,6 +210,20 @@ Chloe Bernard signs in, whose clearance holds NON PROTÉGÉ alone, neither the m
 
 ![The portal's refusal of the page of a portion](screenshots/walkthrough/28-outside-mission-refused.png)
 
+## 29. Labels in JSON
+
+A mission's profile also names the syntax of the labels bound in the mission's envelopes and sealed copies, XML or JSON ([ADR 0028](adr/0028-a-missions-profile-names-the-syntax-of-its-bound-labels.md)): the profile of step 25 names XML. For partners whose tools read JSON, Alice imports a newer version of it, which names JSON and changes nothing else: the Missions page now shows `json` as its `LabelSyntax`.
+
+![The Missions page, where the profile in force names JSON](screenshots/walkthrough/29-mission-profile.png)
+
+She then exports a sealed copy of the mission's document, as in [step 23](#23-a-sealed-copy). The document label in the copy's manifest is now in JSON, in the syntax of ADatP-4774.7, and the label authority signed its binding to the copy as it signs one in XML. It is the label that the stored file holds, which reads as DIFFUSION RESTREINTE – NORTHWIND 26 – CONTIENT DES PORTIONS PLUS RESTRICTIVES: inside an Office file, labels stay in XML.
+
+![Alice's home page, where the mission's document offers Export sealed copy](screenshots/walkthrough/29-sealed-copy-export.png)
+
+![The replay's page of what the copy's manifest holds: the document label in JSON, the attribute values and the signed binding](screenshots/walkthrough/29-sealed-copy-label.png)
+
+What was sealed before keeps its label as it was, such as the two portions of step 27, whose labels are in XML; a portion that someone seals or changes in the mission from now on has its label in JSON. The panel, the portion pages and the upload form read both. By hand, import the second file that the command of step 25 wrote; `unzip -p <copy>.tdf 0.manifest.json | jq '.assertions[] | select(.id == "document-label") | .statement.value | fromjson'` prints the copy's label, indented. The mission keeps JSON until a newer version of its profile names XML again, as the one of the next replay's step 25 does.
+
 ## The journal
 
-Every step that changes a label is in the journal, which never holds a portion's text, and so are the clearance change of step 9 and the editing session it ended, the export and the upload of step 23, as a sealed copy exported, with who exported it, the document label it carries and the KAS keys of the copy and of its portions, and a document uploaded from a sealed copy, the copy in clear that the panel found in step 24, with the person whose panel found it, the portion and its label, the import of the mission's profile in step 25, with its version and its signers, and the document created in the mission's space in step 26, with the mission: Alice, an administrator, opens **Journal** in the portal's header, and filters it by document, person, period or category. The portal also writes the journal to its log: in `deploy`, `docker compose logs portal | grep -E 'Base label|Portion|Document uploaded|Existing content|Sealed copy|Copy in clear|Mission profile|Document created'`.
+Every step that changes a label is in the journal, which never holds a portion's text, and so are the clearance change of step 9 and the editing session it ended, the exports of steps 23 and 29 and the upload of step 23, as a sealed copy exported, with who exported it, the document label it carries and the KAS keys of the copy and of its portions, and a document uploaded from a sealed copy, the copy in clear that the panel found in step 24, with the person whose panel found it, the portion and its label, the imports of the mission's profile in steps 25 and 29, with its version and its signers, and the document created in the mission's space in step 26, with the mission: Alice, an administrator, opens **Journal** in the portal's header, and filters it by document, person, period or category. The portal also writes the journal to its log: in `deploy`, `docker compose logs portal | grep -E 'Base label|Portion|Document uploaded|Existing content|Sealed copy|Copy in clear|Mission profile|Document created'`.
