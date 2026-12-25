@@ -8,6 +8,7 @@ import { DEFAULT_DOCUMENT_PARTS, serializeDocumentBinding } from './adatp4778.ts
 import { registerErrorHandler } from './errors.ts';
 import { algorithmSettingFrom } from './algorithms.ts';
 import { type BindingSigner, type BindingTrust, certificateNameOf } from './binding-signature.ts';
+import { DEFAULT_LABEL_SYNTAX, labelStatement, type LabelSyntax, readBoundLabel, statementsOfElement } from './bound-labels.ts';
 import { callerEmail, callerIsAdministrator, callerSubjectIdentifier } from './caller.ts';
 import { HEALTH_ROUTE, registerCallerCheck } from './callers.ts';
 import { registerDirectoryAdministration } from './directory/administration.ts';
@@ -31,8 +32,8 @@ import { allBounds, type LabelParts, labelRulesOf } from './label-rules.ts';
 import { type LabelOffer, labelStep, type NamedChoices, partsOf } from './label-steps.ts';
 import { type Marking, renderMarking } from './marking.ts';
 import { isStringList, readField, readTextField, unknownArray } from './guards.ts';
-import { readBoundLabel, registerLabelAssertions } from './label-assertion.ts';
-import { type DesignatedLabel, type LabelDates, type Originator, reviewDateFor } from './label-codec.ts';
+import { registerLabelAssertions } from './label-assertion.ts';
+import { type DesignatedLabel, type LabelDates, type LabelMetadata, type Originator, reviewDateFor } from './label-codec.ts';
 import { type MissionProfileOptions, MissionProfiles, type OpenMission } from './mission-profile/registry.ts';
 import { registerMissionProfiles } from './mission-profile/routes.ts';
 import {
@@ -270,14 +271,10 @@ export async function buildPolicyServer(options: PolicyServerOptions): Promise<F
     return enumeration.ok ? { ok: true, views: enumeration.labels.map((label) => toView(policy, label, language)) } : enumeration;
   };
 
-  // The ADatP-4774 originator label of a label, with the dates it keeps, or
-  // created now.
-  const originatorLabelXml = (policy: SecurityPolicy, label: Label, originator: Originator | null, keptDates: LabelDates | null = null): string => {
+  // The originator of a label and its dates: those it keeps, or created now.
+  const labelMetadata = (originator: Originator | null, keptDates: LabelDates | null = null): LabelMetadata => {
     const creationDateTime = now();
-    return xmlLabelCodec.write(policy, label, {
-      ...(keptDates ?? { creationDateTime, reviewDateTime: reviewDateFor(creationDateTime, reviewPeriodYears) }),
-      originator,
-    });
+    return { ...(keptDates ?? { creationDateTime, reviewDateTime: reviewDateFor(creationDateTime, reviewPeriodYears) }), originator };
   };
 
   // The caller, as the originator of a label they ask for.
@@ -397,11 +394,11 @@ export async function buildPolicyServer(options: PolicyServerOptions): Promise<F
     return views.ok ? views.views : reply.code(422).send({ error: views.error });
   });
 
-  // The open mission whose space the caller asks the choices of a policy's
-  // labels for, with `?mission=`; null outside any mission. The mission must
-  // be open to the caller, whose clearance holds its context value, and the
-  // policy must govern it.
-  const missionOfChoices = async (
+  // The open mission for whose space the caller asks for labels of a policy,
+  // to choose one or to bind it, with `?mission=`; null outside any mission.
+  // The mission must be open to the caller, whose clearance holds its context
+  // value, and the policy must govern it.
+  const missionAskedFor = async (
     request: FastifyRequest<{ Querystring: MissionQuery }>,
     policy: SecurityPolicy,
   ): Promise<{ ok: true; mission: OpenMission | null } | { ok: false; status: 400 | 403 | 422; error: string }> => {
@@ -422,6 +419,11 @@ export async function buildPolicyServer(options: PolicyServerOptions): Promise<F
     }
     return { ok: true, mission };
   };
+
+  // The syntax of the labels bound in the envelopes of a mission, open or
+  // not, or in those of a document outside any mission when it is null: the
+  // one that the mission's profile in force names (ADR 0028).
+  const labelSyntaxOf = (mission: string | null): LabelSyntax => (mission === null ? null : missionProfiles?.labelSyntaxOf(mission)) ?? DEFAULT_LABEL_SYNTAX;
 
   // Why a document's labels cannot be those of a document of that mission's
   // space, or outside any mission when it is null (ADR 0022): its base label
@@ -478,7 +480,7 @@ export async function buildPolicyServer(options: PolicyServerOptions): Promise<F
     if (purpose !== 'base' && clearanceDirectory === undefined) {
       return { ok: false, status: 503, error: 'The policy service keeps no clearance directory' };
     }
-    const place = await missionOfChoices(request, policy);
+    const place = await missionAskedFor(request, policy);
     if (!place.ok) {
       return place;
     }
@@ -628,7 +630,11 @@ export async function buildPolicyServer(options: PolicyServerOptions): Promise<F
     },
   );
 
-  app.post<{ Params: PolicyParams; Querystring: LanguageQuery }>(
+  // The label of a portion, which names the caller as its originator: in XML,
+  // as the file holds it in clear, and as the statement that binds it to the
+  // portion's envelope, in the syntax of the mission that `?mission=` names,
+  // with the same dates (ADR 0028).
+  app.post<{ Params: PolicyParams; Querystring: LanguageQuery & MissionQuery }>(
     '/policies/:policy/labels/adatp4774',
     async (request, reply) => {
       const policy = findPolicy(request.params.policy);
@@ -644,8 +650,17 @@ export async function buildPolicyServer(options: PolicyServerOptions): Promise<F
       if (validation === null || !validation.valid) {
         return reply.code(422).send({ error: `${code} is not a valid label of ${policy.name}` });
       }
-      const xml = originatorLabelXml(policy, validation.label, callerAsOriginator(request));
-      return { xml, label: toView(policy, validation.label, request.query.lang ?? defaultLanguage) };
+      const place = await missionAskedFor(request, policy);
+      if (!place.ok) {
+        return reply.code(place.status).send({ error: place.error });
+      }
+      const { label } = validation;
+      const metadata = labelMetadata(callerAsOriginator(request));
+      return {
+        xml: xmlLabelCodec.write(policy, label, metadata),
+        statement: labelStatement(labelSyntaxOf(place.mission?.id ?? null), policy, label, metadata),
+        label: toView(policy, label, request.query.lang ?? defaultLanguage),
+      };
     },
   );
 
@@ -783,7 +798,7 @@ export async function buildPolicyServer(options: PolicyServerOptions): Promise<F
         return result;
       }
       const code = labelCode(base.policy, result.label);
-      return { ok: true, code, labelXml: originatorLabelXml(base.policy, result.label, labelAuthority, storedDates(storedLabelXml, code)) };
+      return { ok: true, code, labelXml: xmlLabelCodec.write(base.policy, result.label, labelMetadata(labelAuthority, storedDates(storedLabelXml, code))) };
     };
     // The alternative labels a save gets name the label authority as their
     // originator, which generates them now from the originator labels, and
@@ -978,17 +993,26 @@ export async function buildPolicyServer(options: PolicyServerOptions): Promise<F
       secret: bindingSignature.secret,
       signer: bindingSignature.boundLabelSigner,
       trust: bindingTrust,
+      syntaxOf: labelSyntaxOf,
       labelOf: (xml) => {
         const designated = xmlLabelCodec.read(xml);
         const found = designated === null ? null : designatedLabel(designated);
-        if (found === null) {
+        if (designated === null || found === null) {
           return { ok: false, error: 'It is no ADatP-4774 originator label' };
         }
         if (!found.ok) {
           return { ok: false, error: found.error };
         }
-        const attributes = labelAttributes(found.policy, policies, found.label);
-        return attributes.ok ? { ok: true, code: labelCode(found.policy, found.label), attributes: attributes.attributes } : { ok: false, error: attributes.error };
+        // The service writes both dates in every label that it signs.
+        const { dates, originator } = designated;
+        if (dates === null) {
+          return { ok: false, error: 'It gives no creation date or no review date' };
+        }
+        const { policy, label } = found;
+        const attributes = labelAttributes(policy, policies, label);
+        return attributes.ok
+          ? { ok: true, code: labelCode(policy, label), statements: statementsOfElement(xml, policy, label, { ...dates, originator }), attributes: attributes.attributes }
+          : { ok: false, error: attributes.error };
       },
     });
   }
@@ -1018,7 +1042,7 @@ export async function buildPolicyServer(options: PolicyServerOptions): Promise<F
       if (!result.ok) {
         return reply.code(422).send({ error: result.error });
       }
-      const labelXml = originatorLabelXml(policy, result.label, callerAsOriginator(request));
+      const labelXml = xmlLabelCodec.write(policy, result.label, labelMetadata(callerAsOriginator(request)));
       return {
         label: toView(policy, result.label, request.query.lang ?? defaultLanguage),
         moreRestrictivePortions: result.moreRestrictivePortions,

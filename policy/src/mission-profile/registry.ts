@@ -1,6 +1,7 @@
 import { X509Certificate } from 'node:crypto';
 import type { FastifyBaseLogger } from 'fastify';
 import { carriedCertificatesOf } from '../binding-signature.ts';
+import { LABEL_SYNTAXES, type LabelSyntax } from '../bound-labels.ts';
 import { type CertificateStatuses, distinguishedName } from '../certification-paths.ts';
 import { FetchedStatuses } from '../fetched-statuses.ts';
 import type { DesignatedLabel } from '../label-codec.ts';
@@ -90,6 +91,8 @@ export interface ProfileInForce {
   governing: GoverningPolicy;
   // The policies under which the mission's documents may be released.
   releasePolicies: SecurityPolicy[];
+  // The syntax of the labels that the mission's envelopes bind.
+  labelSyntax: LabelSyntax;
   label: DesignatedLabel | null;
   fields: Field[];
 }
@@ -187,6 +190,12 @@ export class MissionProfiles {
     return [...this.#inForce.values()].sort((left, right) => left.record.mission.localeCompare(right.record.mission));
   }
 
+  // The syntax of the labels that a mission's envelopes bind, whether the
+  // mission is open or not; null for one without a profile in force.
+  labelSyntaxOf(mission: string): LabelSyntax | null {
+    return this.#inForce.get(mission)?.labelSyntax ?? null;
+  }
+
   // The missions without a profile in force, by mission.
   withoutProfile(): MissionWithoutProfile[] {
     return [...this.#withoutProfile.values()].sort((left, right) => left.record.mission.localeCompare(right.record.mission));
@@ -270,6 +279,7 @@ export class MissionProfiles {
           header: missionHeaderOf(record.profile),
           governing: policies.governing,
           releasePolicies: policies.releasePolicies,
+          labelSyntax: labelSyntaxIn(record.profile),
           label: profileLabelOf(record.profile),
           fields: profileFields(record.profile),
         },
@@ -322,6 +332,17 @@ function missionHeaderOf(xml: string): MissionHeader {
     throw new ProfileError('The profile names no mission with a version and a state');
   }
   return { id, version, name: childrenNamed(mission, PROFILE_NAMESPACE, 'Name')[0]?.textContent ?? '', state };
+}
+
+// The syntax in which a profile has its mission's envelopes bind their labels.
+function labelSyntaxIn(xml: string): LabelSyntax {
+  const { profile } = profileDocument(xml);
+  const [element] = childrenNamed(profile, PROFILE_NAMESPACE, 'LabelSyntax');
+  const syntax = LABEL_SYNTAXES.find((known) => known === element?.textContent);
+  if (syntax === undefined) {
+    throw new ProfileError(`The profile must name the syntax of its labels, ${LABEL_SYNTAXES.join(' or ')}`);
+  }
+  return syntax;
 }
 
 // The label of a profile that the service holds, null when it does not read.

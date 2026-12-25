@@ -2,7 +2,7 @@ import { readFile, stat } from 'node:fs/promises';
 import type { FastifyBaseLogger } from 'fastify';
 import JSZip from 'jszip';
 import type { UserIdentity } from './auth/sessions.ts';
-import { type AlternativeKind, type AlternativeOutcome, DOCUMENT_MISSION_HEADER, servedHeaders } from './binding-signature.ts';
+import { type AlternativeKind, type AlternativeOutcome, missionHeader, servedHeaders } from './binding-signature.ts';
 import type { DocumentQueues } from './document-queues.ts';
 import { DOCUMENT_FORMATS, findDocument, recordReleases, saveDocumentContent, type StoredDocument } from './documents.ts';
 import { type Journal, journalPerson, type JournalPerson } from './journal.ts';
@@ -198,7 +198,7 @@ export class Releases {
       headers: {
         ...headers,
         ...servedHeaders(document),
-        ...(document.mission === null ? {} : { [DOCUMENT_MISSION_HEADER]: encodeURIComponent(document.mission) }),
+        ...missionHeader(document.mission),
         authorization: `Bearer ${this.#options.secret}`,
         'content-type': DOCUMENT_FORMATS[document.format].contentType,
       },

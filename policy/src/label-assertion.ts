@@ -1,10 +1,9 @@
 import { createHash, X509Certificate } from 'node:crypto';
 import type { KeySigner } from '@dcs/pkcs11';
 import type { FastifyInstance, FastifyRequest } from 'fastify';
-import { jsonLabelCodec } from './adatp4774-json.ts';
-import { xmlLabelCodec } from './adatp4774.ts';
+import { BOUND_LABEL_CODECS, type LabelStatement } from './bound-labels.ts';
 import { hasExactly, parsedJson, readField, readTextField } from './guards.ts';
-import type { DesignatedLabel, LabelCodec } from './label-codec.ts';
+import type { LabelCodec } from './label-codec.ts';
 import { isP256Key } from './signature-trust.ts';
 
 // Why the service will not bind a label to an envelope: the label is not one
@@ -31,18 +30,12 @@ const PORTION_LABEL_ASSERTION_ID = 'portion-label';
 
 // The signing input of the JWS that binds a label assertion to its envelope:
 // the JWS header and payload the OpenTDF SDK writes, base64url encoded. With
-// it, the label that the assertion's statement holds, the codec of its syntax,
-// and the format by which the statement names that syntax.
-export interface SignatureRequest {
+// it, the assertion's statement, and the codec of the syntax it names.
+interface SignatureRequest {
   codec: LabelCodec;
-  format: string;
-  label: string;
+  statement: LabelStatement;
   signingInput: string;
 }
-
-// The syntaxes that a bound label may be written in: the label authority signs
-// labels in each of them, and readBoundLabel reads each.
-const BOUND_LABEL_CODECS: readonly LabelCodec[] = [xmlLabelCodec, jsonLabelCodec];
 
 // The header the OpenTDF SDK writes for an ES256 assertion binding. Any other
 // header, one naming a key above all, is refused: the reader checks the
@@ -78,24 +71,13 @@ export function registerLabelAssertions(app: FastifyInstance, options: LabelAsse
         error: `Expected { assertion: { id: "portion-label", type: "handling", scope: "tdo", appliesToState: "unencrypted", statement: ${BOUND_LABEL_CODECS.map(describedStatement).join(' or ')} }, signingInput }`,
       });
     }
-    const refusal = signingInputRefusal(PORTION_LABEL_ASSERTION_ID, body) ?? (await options.refusalOf(request, body.codec, body.label));
+    const { codec, statement, signingInput } = body;
+    const refusal = signingInputRefusal(PORTION_LABEL_ASSERTION_ID, statement, signingInput) ?? (await options.refusalOf(request, codec, statement.value));
     if (refusal !== null) {
       return reply.code(refusal.status).send({ error: refusal.error });
     }
-    return { signature: es256Signature(signer, body.signingInput) };
+    return { signature: es256Signature(signer, signingInput) };
   });
-}
-
-// The label that a bound label designates, whatever syntax it is written in;
-// null for a text that is an originator label in none of them.
-export function readBoundLabel(text: string): DesignatedLabel | null {
-  for (const codec of BOUND_LABEL_CODECS) {
-    const label = codec.read(text);
-    if (label !== null) {
-      return label;
-    }
-  }
-  return null;
 }
 
 // The signer of bound labels, which ES256 can use only if its key is an EC
@@ -118,9 +100,9 @@ function readSignatureRequest(body: unknown): SignatureRequest | null {
   const assertion = readField(body, 'assertion');
   const statement = readField(assertion, 'statement');
   const signingInput = readTextField(body, 'signingInput');
-  const label = readTextField(statement, 'value');
   const format = readTextField(statement, 'format');
-  const codec = BOUND_LABEL_CODECS.find((candidate) => candidate.statement.schema === readField(statement, 'schema') && format !== null && formatsOf(candidate).includes(format));
+  const schema = readTextField(statement, 'schema');
+  const value = readTextField(statement, 'value');
   const isLabelAssertion =
     hasExactly(body, ['assertion', 'signingInput']) &&
     hasExactly(assertion, ['id', 'type', 'scope', 'appliesToState', 'statement']) &&
@@ -129,7 +111,11 @@ function readSignatureRequest(body: unknown): SignatureRequest | null {
     readField(assertion, 'type') === 'handling' &&
     readField(assertion, 'scope') === 'tdo' &&
     readField(assertion, 'appliesToState') === 'unencrypted';
-  return isLabelAssertion && codec !== undefined && format !== null && signingInput !== null && label !== null ? { codec, format, label, signingInput } : null;
+  if (!isLabelAssertion || format === null || schema === null || value === null || signingInput === null) {
+    return null;
+  }
+  const codec = BOUND_LABEL_CODECS.find((candidate) => candidate.statement.schema === schema && formatsOf(candidate).includes(format));
+  return codec === undefined ? null : { codec, statement: { format, schema, value }, signingInput };
 }
 
 // The statement of a label in a syntax, as an error describes it.
@@ -144,15 +130,15 @@ function formatsOf({ statement }: LabelCodec): string[] {
 }
 
 // Why the signing input is not that of the binding of the label assertion with
-// that id, null when it is. The payload must hold the assertion's hash, and an
-// assertionSig that ends with it, after the envelope's aggregate hash (OpenTDF
-// 4.3.0).
-export function signingInputRefusal(assertionId: string, request: SignatureRequest): AssertionRefusal | null {
-  const payload = es256PayloadOf(request.signingInput);
+// that id and that statement, null when it is. The payload must hold the
+// assertion's hash, and an assertionSig that ends with it, after the
+// envelope's aggregate hash (OpenTDF 4.3.0).
+export function signingInputRefusal(assertionId: string, statement: LabelStatement, signingInput: string): AssertionRefusal | null {
+  const payload = es256PayloadOf(signingInput);
   if (payload === null) {
     return { status: 422, error: 'Expected the signing input of an ES256 JWS whose payload holds assertionHash and assertionSig only' };
   }
-  const assertionHash = labelAssertionHash(assertionId, request);
+  const assertionHash = labelAssertionHash(assertionId, statement);
   if (payload.assertionHash !== assertionHash) {
     return { status: 422, error: 'The payload does not hold the hash of the assertion' };
   }
@@ -166,10 +152,10 @@ export function signingInputRefusal(assertionId: string, request: SignatureReque
 // The SHA-256 of the assertion in its JCS form (RFC 8785), as the SDK hashes
 // it before signing: its members ordered by name, its strings as JSON writes
 // them, the label among them. The binding itself is left out.
-function labelAssertionHash(assertionId: string, { codec, format, label }: SignatureRequest): string {
+function labelAssertionHash(assertionId: string, { format, schema, value }: LabelStatement): string {
   const canonical =
     `{"appliesToState":"unencrypted","id":${JSON.stringify(assertionId)},"scope":"tdo",` +
-    `"statement":{"format":${JSON.stringify(format)},"schema":${JSON.stringify(codec.statement.schema)},"value":${JSON.stringify(label)}},"type":"handling"}`;
+    `"statement":{"format":${JSON.stringify(format)},"schema":${JSON.stringify(schema)},"value":${JSON.stringify(value)}},"type":"handling"}`;
   return createHash('sha256').update(canonical, 'utf8').digest('hex');
 }
 

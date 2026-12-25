@@ -1,11 +1,11 @@
 import type { KeySigner } from '@dcs/pkcs11';
 import type { FastifyInstance, FastifyRequest } from 'fastify';
 import type JSZip from 'jszip';
-import { xmlLabelCodec } from './adatp4774.ts';
 import type { BindingTrust, ServedDocument } from './binding-signature.ts';
+import type { LabelStatement, LabelSyntax } from './bound-labels.ts';
 import { hasExactly, parsedJson, readField, readTextField } from './guards.ts';
 import { decodedBase64url, es256Signature, es256Signer, signingInputRefusal } from './label-assertion.ts';
-import { bindingLabelXml, bindingVerdict, packageOf, readPackageLabels, servedDocumentOf } from './package-signing.ts';
+import { bindingLabelXml, bindingVerdict, missionOf, packageOf, readPackageLabels, servedDocumentOf } from './package-signing.ts';
 import { labelInformationPartOf } from './sensitivity-label.ts';
 
 // The id of the handling assertion that binds a sealed copy's document label
@@ -17,12 +17,12 @@ const DOCUMENT_LABEL_ASSERTION_ID = 'document-label';
 // which is the body.
 const SIGNING_REQUEST_HEADER = 'x-label-assertion-request';
 
-// The document label of a stored file, as a sealed copy carries it: its code,
-// its ADatP-4774 originator label element as the file's binding holds it, and
-// the attribute values it gives, informative categories aside.
+// The document label of a stored file: its code, the statement that binds it
+// to a sealed copy in each syntax, and the attribute values it gives,
+// informative categories aside.
 export interface SealedCopyLabel {
   code: string;
-  xml: string;
+  statements: Readonly<Record<LabelSyntax, LabelStatement>>;
   attributes: string[];
 }
 
@@ -31,9 +31,12 @@ export interface SealedCopyOptions {
   signer: KeySigner;
   // What a binding signature is trusted by.
   trust: BindingTrust;
-  // The valid label an ADatP-4774 originator label element designates, with
-  // its attribute values; or why it designates none.
-  labelOf: (xml: string) => { ok: true; code: string; attributes: string[] } | { ok: false; error: string };
+  // The syntax of the labels that the envelopes of a mission bind, open or
+  // not, or those of a document outside any mission when it is null.
+  syntaxOf: (mission: string | null) => LabelSyntax;
+  // The valid label that an ADatP-4774 originator label element designates;
+  // or why it designates none.
+  labelOf: (xml: string) => ({ ok: true } & SealedCopyLabel) | { ok: false; error: string };
 }
 
 // Why the label authority will not vouch for a stored file's label: what the
@@ -54,13 +57,15 @@ const UNVERIFIED_REASONS = { unsigned: 'The binding holds no signature', unlabel
 // the portal's word: both routes read the label from the document label
 // binding of the stored file they receive, after verifying its signature as a
 // download does, with a refusal for any failure of that check. The first
-// gives the label and its attribute values, from which the portal seals the
-// copy. The second signs the binding of the label assertion to the copy, for
-// the stored file again: it checks the file anew, so that a change made
-// between the two calls cannot get a label signed, and that the assertion is
-// the document label assertion of exactly that label, and the signing input
-// the one that binds it. Only the portal holds the secret: no browser has a
-// label signed this way. The body parser comes from acceptPackages.
+// gives the statement of the label, in the syntax of the document's mission
+// (ADR 0028), and its attribute values, from which the portal seals the copy.
+// The second signs the binding of the label assertion to the copy, for the
+// stored file again: it checks the file anew, so that a change made between
+// the two calls cannot get a label signed, and that the assertion is the
+// document label assertion of exactly that label, in either syntax, and the
+// signing input the one that binds it. Only the portal holds the secret: no
+// browser has a label signed this way. The body parser comes from
+// acceptPackages.
 export function registerSealedCopies(app: FastifyInstance, options: SealedCopyOptions): void {
   const signer = es256Signer(options.signer);
 
@@ -69,8 +74,16 @@ export function registerSealedCopies(app: FastifyInstance, options: SealedCopyOp
     if (!received.ok) {
       return reply.code(received.status).send({ error: received.error });
     }
+    const place = missionOf(request);
+    if (!place.ok) {
+      return reply.code(400).send({ error: 'The x-document-mission header must be a URI-encoded mission identifier' });
+    }
     const verified = await verifiedLabel(received.zip, received.served, options);
-    return verified.ok ? { label: verified.label } : reply.code(422).send(verified.refusal);
+    if (!verified.ok) {
+      return reply.code(422).send(verified.refusal);
+    }
+    const { code, statements, attributes } = verified.label;
+    return { label: { code, statement: statements[options.syntaxOf(place.mission)], attributes } };
   });
 
   app.post('/sealed-copies/assertion-signature', async (request, reply) => {
@@ -86,10 +99,11 @@ export function registerSealedCopies(app: FastifyInstance, options: SealedCopyOp
     if (!verified.ok) {
       return reply.code(422).send(verified.refusal);
     }
-    if (!isDocumentLabelAssertion(signing.assertion, verified.label.xml)) {
+    const statement = Object.values(verified.label.statements).find((candidate) => isDocumentLabelAssertion(signing.assertion, candidate));
+    if (statement === undefined) {
       return reply.code(422).send({ error: 'The assertion is not the document label assertion of the stored file' });
     }
-    const refusal = signingInputRefusal(DOCUMENT_LABEL_ASSERTION_ID, { codec: xmlLabelCodec, format: xmlLabelCodec.statement.format, label: verified.label.xml, signingInput: signing.signingInput });
+    const refusal = signingInputRefusal(DOCUMENT_LABEL_ASSERTION_ID, statement, signing.signingInput);
     if (refusal !== null) {
       return reply.code(refusal.status).send({ error: refusal.error });
     }
@@ -158,7 +172,7 @@ async function verifiedLabel(zip: JSZip, served: ServedDocument, options: Sealed
     // The KAS would hand the key to anyone signed in.
     return refused('The signed label gives no attribute value to restrict the readers of a sealed copy');
   }
-  return { ok: true, label: { code: read.code, xml, attributes: read.attributes } };
+  return { ok: true, label: { code: read.code, statements: read.statements, attributes: read.attributes } };
 }
 
 function refused(error: string, changedParts: string[] = []): VerifiedLabel {
@@ -177,8 +191,8 @@ function readSigningRequest(request: FastifyRequest): { assertion: unknown; sign
 
 // The document label assertion of a label, exactly as the portal seals it,
 // and nothing else: its scope the whole object, in the unencrypted state, its
-// statement the label's XML in a format the OpenTDF manifest schema lists.
-function isDocumentLabelAssertion(assertion: unknown, labelXml: string): boolean {
+// statement the one that binds the label in a syntax.
+function isDocumentLabelAssertion(assertion: unknown, { format, schema, value }: LabelStatement): boolean {
   const statement = readField(assertion, 'statement');
   return (
     hasExactly(assertion, ['id', 'type', 'scope', 'appliesToState', 'statement']) &&
@@ -187,8 +201,8 @@ function isDocumentLabelAssertion(assertion: unknown, labelXml: string): boolean
     readField(assertion, 'type') === 'handling' &&
     readField(assertion, 'scope') === 'tdo' &&
     readField(assertion, 'appliesToState') === 'unencrypted' &&
-    readField(statement, 'format') === xmlLabelCodec.statement.format &&
-    readField(statement, 'schema') === xmlLabelCodec.statement.schema &&
-    readField(statement, 'value') === labelXml
+    readField(statement, 'format') === format &&
+    readField(statement, 'schema') === schema &&
+    readField(statement, 'value') === value
   );
 }

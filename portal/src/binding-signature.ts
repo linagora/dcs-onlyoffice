@@ -12,8 +12,8 @@ const STORED_DOCUMENT_LABEL_HEADER = 'x-stored-document-label';
 // portal stored for that document.
 export const DOCUMENT_ID_HEADER = 'x-document-id';
 export const LATEST_SIGNATURE_HEADER = 'x-latest-signature';
-// The mission whose space a document to sign belongs to, URI-encoded.
-export const DOCUMENT_MISSION_HEADER = 'x-document-mission';
+// The mission whose space a document belongs to, URI-encoded.
+const DOCUMENT_MISSION_HEADER = 'x-document-mission';
 // The policies a document is released under, URI-encoded and separated by
 // commas: a save gets alternative labels under each (ADR 0026), and a stored
 // file whose alternative labels stand for another release is altered.
@@ -322,14 +322,13 @@ export class BindingSignatures {
   // logged; or what else it did.
   async #withWrittenBinding(file: Uint8Array, document: DocumentRef, headers: Record<string, string>, failure: string): Promise<WrittenBinding> {
     let answer: SignatureAnswer | RefusedSigning;
-    const placed: Record<string, string> = document.mission === null ? {} : { [DOCUMENT_MISSION_HEADER]: encodeURIComponent(document.mission) };
     try {
       answer = await this.#ask<SignatureAnswer | RefusedSigning>(
         '/bindings/sign',
         file,
         document.format,
         readSignatureAnswer,
-        { ...headers, [DOCUMENT_ID_HEADER]: document.id, [DOCUMENT_RELEASES_HEADER]: releasesHeader(document.releases), ...placed },
+        { ...headers, [DOCUMENT_ID_HEADER]: document.id, [DOCUMENT_RELEASES_HEADER]: releasesHeader(document.releases), ...missionHeader(document.mission) },
         readFailedSigning,
       );
     } catch (error: unknown) {
@@ -519,6 +518,12 @@ export function servedHeaders(document: CheckedDocument): Record<string, string>
     ...(document.latestSignature === null ? {} : { [LATEST_SIGNATURE_HEADER]: document.latestSignature }),
     [DOCUMENT_RELEASES_HEADER]: releasesHeader(document.releases),
   };
+}
+
+// The header that says which mission's space a document belongs to; none for a
+// document outside any mission.
+export function missionHeader(mission: string | null): Record<string, string> {
+  return mission === null ? {} : { [DOCUMENT_MISSION_HEADER]: encodeURIComponent(mission) };
 }
 
 export function releasesHeader(releases: readonly string[]): string {

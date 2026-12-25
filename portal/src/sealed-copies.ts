@@ -2,8 +2,7 @@ import { readFile } from 'node:fs/promises';
 import { type CreateTDFOptions, OpenTDF, type OpenTDFOptions } from '@opentdf/sdk';
 import type { FastifyBaseLogger } from 'fastify';
 import type { UserIdentity } from './auth/sessions.ts';
-import { LABEL_NAMESPACE } from './binding.ts';
-import { type CheckedDocument, servedHeaders, supersededSince } from './binding-signature.ts';
+import { type CheckedDocument, missionHeader, servedHeaders, supersededSince } from './binding-signature.ts';
 import { DOCUMENT_FORMATS, type StoredDocument } from './documents.ts';
 import { type Journal, journalPerson, KAS_KEY_FIELD, PORTION_KAS_KEYS_FIELD, SEALED_COPY_EXPORTED } from './journal.ts';
 import { kasKeysOf, portionEnvelopesIn } from './portion-envelopes.ts';
@@ -27,11 +26,13 @@ const POLICY_TIMEOUT_MS = 30_000;
 const SEALING_TIMEOUT_MS = 60_000;
 
 // The document label of a stored file, as the label authority vouches for it:
-// its code, its ADatP-4774 element, and the attribute values that decide who
-// the KAS gives the key to, informative categories aside.
+// its code, the statement that binds it to the copy, in the syntax that the
+// label authority chose for the document's mission (ADR 0028), and the
+// attribute values that decide who the KAS gives the key to, informative
+// categories aside.
 interface SealedCopyLabel {
   code: string;
-  xml: string;
+  statement: AssertionConfig['statement'];
   attributes: string[];
 }
 
@@ -172,9 +173,10 @@ export class SealedCopies {
     return [...keys].sort();
   }
 
-  // The label authority's answer about the stored file's label.
-  async #labelOf(file: Uint8Array, document: CheckedDocument): Promise<{ status: 'given'; label: SealedCopyLabel } | Refusal> {
-    const response = await this.#post('/sealed-copies/label', file, document);
+  // The label authority's answer about the stored file's label: the document's
+  // mission decides the syntax it gives the label in.
+  async #labelOf(file: Uint8Array, document: StoredDocument): Promise<{ status: 'given'; label: SealedCopyLabel } | Refusal> {
+    const response = await this.#post('/sealed-copies/label', file, document, missionHeader(document.mission));
     const body: unknown = await response.json();
     if (response.ok) {
       const label = readLabel(body);
@@ -197,8 +199,7 @@ export class SealedCopies {
       type: 'handling',
       scope: 'tdo',
       appliesToState: 'unencrypted',
-      // A format the OpenTDF manifest schema lists for an XML statement.
-      statement: { format: 'xml-structured', schema: LABEL_NAMESPACE, value: label.xml },
+      statement: label.statement,
     };
     // The SDK signs the binding with this key, which stands for the label
     // authority's: the policy service signs in its place. The SDK wraps what
@@ -324,16 +325,27 @@ function refusalMessage({ reason, changedParts }: Refusal): string {
 
 function readLabel(body: unknown): SealedCopyLabel | null {
   const label: unknown = typeof body === 'object' && body !== null && 'label' in body ? body.label : null;
-  if (typeof label !== 'object' || label === null || !('code' in label) || !('xml' in label) || !('attributes' in label)) {
+  if (typeof label !== 'object' || label === null || !('code' in label) || !('statement' in label) || !('attributes' in label)) {
     return null;
   }
-  const { code, xml } = label;
+  const { code } = label;
+  const statement = readStatement(label.statement);
   const attributes: unknown = label.attributes;
-  if (typeof code !== 'string' || typeof xml !== 'string' || !Array.isArray(attributes)) {
+  if (typeof code !== 'string' || statement === null || !Array.isArray(attributes)) {
     return null;
   }
   const values: unknown[] = attributes;
-  return values.every((value): value is string => typeof value === 'string') ? { code, xml, attributes: values } : null;
+  return values.every((value): value is string => typeof value === 'string') ? { code, statement, attributes: values } : null;
+}
+
+// The three members of an assertion's statement, and nothing else: the label
+// authority refuses to sign any other.
+function readStatement(statement: unknown): AssertionConfig['statement'] | null {
+  if (typeof statement !== 'object' || statement === null || !('format' in statement) || !('schema' in statement) || !('value' in statement)) {
+    return null;
+  }
+  const { format, schema, value } = statement;
+  return typeof format === 'string' && typeof schema === 'string' && typeof value === 'string' ? { format, schema, value } : null;
 }
 
 // The reason the label authority gives, with the parts that changed when the
