@@ -198,7 +198,7 @@ A reader of labels MUST read an `originatorConfidentialityLabel` as follows, and
 - The root holds exactly one `ConfidentialityInformation`, whose child elements are `PolicyIdentifier`, `Classification`, `PrivacyMark` and `Category` elements of the label namespace, and elements of other namespaces: no other element of the label namespace, and no element of no namespace.
 - It holds exactly one `PolicyIdentifier` and exactly one `Classification`, each with text that is not empty once white space is trimmed.
 - Each `Category` has a `TagName` that is not empty, and at least one child, and all its children are `GenericValue` elements whose text is not empty. A reader finds the tag set by its `TagName`, not by `Type` or `URI`.
-- The originator is the text of the `OriginatorID` child, when there is exactly one and its `IDType` is `rfc822Name`; otherwise there is none.
+- The originator is the text of the `OriginatorID` child, when there is exactly one and its `IDType` is `rfc822Name` or `directoryName`; otherwise there is none.
 
 A reader ignores what else [ADatP-4774] Appendix 1 lets a label carry: a `PrivacyMark`, a `SuccessionHandling`, and the elements and attributes of other namespaces, which it allows other systems to ignore.
 
