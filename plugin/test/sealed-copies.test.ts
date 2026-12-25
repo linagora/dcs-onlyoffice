@@ -107,7 +107,7 @@ function newReader(): { reader: SealedCopyReader; openTdf: FakeOpenTdf; policySe
 // A copy sealed for a label's attribute values, as OpenTDF opens it, with the
 // document label bound to it, given by its XML, and how it was bound.
 function opened(sealedFor: DemoLabel, boundXml: string, binding: LabelBinding): OpenedSealedCopy {
-  const boundLabel: BoundLabel = { xml: boundXml, binding };
+  const boundLabel: BoundLabel = { text: boundXml, binding };
   return { status: 'opened', file: FILE, attributes: sealedFor.attributes, boundLabel };
 }
 

@@ -5,7 +5,7 @@
 > Suggested credit: "Protected Portions in Office Open XML, version 1, by LINAGORA, CC BY 4.0", with a link to this file.
 
 - **Version:** 1
-- **Date:** 6 December 2026, amended 17 and 24 December 2026 (Annex D)
+- **Date:** 6 December 2026, amended 17, 24 and 25 December 2026 (Annex D)
 - **Portion part namespace:** `urn:linagora:dcs:portion:1`
 - **Location:** `docs/specification/protected-portions-in-ooxml.md` in [linagora/dcs-onlyoffice](https://github.com/linagora/dcs-onlyoffice)
 
@@ -83,8 +83,8 @@ Each requirement is addressed to a role of Section 1.7. Where a sentence describ
 
 Normative:
 
-- **[ADatP-4774]** NATO, ADatP-4774 *Confidentiality Metadata Label Syntax*, Edition A Version 1, 20 December 2017 (STANAG 4774). Its implementation guidance is **[ADatP-4774.1]**, Edition A Version 1, November 2021, and **[ADatP-4774.4]**, *Generating Alternative Confidentiality Metadata Labels*, Edition A Version 1, August 2024, says how alternative labels are generated and bound.
-- **[ADatP-4778]** NATO, ADatP-4778 *Metadata Binding Mechanism*, Edition A Version 1, 26 October 2018 (STANAG 4778), and **[ADatP-4778.2]**, *Profiles for Binding Metadata to a Data Object*, Edition A Version 2, October 2026, whose chapter 4 is the OOXML profile, and whose Annexes A and B to chapter 1 profile the XML signature of a binding.
+- **[ADatP-4774]** NATO, ADatP-4774 *Confidentiality Metadata Label Syntax*, Edition A Version 1, 20 December 2017 (STANAG 4774). Its implementation guidance is **[ADatP-4774.1]**, Edition A Version 1, November 2021, and **[ADatP-4774.4]**, *Generating Alternative Confidentiality Metadata Labels*, Edition A Version 1, August 2024, says how alternative labels are generated and bound. **[ADatP-4774.7]**, Edition A Version 1, July 2026, gives the JSON syntax of a label.
+- **[ADatP-4778]** NATO, ADatP-4778 *Metadata Binding Mechanism*, Edition A Version 1, 26 October 2018 (STANAG 4778). Its implementation guidance is **[ADatP-4778.1]**, Edition A Version 1, November 2021, whose chapter 5 gives the canonical forms of what a binding covers, and **[ADatP-4778.2]**, *Profiles for Binding Metadata to a Data Object*, Edition A Version 2, October 2026, whose chapter 4 is the OOXML profile, and whose Annexes A and B to chapter 1 profile the XML signature of a binding.
 - **[OpenTDF]** The OpenTDF specification, version 4.3.0, [github.com/opentdf/spec](https://github.com/opentdf/spec), at commit `8712f7b7abf122f8101c3780f275d03d7b33223c` (17 October 2025): `schema/OpenTDF` and its `json-schema`. The tag `4.3.0` of that repository predates its assertion documents; the file `VERSION` of that commit says 4.3.0, which is the value of `schemaVersion` in the manifests the SDK writes.
 - **[Open XML SPIF]** Open XML SPIF 2.1, [xmlspif.org](http://www.xmlspif.org/).
 - **[ECMA-376]** Office Open XML File Formats, 5th edition: Part 1 (2016), sections 15.2.5 and 15.2.6 (Custom XML parts); Part 2 (2021), Open Packaging Conventions; Part 4 (2016), Transitional Migration Features.
@@ -93,13 +93,14 @@ Normative:
 
 Where to read the NATO documents is listed in [docs/research/labelling-standards.md](../research/labelling-standards.md), which studied Edition A Version 1 of [ADatP-4778.2]. Version 2 keeps its OOXML profile, `urn:nato:stanag:4778:profile:ooxml:1:2`, and the parts that profile references, in chapter 4 and Tables 12 and 13 where Version 1 has chapter 5 and Tables 5-2 and 5-3; it makes the signature method `ecdsa-sha384` mandatory, where Version 1 made `ecdsa-sha256` mandatory. This specification cites these documents and does not restate them.
 
-Informative: [ADR 0003](../adr/0003-attribute-namespace-declared-by-the-security-policy.md), [ADR 0006](../adr/0006-a-workbook-portion-is-a-user-protected-range.md), [ADR 0010](../adr/0010-readers-check-the-bound-label-against-the-envelope-attributes.md), [ADR 0011](../adr/0011-a-sealed-copy-carries-its-document-labels-attributes.md), [ADR 0013](../adr/0013-the-label-authority-signs-bindings-and-bound-labels-with-a-key-each.md) and [ADR 0020](../adr/0020-the-deployment-declares-a-policys-attribute-namespace-beside-its-spif.md) of the reference implementation give the reasons for some of the rules below.
+Informative: [ADR 0003](../adr/0003-attribute-namespace-declared-by-the-security-policy.md), [ADR 0006](../adr/0006-a-workbook-portion-is-a-user-protected-range.md), [ADR 0010](../adr/0010-readers-check-the-bound-label-against-the-envelope-attributes.md), [ADR 0011](../adr/0011-a-sealed-copy-carries-its-document-labels-attributes.md), [ADR 0013](../adr/0013-the-label-authority-signs-bindings-and-bound-labels-with-a-key-each.md), [ADR 0020](../adr/0020-the-deployment-declares-a-policys-attribute-namespace-beside-its-spif.md) and [ADR 0028](../adr/0028-a-missions-profile-names-the-syntax-of-its-bound-labels.md) of the reference implementation give the reasons for some of the rules below.
 
 ### 1.6 Identifiers
 
 - `urn:linagora:dcs:portion:1`: the namespace of the portion part, root element `portion`.
 - `urn:linagora:dcs:document:1`: the namespace of the document part, root element `document`.
-- `urn:nato:stanag:4774:confidentialitymetadatalabel:1:0`: the namespace of the ADatP-4774 label. It is also the `schema` of a label assertion's statement.
+- `urn:nato:stanag:4774:confidentialitymetadatalabel:1:0`: the namespace of the ADatP-4774 label. It is also the `schema` of a label assertion's statement, whatever the syntax of its label.
+- `xml-structured` and `json-structured`: the `format` of a label assertion's statement, which names the syntax of its label, XML (Section 3.2) or JSON (Section 3.5).
 - `urn:nato:stanag:4778:bindinginformation:1:0`: the namespace of the ADatP-4778 `BindingInformation` element.
 - `urn:linagora:dcs:signature:1`: the namespace of the signature property that names the signed document (Section 10.3).
 - `portion-label` and `document-label`: the `id` of the handling assertion that binds a portion label to an envelope, and a document label to a sealed copy.
@@ -157,7 +158,7 @@ A writer MUST write the canonical code. Readers compare codes as strings (Sectio
 
 ### 3.2 The ADatP-4774 label
 
-Where a label travels in full, it is an `originatorConfidentialityLabel` element of [ADatP-4774], in the namespace `urn:nato:stanag:4774:confidentialitymetadatalabel:1:0`. A writer, and the label authority, write it with these elements, in this order, which is that of the ADatP-4774 schema:
+Where a label travels in full, it is an `originatorConfidentialityLabel` element of [ADatP-4774], in the namespace `urn:nato:stanag:4774:confidentialitymetadatalabel:1:0`, except where an envelope or a sealed copy carries it in JSON (Section 3.5). A writer, and the label authority, write it with these elements, in this order, which is that of the ADatP-4774 schema:
 
 - the attribute `ReviewDateTime` on the root element, always: the creation date plus a review period that the label authority sets (five years in the examples), at the start of the day in UTC, as `YYYY-MM-DDT00:00:00Z`;
 - `ConfidentialityInformation`, which holds:
@@ -198,7 +199,7 @@ A reader of labels MUST read an `originatorConfidentialityLabel` as follows, and
 - The root holds exactly one `ConfidentialityInformation`, whose child elements are `PolicyIdentifier`, `Classification`, `PrivacyMark` and `Category` elements of the label namespace, and elements of other namespaces: no other element of the label namespace, and no element of no namespace.
 - It holds exactly one `PolicyIdentifier` and exactly one `Classification`, each with text that is not empty once white space is trimmed.
 - Each `Category` has a `TagName` that is not empty, and at least one child, and all its children are `GenericValue` elements whose text is not empty. A reader finds the tag set by its `TagName`, not by `Type` or `URI`.
-- The originator is the text of the `OriginatorID` child, when there is exactly one and its `IDType` is `rfc822Name`; otherwise there is none.
+- The originator is the text of the `OriginatorID` child, when there is exactly one and its `IDType` is `rfc822Name` or `directoryName`; otherwise there is none.
 
 A reader ignores what else [ADatP-4774] Appendix 1 lets a label carry: a `PrivacyMark`, a `SuccessionHandling`, and the elements and attributes of other namespaces, which it allows other systems to ignore.
 
@@ -229,6 +230,56 @@ https://demo-fr.dcs.linagora.com/attr/special-handling/value/special-france
 ```
 
 A writer MUST NOT seal an envelope or a sealed copy whose label gives no attribute value: the KAS would give its key to anyone signed in.
+
+### 3.5 The label in JSON
+
+The label that an envelope or a sealed copy carries (Sections 7.5 and 11.3) MAY be in the JSON syntax of [ADatP-4774.7]. Everywhere else, in a portion part (Section 4.4) and in a binding of a package (Section 10), a label MUST be in XML. The syntax changes nothing of what the label says: the two texts that give one label in XML and in JSON designate the same label, with the same originator and the same dates.
+
+A writer, and the label authority, write the label as a JSON object with one member, `ocl`, whose value is an object with these members:
+
+- `catl`, when the label has categories: an array of one object for each tag set that has categories in the label, in the order of the label. Its `name` is the tag set's name, its `type` `R` for a restrictive tag set, `P` for a permissive one and `I` for an informative one, its `uri` `urn:oid:` followed by the tag set's OID, and its `vals` the array of the categories' names in the policy;
+- `cls`: the classification's name in the policy;
+- `dcr`: the time the label was created, as `CreationDateTime` gives it in Section 3.2;
+- `drv`: the date of its review, always, as `ReviewDateTime` gives it;
+- `orig`, when the label names an originator: an object whose `id` is the e-mail address or the distinguished name that `OriginatorID` holds in Section 3.2, and whose `type` is `rfc822` for an e-mail address, `dir` for a distinguished name;
+- `pol`: the policy's name;
+- `puri`: `urn:oid:` followed by the policy's OID.
+
+They MUST write the text in the canonical form of [RFC 8785], which [ADatP-4778.1], chapter 5, asks of the JSON that a binding covers: without white space, and with the members of each object in the order of their names, which is the order above for those of `ocl`.
+
+*Example (informative): the label of Section 3.2 in JSON. The text itself has no line break and no indentation.*
+
+```json
+{
+  "ocl": {
+    "catl": [
+      {
+        "name": "Special Handling",
+        "type": "R",
+        "uri": "urn:oid:2.25.166231019600111174217682845337071458325.1",
+        "vals": ["SPECIAL FRANCE"]
+      }
+    ],
+    "cls": "DIFFUSION RESTREINTE",
+    "dcr": "2026-12-06T10:59:26Z",
+    "drv": "2031-12-06T00:00:00Z",
+    "orig": { "id": "alice.martin@dcs.test", "type": "rfc822" },
+    "pol": "DEMO-FR",
+    "puri": "urn:oid:2.25.166231019600111174217682845337071458325"
+  }
+}
+```
+
+A reader of labels MUST read a label in JSON as follows, whether or not its text is in canonical form, and MUST NOT take a text that does not follow these rules for a label:
+
+- The text is JSON whose value is an object, and its member `ocl` is an object.
+- `pol` and `cls` are strings that are not empty, and `puri`, when there is one, is a string.
+- `catl`, when there is one, is an array, and each of its items has a `name`, a string that is not empty, and `vals`, an array of one string or more. A reader finds the tag set by its `name`, not by `type` or `uri`.
+- The originator is the `id` of `orig`, when it is a string that is not empty and the `type` of `orig` is `rfc822` or `dir`; otherwise there is none.
+
+An object of the text that names one member several times is not in canonical form, and the label authority never signs it (Section 9.2): a reader MAY refuse such a text, or take the last of these members, as the reference reader does.
+
+A reader ignores what else [ADatP-4774.7] lets the text carry, such as a privacy mark (`pm`), a succession (`dsn` and `scl`) or another label beside `ocl` (`acl`), and the members that it does not know. The text then designates a label under a security policy as Section 3.3 says, `pol` standing for `PolicyIdentifier`, `puri` for its `URI`, `cls` for `Classification` and each item of `catl` for a `Category`.
 
 ## 4. The portion part
 
@@ -294,7 +345,7 @@ A writer MUST write the children `label` and `content`, in this order, in the po
 
 ### 4.4 The label element
 
-`dcs:label` holds one element: the portion's ADatP-4774 label (Section 3.2). A portion writer MUST write the same label as the code in the `label` attribute designates, and SHOULD write the text that is the statement of the envelope's label assertion (Section 7.5). A reader reads the first element child of the first `dcs:label` element. The element is the label in clear, in full: it names the portion's originator.
+`dcs:label` holds one element: the portion's ADatP-4774 label (Section 3.2). A portion writer MUST write the same label as the code in the `label` attribute designates, and SHOULD write the text that is the statement of the envelope's label assertion (Section 7.5) or, when that statement is in JSON, the same label in XML, with the same originator and the same dates. A reader reads the first element child of the first `dcs:label` element. The element is the label in clear, in full: it names the portion's originator.
 
 ### 4.5 The content element
 
@@ -470,10 +521,14 @@ A portion writer MUST write one assertion, with these members:
 - `type`: `handling`;
 - `scope`: `tdo`;
 - `appliesToState`: `unencrypted`;
-- `statement`: `format` `xml-structured`, `schema` `urn:nato:stanag:4774:confidentialitymetadatalabel:1:0`, and `value`, the portion label as a string that holds the XML text of Section 3.2. The label SHOULD be the label of the portion part's `dcs:label` element;
+- `statement`: `format`, `xml-structured` or `json-structured`, `schema` `urn:nato:stanag:4774:confidentialitymetadatalabel:1:0`, and `value`, the portion label as a string that holds, for `xml-structured`, the XML text of Section 3.2 and, for `json-structured`, the JSON text of Section 3.5. The label SHOULD be the label of the portion part's `dcs:label` element;
 - `binding`: `method` `jws` and `signature`, the compact JWS of Section 7.6.
 
-A reader finds this assertion as the first assertion whose `id` is `portion-label` and whose `statement.schema` is the label namespace. The reference reader does not look at `format`: a reader that does MUST accept `xml-structured` and `xml` (Section 7.7). The label of its `value` is the bound label.
+A writer writes one syntax or the other, as its deployment chooses. In the reference implementation, the label authority gives the panel the statement to write: in the syntax that the profile of the document's mission names ([Mission Profiles](mission-profiles.md), Section 3.6), and in XML outside any mission. An envelope keeps the syntax it was sealed with until a change of its portion replaces it (Section 4.6), so a document MAY hold envelopes of both.
+
+A reader finds this assertion as the first assertion whose `id` is `portion-label` and whose `statement.schema` is the label namespace. It MUST read the label of its `value` in both syntaxes, whatever the document it is in. The reference reader does not look at `format`: a reader that does MUST accept `xml-structured`, `json-structured` and `xml` (Section 7.7). The label of its `value` is the bound label.
+
+*Note (informative).* The `value` of a label in JSON is a string that holds the JSON text, not a JSON object. The SDKs of OpenTDF compute one hash (Section 7.6) for a string; for an object, the JavaScript SDK hashes the object as it stands, where the Go and Java SDKs first turn it into text, so that a binding made by one would not verify with the others.
 
 *Example (informative): the manifest of the portion part of Section 4.5, abridged.*
 
@@ -551,7 +606,7 @@ The binding of the label assertion is a JWS in compact serialization ([RFC 7515]
 
 Envelopes that the platform sealed before it changed two choices stay in files, and a reader MUST still read them:
 
-- **The statement format `xml`.** The assertion is the same, with `statement.format` set to `xml` (and `assertionHash` computed with `xml`). Writers MUST write `xml-structured`, the format that [OpenTDF] names for an XML statement; the label authority still signs the binding of the earlier one (Section 9.2).
+- **The statement format `xml`.** The assertion is the same, with `statement.format` set to `xml` (and `assertionHash` computed with `xml`). For a label in XML, writers MUST write `xml-structured`, the format that [OpenTDF] names for an XML statement; the label authority still signs the binding of the earlier one (Section 9.2).
 - **The binding under the envelope's own key.** The header is exactly `{"alg":"HS256"}`, the signature is an HMAC with SHA-256 under the envelope's key, which the KAS gives to everyone who may read the portion. A reader MUST treat such a binding as not signed by the label authority (Section 8.4), since anyone able to read the portion could bind another label with it. A writer MUST NOT write it.
 
 A portion part may also hold an unencrypted portion (Section 4.5).
@@ -589,7 +644,7 @@ A reader MUST read an encrypted portion in this order, and a step that fails end
 
 ### 8.3 The label that is checked and shown
 
-The **bound label** is the label that the `value` of the label assertion designates (Section 3.3), or none when there is no assertion or its value designates no label of a security policy that the reader knows. The **checked code** is the code of the bound label when there is one, and the portion's code in clear (Section 6) otherwise.
+The **bound label** is the label that the `value` of the label assertion designates (Sections 3.3 and 3.5), or none when there is no assertion or its value designates no label of a security policy that the reader knows. The **checked code** is the code of the bound label when there is one, and the portion's code in clear (Section 6) otherwise.
 
 A reader MUST compute the attribute values of the checked code (Section 3.4) and compare them as sets with the envelope attributes. When they differ, or the checked code designates no valid label, the portion is refused: the reader MUST NOT show its text, nor any label for it. The reference reader shows the marking "Refused label" in the label's place and keeps the refusal until the envelope changes.
 
@@ -641,16 +696,17 @@ The label authority signs the binding of a label assertion for the writer who as
 
 The request is a JSON object with exactly two members, `assertion` and `signingInput`:
 
-- `assertion` has exactly the members `id`, `type`, `scope`, `appliesToState` and `statement`, and `statement` exactly `format`, `schema` and `value`, as Section 7.5 writes them without the binding, with `format` `xml-structured` or `xml`;
+- `assertion` has exactly the members `id`, `type`, `scope`, `appliesToState` and `statement`, and `statement` exactly `format`, `schema` and `value`, as Section 7.5 writes them without the binding, with `format` `xml-structured`, `json-structured` or `xml`;
 - `signingInput` is the text `<header>.<payload>` of Section 7.6, of the assertion that the writer's SDK has made.
 
 The label authority MUST refuse, before it signs:
 
 - a request of another shape (the reference status is 400);
 - a signing input that does not have exactly two segments that decode, each in its only base64url form, to the header `{"alg":"ES256"}` and to a payload that is exactly the compact JSON text of Section 7.6 with a lower-case hexadecimal `assertionHash` of 64 digits and a string `assertionSig`; whose `assertionHash` is not the hash of the `assertion` it was sent, computed for the format it names; or whose `assertionSig` is not canonical base64, or is no longer than 32 bytes, or does not end with the 32 bytes of `assertionHash` (422);
-- a `statement.value` that is not an ADatP-4774 originator label that designates a valid label (Section 3.3) (422);
-- a label whose `ConfidentialityInformation` holds a `PrivacyMark` or an element of another namespace, which a reader ignores and the label authority would sign without reading (422);
-- a label whose `OriginatorID` is not the e-mail address of the person who asks (403). The reference label authority takes that address from the header `X-User-Email`, and finds the person's clearance by the issuer and subject of their identity, from the headers `X-User-Issuer` and `X-User-Id`, which the portal's relay sets after it has signed the person in. Unlike the routes that sign the bindings of documents and of sealed copies, which ask for a secret that only the portal holds, this one asks for the client secret, which the provisioning job holds too: it takes the header's word from any caller that holds that secret, and the person's clearance with it (Section 13);
+- a `statement.value` that is not, in the syntax that its `format` names, an ADatP-4774 originator label that designates a valid label (Sections 3.3 and 3.5) (422);
+- a label in XML whose `ConfidentialityInformation` holds a `PrivacyMark` or an element of another namespace, which a reader ignores and the label authority would sign without reading (422);
+- a label in JSON that is not exactly the text that Section 3.5 has the label authority write for the label it reads there, with the originator and the dates that the text gives (422): a text that is not in canonical form, that lacks a date, that holds a member which a reader ignores, or whose `type` and `uri` of a tag set are not those of the policy;
+- a label whose originator is not the e-mail address of the person who asks (403). The reference label authority takes that address from the header `X-User-Email`, and finds the person's clearance by the issuer and subject of their identity, from the headers `X-User-Issuer` and `X-User-Id`, which the portal's relay sets after it has signed the person in. Unlike the routes that sign the bindings of documents and of sealed copies, which ask for a secret that only the portal holds, this one asks for the client secret, which the provisioning job holds too: it takes the header's word from any caller that holds that secret, and the person's clearance with it (Section 13);
 - a label that the person's clearance does not allow, by the access decision of the label's security policy (403).
 
 It then signs the bytes of the signing input, in ASCII, as Section 7.6 says, and answers `{"signature":"<base64url of R followed by S>"}`.
@@ -661,7 +717,7 @@ The label authority signs bound labels, those of portions and of sealed copies (
 
 ### 9.3 Reading labels
 
-*Note (informative).* A reader has to read a bound label (Section 3.3), compute attribute values (Section 3.4) and, for a writer, have a portion label written (Section 3.2). The reference policy service answers these, for readers that have no security policy of their own, at `POST /labels/parse` (`{"xml": ...}`, answer `{"label": ...}`; 400 when the text is no label, 422 when it designates none), `POST /policies/<policy>/labels/attributes` (`{"code": ...}`, answer `{"attributes": [...]}`; 404, 400 and 422 for an unknown policy, a request of another shape and a code that designates no valid label) and `POST /policies/<policy>/labels/adatp4774` (`{"code": ...}`, answer `{"xml": ..., "label": ...}`, which names the person who asks as originator).
+*Note (informative).* A reader has to read a bound label (Sections 3.3 and 3.5), compute attribute values (Section 3.4) and, for a writer, have a portion label written (Sections 3.2 and 3.5). The reference policy service answers these, for readers that have no security policy of their own, at `POST /labels/parse` (`{"xml": ...}`, whose member holds the text of the label in either syntax, answer `{"label": ...}`; 400 when the text is no label, 422 when it designates none), `POST /policies/<policy>/labels/attributes` (`{"code": ...}`, answer `{"attributes": [...]}`; 404, 400 and 422 for an unknown policy, a request of another shape and a code that designates no valid label) and `POST /policies/<policy>/labels/adatp4774` (`{"code": ...}`, answer `{"xml": ..., "statement": {"format": ..., "schema": ..., "value": ...}, "label": ...}`). This last answer names the person who asks as originator, and gives one label in two forms, with the same dates: `xml` for the portion part (Section 4.4), and the `statement` of the envelope's assertion (Section 7.5). With `?mission=<identifier>`, the statement is in the syntax that the profile of that mission names, and a mission that is not open to the person is refused (403); without it, in XML.
 
 ## 10. The document label
 
@@ -928,7 +984,7 @@ A sealed copy is a ZTDF object as Section 7.1 describes, and its manifest follow
 
 ### 11.3 The document label assertion
 
-The assertion has the same members as the portion label assertion (Section 7.5), with these differences: its `id` is `document-label`, and its statement `value` is the document label, the `originatorConfidentialityLabel` element that the binding of the stored file holds, as that file holds it (Section 10.3). Its binding is the JWS of Section 7.6, signed by the label authority.
+The assertion has the same members as the portion label assertion (Section 7.5), with these differences: its `id` is `document-label`, and its statement `value` is the document label. In XML, that is the `originatorConfidentialityLabel` element that the binding of the stored file holds, as that file holds it (Section 10.3); in JSON, the same label as Section 3.5 has it written, with the originator and the dates of that element. Its binding is the JWS of Section 7.6, signed by the label authority.
 
 A sealed copy writer MUST write no other assertion.
 
@@ -941,9 +997,9 @@ The label authority MUST NOT vouch for a stored file's label, or sign the bindin
 - a label that designates no valid label of a security policy (Section 3.3);
 - a label that gives no attribute value, which the KAS would give to anyone signed in.
 
-It reads the label from the file's binding, never from the word of the one that asks. To sign the binding of the assertion, it checks the stored file anew, so that a change between the two requests cannot get a label signed, and then checks that the assertion it was sent is exactly the document label assertion of that label (the members of Section 11.3, `statement.format` `xml-structured`, and a `statement.value` equal to the label it verified) and that the signing input is the one that binds it (Section 9.2, with the same checks of the header, the hash and `assertionSig`). It then signs as Section 9.2 says. It checks no originator and no clearance: the label is that of a file it has verified.
+It reads the label from the file's binding, never from the word of the one that asks. To sign the binding of the assertion, it checks the stored file anew, so that a change between the two requests cannot get a label signed, and then checks that the assertion it was sent is exactly the document label assertion of that label (the members of Section 11.3, with the statement that gives the label it verified in one of the two syntaxes: `xml-structured` and the element of the file, or `json-structured` and the text that it writes itself from that element) and that the signing input is the one that binds it (Section 9.2, with the same checks of the header, the hash and `assertionSig`). It then signs as Section 9.2 says. It checks no originator and no clearance: the label is that of a file it has verified.
 
-*Note (informative).* The reference implementation divides this work between the portal and the policy service. The portal holds the stored files and decides who may download them; the policy service holds the signing keys. The portal sends the stored file, as its media type, with the identifier of the document and the latest signature it stored, and its secret as a bearer token, to `POST /sealed-copies/label`, which answers `{"label":{"code":...,"xml":...,"attributes":[...]}}` or a refusal (422, with the reason and the parts that changed), and, with the assertion and the signing input in the header `x-label-assertion-request` (base64url of a JSON object), to `POST /sealed-copies/assertion-signature`, which answers `{"signature": ...}`. Only the portal holds the secret: no browser has such a label signed. A refusal is a reason for the person who asked, and the reference journal records each export and each refusal.
+*Note (informative).* The reference implementation divides this work between the portal and the policy service. The portal holds the stored files and decides who may download them; the policy service holds the signing keys. The portal sends the stored file, as its media type, with the identifier of the document, the latest signature it stored and the mission whose space the document is in, if any (the header `x-document-mission`, URI-encoded), and its secret as a bearer token, to `POST /sealed-copies/label`, which answers `{"label":{"code":...,"statement":{"format":...,"schema":...,"value":...},"attributes":[...]}}`, the statement in the syntax that the mission's profile in force names, even once the mission is closed, and in XML outside any mission, or a refusal (422, with the reason and the parts that changed), and, with the assertion and the signing input in the header `x-label-assertion-request` (base64url of a JSON object), to `POST /sealed-copies/assertion-signature`, which answers `{"signature": ...}`. Only the portal holds the secret: no browser has such a label signed. A refusal is a reason for the person who asked, and the reference journal records each export and each refusal.
 
 ### 11.5 Making a copy
 
@@ -969,7 +1025,7 @@ A sealed copy reader opens a sealed copy for the person who brings it, and goes 
    The reading of a portion makes neither check (Section 8.2, step 5): its SDK compares the origins of the key access objects only, and drops those it does not allow. The check above does not look at other assertions, which a writer MUST NOT write (Section 11.3).
 4. **The binding.** The reader checks the binding of the `document-label` assertion as Section 8.2, steps 3 and 4, say: the reference implementation uses the same code for a portion and for a copy, with the assertion's `id` and the check of step 3 as its differences. A header other than the two of Section 8.2 makes the copy damaged.
 5. **The key.** The reader asks the platform's KAS for the key, as Section 8.2, step 5, says. The KAS decides with the person's current clearance: when it does not allow the label of the copy, the copy is refused as access refused, and nothing is uploaded. A reading that fails for another reason, the policy service or the KAS not answering for instance, is reported with its reason, and nothing is uploaded either.
-6. **The label.** The reader reads the bound label with the policy service and checks it against the copy's envelope attributes: the attribute values that the bound label gives (Section 3.4) MUST be, as sets, the envelope attributes of the copy (Section 8.3). A copy whose bound label designates no label of the security policy, or does not give them, is refused. A copy has no label in clear to compare with the bound label, so the warning of Section 8.4 for labels that differ does not apply to it.
+6. **The label.** The reader reads the bound label, which MAY be in either syntax (Section 7.5), with the policy service and checks it against the copy's envelope attributes: the attribute values that the bound label gives (Section 3.4) MUST be, as sets, the envelope attributes of the copy (Section 8.3). A copy whose bound label designates no label of the security policy, or does not give them, is refused. A copy has no label in clear to compare with the bound label, so the warning of Section 8.4 for labels that differ does not apply to it.
 7. **The warning.** When the label authority did not sign the bound label, that is, its binding is envelope-key or unverified, the reader MUST warn the person (Section 8.4), and MUST NOT go on until the person decides to. The reference page shows the warning "The label authority did not sign the label bound to this sealed copy, `<marking>`: anyone able to open the copy could have bound another label with the same attribute values.", where `<marking>` is the marking of the bound label, with a button "Upload anyway", and sends nothing until the person presses it. A copy whose binding the label authority signed goes on without a warning.
 8. **The file inside.** The reference page has the form send the file inside the copy in the place of the copy, named as the copy without its `.tdf` (`document` when nothing is left), with the hidden field `sealedCopyLabel` that holds the code of the bound label. The portal takes it as any upload: the label that it carries is the file's own, which is the base label part of the file, or else the document label of its binding without its informative categories, or else, when the deployment configures a label mapping, the label that its Sensitivity Label Information maps to. The person may choose another base label, and has to when the file carries none, within what their clearance allows; only an administrator whose clearance allows the file's label may lower it. The portal writes the platform's parts into the file and has its binding signed, as at a save (Section 10). The label that the copy bound does not become the label of the file.
 9. **What the portal checks.** The portal refuses the upload (422) unless the document label that the binding of the file inside holds, informative categories included, is the code in `sealedCopyLabel`, whether or not the signature of that binding holds; a file whose binding holds no document label is refused too. The file inside a copy that the platform exported passes, since the label of such a copy is the one that its binding holds (Section 11.3). The portal checks nothing else about the copy: it does not receive it, and takes the form's word that a copy bound that label. The check finds a file that does not carry the label that it is said to have been sealed under, and does not prove that a copy was opened (Section 13). The protected portions of an accepted file stay in their own envelopes, which a person reads as Section 8 says.
@@ -1006,6 +1062,7 @@ The sealed copy of Section 11.2 was exported by a deployment of the Helm chart o
 - the key access `type` is `hybrid-wrapped` for a hybrid post-quantum key, where the text lists `remote`, `wrapped` and `remoteWrapped`, and its JSON schema `wrapped` and `remote`;
 - the key access object carries `schemaVersion` `1.0`, which the text defines for no key access object: the text of the tag `4.3.0` lists `tdf_spec_version` there, and the text at the cited commit lists no version member;
 - the statement `format` is `xml-structured`, which the description of the field in its JSON schema names, where the list in the text itself names `json-structured`, `base64binary` and `string`;
+- the `value` of a statement in the format `json-structured` is a string that holds the JSON text of the label, where the text has a JSON object (Section 7.5 gives the reason);
 - the payload's `mimeType` is `unknown` when the SDK is given no media type, where the text says that `application/octet-stream` should then be assumed;
 - the JWS payload of an assertion's binding holds `assertionHash` and `assertionSig`, which the text does not describe: Section 7.6 does.
 
@@ -1016,7 +1073,7 @@ The sealed copy of Section 11.2 was exported by a deployment of the Helm chart o
 - the portion part, the placeholders, the label in clear, and the writing of an envelope: [`plugin/src/portions.ts`](../../plugin/src/portions.ts), [`plugin/src/document-commands.ts`](../../plugin/src/document-commands.ts), [`plugin/src/workbook-commands.ts`](../../plugin/src/workbook-commands.ts) and [`plugin/src/envelopes.ts`](../../plugin/src/envelopes.ts);
 - the reader: [`plugin/src/readings.ts`](../../plugin/src/readings.ts), [`plugin/src/envelopes.ts`](../../plugin/src/envelopes.ts) and [`plugin/src/policy.ts`](../../plugin/src/policy.ts);
 - the reading of a stored file's portions by the portal: [`portal/src/document-labels.ts`](../../portal/src/document-labels.ts) and [`portal/src/binding.ts`](../../portal/src/binding.ts);
-- labels and attribute values: [`policy/src/label-codec.ts`](../../policy/src/label-codec.ts), [`policy/src/adatp4774.ts`](../../policy/src/adatp4774.ts), [`policy/src/labels.ts`](../../policy/src/labels.ts) and [`policy/src/opentdf.ts`](../../policy/src/opentdf.ts);
+- labels, in XML and in JSON, and attribute values: [`policy/src/label-codec.ts`](../../policy/src/label-codec.ts), [`policy/src/adatp4774.ts`](../../policy/src/adatp4774.ts), [`policy/src/adatp4774-json.ts`](../../policy/src/adatp4774-json.ts), [`policy/src/bound-labels.ts`](../../policy/src/bound-labels.ts), [`policy/src/labels.ts`](../../policy/src/labels.ts) and [`policy/src/opentdf.ts`](../../policy/src/opentdf.ts);
 - the label authority for portions: [`policy/src/label-assertion.ts`](../../policy/src/label-assertion.ts);
 - the document label and its binding: [`policy/src/adatp4778.ts`](../../policy/src/adatp4778.ts), [`policy/src/binding-signature.ts`](../../policy/src/binding-signature.ts), [`policy/src/package-signing.ts`](../../policy/src/package-signing.ts), [`policy/src/signature-trust.ts`](../../policy/src/signature-trust.ts), [`policy/src/rollup.ts`](../../policy/src/rollup.ts) and [`policy/src/opc.ts`](../../policy/src/opc.ts);
 - the alternative labels, and the releases that ask for them: [`policy/src/alternative-labels.ts`](../../policy/src/alternative-labels.ts), [`policy/src/releases.ts`](../../policy/src/releases.ts) and [`portal/src/releases.ts`](../../portal/src/releases.ts);
@@ -1031,3 +1088,5 @@ The sealed copy of Section 11.2 was exported by a deployment of the Helm chart o
 **Version 1, amended 17 December 2026.** The document label that the label authority signs names it as its originator, and keeps its dates while it designates the same label (Sections 3.2 and 10.3). A reader reads a label that carries a `PrivacyMark`, or elements of other namespaces in its `ConfidentialityInformation` (Section 3.3); the label authority binds no such portion label (Section 9.2). The references cite Edition A Version 2 of [ADatP-4778.2], by its chapters and tables. The label authority signs the bindings of documents with `ecdsa-sha384`, which Version 2 makes mandatory, where it signed them with `ecdsa-sha256`, and its `wsu:Created` states `ValueType` (Section 10.3); a verifier accepts every signature and digest method that Tables 3 and 4 of Version 2 list as mandatory or optional, these two among them, which the deployment's algorithm setting may narrow, and with which it may have the label authority sign (Section 10.5, step 5). The label authority signs bound labels as before, with ES256, but with a key of their own (Section 9.2): the keys of Section 9.1 are those of bound labels. The key information of a binding's signature carries the signing certificate's chain, up to and excluding the trust anchor (Section 10.3), and a verifier validates a certification path, through intermediate authorities, from the signing certificate to one of several trust anchors, where it required a certificate that a configured authority had issued itself (Section 10.5, steps 6, 7 and 11); the label authority keeps the previous certificates of Section 9.1 in the same way. These last changes concern the label authority alone: portion writers and readers, and sealed copy writers and readers, do as before. The verifier then checks the signing certificate after the parts, the document and the latest save, so that a package changed since signing is altered whoever signed it, and tells apart the verdicts untrusted, revoked and certificate status unknown, where it found every such package altered: it requires the status of each certificate on the path, from a revocation list of its issuer fresh at the time of the verification, and refuses a list without a next update (Section 10.5, step 11). It also takes that status from the distribution points and the OCSP responders that the certificate names, unless the deployment forbids fetching them, a certificate that one source revokes being revoked (Section 10.5, step 11). The label authority publishes only the keys whose certificate status it knows, which may leave none: a reader then takes a binding signed with ES256 as unverified, where it failed the reading (Section 9.1), which alone changes what readers do. A save that the label authority cannot sign, its key being out of reach, is stored with the binding that the label authority writes all the same, unsigned, which names every part of Section 10.4 that the package holds, where it kept the binding that the file held (Section 10.2). A verifier reads the bindings that other tools sign in the layouts of Annex A to chapter 1 of [ADatP-4778.2] that it supports, where it required the skeleton that the label authority writes: the signature beside the containers in either order, other key information and other objects, a `MetadataBinding` that a reference covers by any identifier or as part of the whole binding, and the parts of Tables 12 and 13 where it required those of Section 10.4; it reads one that uses a construct of Annex A that it does not support, or that holds several `MetadataBinding` elements or envelops one, as signed by another tool, not validated, with the construct named, where it found it altered, and finds altered one that holds a label outside a `MetadataBinding` (Section 10.5, steps 3, 4 and 6 to 8).
 
 **Version 1, amended 24 December 2026.** A signed binding may hold, after the originator's container, containers of alternative labels under other security policies, each signed apart, which a release asks for or the policy that governs the document's place calls for ([ADatP-4774.4], Section 10.7); a verifier checks each of them as it checks the originator's signature, and finds altered a binding whose container of a release names a policy that the document is no longer released under (Section 10.5, steps 4, 7 and 11). The step that checks the signing certificates, step 11 in the earlier versions, is now step 12, and checks the certificate of every signature. These changes concern the label authority alone: portion writers and readers, and sealed copy writers and readers, do as before.
+
+**Version 1, amended 25 December 2026.** The label that an envelope or a sealed copy carries may be in the JSON syntax of [ADatP-4774.7], with the statement format `json-structured` (Sections 3.5, 7.5 and 11.3); every label inside a package stays in XML. Portion readers and sealed copy readers read both syntaxes. The label authority signs a label in JSON only as it writes it itself (Section 9.2). A writer that writes labels in XML alone does as before; a reader of the earlier versions finds no bound label in an envelope that carries it in JSON, so it checks the label in clear, with a warning (Sections 8.3 and 8.4), and refuses such a sealed copy (Section 12, step 6).

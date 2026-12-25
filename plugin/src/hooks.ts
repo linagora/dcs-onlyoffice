@@ -799,7 +799,8 @@ const EDIT_STEPS: Record<PortionEditKind, { writing: string; reporting: string }
 // and releases the lock.
 // `baseLabelCode` stands in for a document that has not stored its base label
 // yet. A change offers the labels of the space of the document's `mission`,
-// or those outside any mission when it is null.
+// or those outside any mission when it is null, and binds the new one in the
+// syntax of that place.
 export function usePortionEdit(
   documentId: string | null,
   mission: string | null,
@@ -989,7 +990,7 @@ export function usePortionEdit(
       async (others) =>
         envelopes === null || editor === null || documentId === null
           ? { status: 'not-written' }
-          : changePortion({ portion, label, text }, others, { envelopes, editor, documentId }),
+          : changePortion({ portion, label, text }, others, { envelopes, editor, documentId, mission }),
       version,
       async (id) => reportPortionChange(id, portion.id, { label: underWay.label.code, version: portion.version }, { label: label.code, version }),
     );

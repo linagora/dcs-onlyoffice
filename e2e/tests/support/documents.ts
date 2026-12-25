@@ -343,6 +343,13 @@ export async function browserFetch(page: Page, url: string, method: 'GET' | 'POS
   return { status: result.status, contentType: result.contentType, body: Buffer.from(result.base64, 'base64') };
 }
 
+// The sealed copy that the portal exports of a document.
+export async function exportedCopy(page: Page, documentId: string): Promise<Buffer> {
+  const response = await browserFetch(page, `/documents/${documentId}/export`);
+  expect(response.status).toBe(200);
+  return response.body;
+}
+
 export async function requestForceSave(page: Page, documentId: string): Promise<number> {
   const response = await browserFetch(page, `/documents/${documentId}/forcesave`, 'POST');
   return response.status;

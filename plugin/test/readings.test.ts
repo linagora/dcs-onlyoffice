@@ -158,7 +158,7 @@ function opened(sealedFor: DemoLabel, boundLabel: BoundLabel | null): Extract<Op
 // authority, under the envelope's own key, or with a key the label authority
 // does not publish.
 function boundBy(binding: LabelBinding, xml: string): BoundLabel {
-  return { xml, binding };
+  return { text: xml, binding };
 }
 
 // A protected portion, whose label in clear is the same in its tag and in its

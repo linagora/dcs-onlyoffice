@@ -535,6 +535,68 @@ describe('ADatP-4774 reading', () => {
     }
     assert.equal((await read(exampleServer, {})).statusCode, 400);
   });
+
+  // The reference originator label in the JSON syntax of ADatP-4774.7, which
+  // the service reads whatever its form, canonical or not.
+  const alpha = { type: 'R', name: 'Special Handling', uri: 'urn:oid:2.25.283505922519774543341581604402970826256.1', vals: ['ALPHA'] };
+  const releasable = { type: 'P', name: 'Releasable To', uri: 'urn:oid:2.25.283505922519774543341581604402970826256.2', vals: ['XAA', 'XBB'] };
+  const referenceInJson = {
+    pol: 'EXAMPLE',
+    puri: 'urn:oid:2.25.283505922519774543341581604402970826256',
+    cls: 'RESTRICTED',
+    catl: [alpha, releasable],
+    orig: { type: 'rfc822', id: 'author@example.org' },
+    dcr: '2026-09-26T12:00:00Z',
+    drv: '2031-09-26T00:00:00Z',
+  };
+
+  async function readJson(server: FastifyInstance, label: object): Promise<{ statusCode: number; body: unknown }> {
+    return read(server, { xml: JSON.stringify(label, null, 2) });
+  }
+
+  const successor = { pol: 'EXAMPLE', cls: 'UNCLASSIFIED', dcr: '2026-09-26T12:00:00Z' };
+  const labelsInJson: [string, object][] = [
+    ['what the service writes', { ocl: referenceInJson }],
+    ['the members alone that its schema requires', { ocl: { pol: 'EXAMPLE', cls: 'RESTRICTED', catl: [alpha, releasable].map(({ type, name, vals }) => ({ type, name, vals })), dcr: '2026-09-26T12:00:00Z' } }],
+    ['a privacy mark', { ocl: { ...referenceInJson, pm: 'CLEAR' } }],
+    ['an originator named by a distinguished name', { ocl: { ...referenceInJson, orig: { type: 'dir', id: 'CN=Fictional author, O=Fictional ministry' } } }],
+    ['a succession', { ocl: { ...referenceInJson, dsn: '2030-01-01T00:00:00Z', scl: successor } }],
+    ['an alternative label beside it', { ocl: referenceInJson, acl: { ...successor, pol: 'OTHER' } }],
+    ['an identifier, and members of its own', { ocl: { ...referenceInJson, idt: 'fictional-label', 'x-nat': 'Fictional handling' }, 'x-nat': { origin: 'Fictional system' } }],
+  ];
+  for (const [content, label] of labelsInJson) {
+    it(`reads a label in JSON that carries ${content}`, async () => {
+      const { statusCode, body } = await readJson(exampleServer, label);
+
+      assert.equal(statusCode, 200);
+      assert.equal(labelOf(body).code, 'EXAMPLE:2/1.1/2.1+2');
+    });
+  }
+
+  it('refuses a label in JSON of a policy it does not hold, or that the policy does not allow', async () => {
+    assert.equal((await readJson(demoServer, { ocl: referenceInJson })).statusCode, 422);
+    assert.equal((await readJson(exampleServer, { ocl: { ...referenceInJson, catl: [alpha, { ...releasable, vals: ['XAA', 'XZZ'] }] } })).statusCode, 422);
+    assert.equal((await readJson(exampleServer, { ocl: { ...referenceInJson, puri: 'urn:oid:1.2.3' } })).statusCode, 422);
+  });
+
+  const { pol, cls, ...withoutPolicyNorClassification } = referenceInJson;
+  const malformed: [string, object][] = [
+    ['no originator label', { acl: referenceInJson }],
+    ['a list in place of its originator label', { ocl: [referenceInJson] }],
+    ['no policy', { ocl: { cls, ...withoutPolicyNorClassification } }],
+    ['no classification', { ocl: { pol, ...withoutPolicyNorClassification } }],
+    ['an empty classification', { ocl: { ...referenceInJson, cls: '' } }],
+    ['a number as its policy identifier', { ocl: { ...referenceInJson, puri: 4774 } }],
+    ['a category in place of the list of them', { ocl: { ...referenceInJson, catl: alpha } }],
+    ['a category without a name', { ocl: { ...referenceInJson, catl: [{ type: 'R', vals: ['ALPHA'] }] } }],
+    ['a category without a value', { ocl: { ...referenceInJson, catl: [{ ...alpha, vals: [] }] } }],
+    ['a value that is not a text', { ocl: { ...referenceInJson, catl: [{ ...alpha, vals: ['ALPHA', 2] }] } }],
+  ];
+  for (const [content, label] of malformed) {
+    it(`refuses JSON that holds ${content}`, async () => {
+      assert.equal((await readJson(exampleServer, label)).statusCode, 400);
+    });
+  }
 });
 
 describe('document label rollup with the demo SPIF', () => {

@@ -185,6 +185,11 @@ describe('the sealed copies that the portal asks the label authority for', () =>
     });
   }
 
+  // The statement that binds a label in XML, as outside any mission.
+  function xmlStatement(labelXml: string): Assertion['statement'] {
+    return { format: 'xml-structured', schema: LABEL_SCHEMA, value: labelXml };
+  }
+
   // The document label assertion of a label, as the portal gives it to the
   // SDK, or as it changes it.
   function documentLabelAssertion(labelXml: string, changes: Partial<Assertion> = {}): Assertion {
@@ -193,7 +198,7 @@ describe('the sealed copies that the portal asks the label authority for', () =>
       type: 'handling',
       scope: 'tdo',
       appliesToState: 'unencrypted',
-      statement: { format: 'xml-structured', schema: LABEL_SCHEMA, value: labelXml },
+      statement: xmlStatement(labelXml),
       ...changes,
     };
   }
@@ -202,7 +207,7 @@ describe('the sealed copies that the portal asks the label authority for', () =>
   async function sealedLabelXml(file: Uint8Array, request: PortalRequest = {}): Promise<string> {
     const response = await askLabel(file, request);
     assert.equal(response.statusCode, 200);
-    return response.json<{ label: { xml: string } }>().label.xml;
+    return response.json<{ label: { statement: Assertion['statement'] } }>().label.statement.value;
   }
 
   function assertRefused(response: { statusCode: number; json: () => unknown }, error: string, changedParts: string[] = []): void {
@@ -218,7 +223,7 @@ describe('the sealed copies that the portal asks the label authority for', () =>
 
       assert.equal(response.statusCode, 200);
       const expectedXml = await bindingLabelXml(file);
-      assert.deepEqual(response.json(), { label: { code: SPECIAL_FRANCE, xml: expectedXml, attributes: SPECIAL_FRANCE_ATTRIBUTES } });
+      assert.deepEqual(response.json(), { label: { code: SPECIAL_FRANCE, statement: xmlStatement(expectedXml), attributes: SPECIAL_FRANCE_ATTRIBUTES } });
       // The element designates that label for whoever reads it.
       const parsed = await server.inject({ method: 'POST', url: '/labels/parse', headers: asClient, payload: { xml: expectedXml } });
       assert.equal(parsed.statusCode, 200);
@@ -242,7 +247,7 @@ describe('the sealed copies that the portal asks the label authority for', () =>
       const response = await askLabel(file, { type: XLSX_TYPE });
 
       assert.equal(response.statusCode, 200);
-      assert.deepEqual(response.json(), { label: { code: SPECIAL_FRANCE, xml: await bindingLabelXml(file), attributes: SPECIAL_FRANCE_ATTRIBUTES } });
+      assert.deepEqual(response.json(), { label: { code: SPECIAL_FRANCE, statement: xmlStatement(await bindingLabelXml(file)), attributes: SPECIAL_FRANCE_ATTRIBUTES } });
     });
 
     it('accepts the latest signature the portal stored for the document, and refuses another', async () => {

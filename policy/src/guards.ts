@@ -1,5 +1,14 @@
 // Checks of the JSON the service receives, which stays unknown until checked.
 
+// The value of a JSON text, null for a text that is not JSON.
+export function parsedJson(json: string): unknown {
+  try {
+    return JSON.parse(json);
+  } catch {
+    return null;
+  }
+}
+
 // Array.isArray narrows to any[]; its items are unknown until checked.
 export function unknownArray(value: unknown): unknown[] | null {
   return Array.isArray(value) ? value : null;

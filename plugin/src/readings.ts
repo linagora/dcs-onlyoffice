@@ -35,7 +35,7 @@ type KeptReading = OpenedEnvelope | { status: 'mislabelled' };
 // Before a text is shown, the label shown with it is checked against its
 // envelope attributes: the bound label when it designates a valid label, the
 // label in clear otherwise. A label that gives other attribute values refuses
-// the portion until its envelope changes. Labels are read once, by their XML,
+// the portion until its envelope changes. Labels are read once, by their text,
 // and their attribute values asked once, by their code, even for portions
 // read at the same time. When the policy service cannot be asked, the reading
 // is a failure worth retrying: a later reading asks again, without opening
@@ -50,8 +50,8 @@ export class PortionReader {
 
   constructor(opener: EnvelopeOpener, policyService: PolicyService) {
     this.#opener = opener;
-    this.#labels = new PolicyAnswers<LabelReading>(async (xml) => {
-      const label = await policyService.readLabel(xml);
+    this.#labels = new PolicyAnswers<LabelReading>(async (text) => {
+      const label = await policyService.readLabel(text);
       return label === null ? { status: 'invalid' } : { status: 'read', label };
     });
     this.#attributes = new PolicyAnswers((code) => policyService.attributesOf(code));
@@ -113,7 +113,7 @@ export class PortionReader {
   // The reading of an opened envelope, once the label it would be shown under
   // is checked against its envelope attributes.
   async #checked(key: string, portion: StoredPortion, opened: Opened): Promise<PortionReading> {
-    const [boundLabel, partLabel] = await Promise.all([this.#labelOf(opened.boundLabel?.xml ?? null), this.#labelOf(portion.partLabelXml)]);
+    const [boundLabel, partLabel] = await Promise.all([this.#labelOf(opened.boundLabel?.text ?? null), this.#labelOf(portion.partLabelXml)]);
     const shownCode = boundLabel.status === 'read' ? boundLabel.label.code : portion.labelCode;
     if (!givesEnvelopeAttributes(await this.#attributes.of(shownCode), opened.attributes)) {
       this.#kept.set(key, { status: 'mislabelled' });
@@ -162,11 +162,11 @@ export class PortionReader {
 
   // The reading of the label bound to an opened envelope, null until read.
   #boundLabelOf(kept: KeptReading): LabelReading | null {
-    return kept.status === 'opened' && kept.boundLabel !== null ? (this.#labels.given(kept.boundLabel.xml) ?? null) : null;
+    return kept.status === 'opened' && kept.boundLabel !== null ? (this.#labels.given(kept.boundLabel.text) ?? null) : null;
   }
 
-  async #labelOf(xml: string | null): Promise<LabelReading> {
-    return xml === null ? { status: 'invalid' } : this.#labels.of(xml);
+  async #labelOf(text: string | null): Promise<LabelReading> {
+    return text === null ? { status: 'invalid' } : this.#labels.of(text);
   }
 }
 

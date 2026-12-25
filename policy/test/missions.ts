@@ -4,6 +4,7 @@ import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import type { FastifyInstance } from 'fastify';
+import type { LabelSyntax } from '../src/bound-labels.ts';
 import { assembleProfile } from '../src/mission-profile/assemble.ts';
 import type { MissionProfileOptions } from '../src/mission-profile/registry.ts';
 import type { PolicyServerOptions } from '../src/server.ts';
@@ -49,7 +50,8 @@ export function designationOf(bytes: Uint8Array, governing: boolean): Designatio
 // What a profile of the tests says of its mission, when not the defaults:
 // the Northwind exercise, open from September 2026 to March 2027, whose
 // context value is NORTHWIND 26 and whose documents may be released to XFR
-// and XDE, under DEMO-NATION, its label RESTRICTED with that context value.
+// and XDE, under DEMO-NATION, its label RESTRICTED with that context value,
+// and the labels it binds in XML.
 export interface ProfileTerms {
   mission?: string;
   version?: number;
@@ -58,6 +60,7 @@ export interface ProfileTerms {
   context?: { tagSet: string; value: string };
   release?: { tagSet: string; nations: string[] };
   label?: { classification: string; categories: { tagSet: string; values: string[] }[] };
+  labelSyntax?: LabelSyntax;
 }
 
 // A person's clearance, under DEMO-NATION at RESTRICTED unless it says
@@ -197,7 +200,7 @@ export async function missionFixtures(clearances: readonly MissionClearance[]): 
             keyAccessGroups: [{ id: 'xfr-national', authority: 'Fictional France', kas: [{ url: 'https://kas.fictional.test/kas', keyFingerprints: ['a1'.repeat(32)] }] }],
           },
         ],
-        labelSyntax: 'xml',
+        labelSyntax: terms.labelSyntax ?? 'xml',
         algorithms: {},
         keyAccessMode: 'any-of',
         journal: { required: true },

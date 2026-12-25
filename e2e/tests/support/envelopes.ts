@@ -16,8 +16,9 @@ const SEGMENT_OVERHEAD_BYTES = 12 + 16;
 export interface EnvelopeAssertion {
   id: string | null;
   type: string | null;
+  // The syntax of the label.
   statementFormat: string | null;
-  // The label's XML.
+  // The label, as text in that syntax.
   statementValue: string | null;
 }
 
@@ -106,15 +107,15 @@ export async function labelBindingByKeys(envelope: string, publicKeys: readonly 
   return checkedLabelBinding(envelope, assertionId, (input, signature) => publicKeys.some((key) => signedBy(input, signature, key)));
 }
 
-// The label that a sealed copy binds to its document, as its XML: the
-// statement of its document label assertion.
-export async function boundLabelXml(copy: Buffer): Promise<string> {
+// The label that a sealed copy binds to its document, as text, in XML or in
+// JSON: the statement of its document label assertion.
+export async function boundLabelText(copy: Buffer): Promise<string> {
   const { assertions } = await envelopeManifestOf(copy.toString('base64'));
-  const xml = assertions.find((assertion) => assertion.id === DOCUMENT_LABEL_ASSERTION_ID)?.statementValue ?? null;
-  if (xml === null) {
+  const text = assertions.find((assertion) => assertion.id === DOCUMENT_LABEL_ASSERTION_ID)?.statementValue ?? null;
+  if (text === null) {
     throw new Error('The sealed copy binds no label to its document');
   }
-  return xml;
+  return text;
 }
 
 // The envelope, as base64 ZTDF, whose label assertion holds another label,

@@ -268,7 +268,7 @@ test('the documents of a mission that is no longer open are listed apart, and op
   const documentId = await openNewDocument(page, 'exercise-northwind.docx', NORTHWIND_MISSION);
 
   // A newer version of the profile, whose validity has ended.
-  await importNorthwindMission(page, ENDED_VALIDITY);
+  await importNorthwindMission(page, { validity: ENDED_VALIDITY });
   try {
     await page.goto('/');
     await expect(missionSpace(page, NORTHWIND_MISSION)).toHaveCount(0);

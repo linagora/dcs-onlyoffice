@@ -272,7 +272,7 @@ export function Panel({ pluginReady }: PanelProps): JSX.Element {
     }
     const current = await refresh();
     const others = { baseLabelCode, portionLabelCodes: current.portions.map((portion) => portion.labelCode) };
-    const result = await write(others, { envelopes: envelopes.value, editor: editorTypeOf(await pluginReady), documentId });
+    const result = await write(others, { envelopes: envelopes.value, editor: editorTypeOf(await pluginReady), documentId, mission });
     await refresh();
     return result;
   };

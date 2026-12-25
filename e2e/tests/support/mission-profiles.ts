@@ -48,15 +48,23 @@ const OPEN_VALIDITY: Validity = { notBefore: '2026-01-01T00:00:00Z', notAfter: '
 // A validity that ended in June 2026, of a mission that is no longer open.
 export const ENDED_VALIDITY: Validity = { notBefore: '2026-01-01T00:00:00Z', notAfter: '2026-06-30T23:59:59Z' };
 
-// A version of the mission's profile, within the validity given, as a file
-// to import: under DEMO-FR, the stack's policy, the profile tool assembles
-// it, then xmlsec1 signs it as a mission authority and endorses it as an
+// What a version of the mission's profile may change: its validity, open
+// until 2035 unless told, and the syntax of the labels bound in the mission's
+// envelopes, XML unless told (ADR 0028).
+export interface ProfileTerms {
+  validity?: Validity;
+  labelSyntax?: 'xml' | 'json';
+}
+
+// A version of the mission's profile, with the terms given, as a file to
+// import: under DEMO-FR, the stack's policy, the profile tool assembles it,
+// then xmlsec1 signs it as a mission authority and endorses it as an
 // endorsing authority, each certified by the demo authority of its role that
 // init-env.sh generated. The import checks its context value and its release
 // against the policy. Its label, DIFFUSION RESTREINTE in that context, is
 // one that the clearances of alice and bob allow, which hold the context
 // value, and chloe's does not.
-export async function signedMissionProfile(version: number, validity: Validity = OPEN_VALIDITY): Promise<UploadedFile> {
+export async function signedMissionProfile(version: number, terms: ProfileTerms = {}): Promise<UploadedFile> {
   const directory = await mkdtemp(path.join(tmpdir(), 'mission-profile-'));
   try {
     for (const { id, name } of PARTICIPANTS) {
@@ -64,7 +72,7 @@ export async function signedMissionProfile(version: number, validity: Validity =
     }
     const spif = await readFile(DEMO_FR_SPIF);
     const demoFr = { version: spifVersionOf(spif), sha256: createHash('sha256').update(spif).digest('hex') };
-    await writeFile(path.join(directory, 'settings.json'), JSON.stringify(settings(version, validity, demoFr)));
+    await writeFile(path.join(directory, 'settings.json'), JSON.stringify(settings(version, terms, demoFr)));
     run(directory, process.execPath, [PROFILE_TOOL, 'assemble', 'settings.json', '--spif', DEMO_FR_SPIF, '--out', 'profile.xml']);
 
     await signerCertifiedBy(directory, 'mission', 'MISSION_AUTHORITY', 'Fictional mission authority');
@@ -121,7 +129,7 @@ function spifVersionOf(spif: Buffer): string {
   return version;
 }
 
-function settings(version: number, validity: Validity, demoFr: { version: string; sha256: string }): unknown {
+function settings(version: number, { validity = OPEN_VALIDITY, labelSyntax = 'xml' }: ProfileTerms, demoFr: { version: string; sha256: string }): unknown {
   return {
     mission: {
       id: NORTHWIND_MISSION,
@@ -145,7 +153,7 @@ function settings(version: number, validity: Validity, demoFr: { version: string
       identity: { issuer: 'https://idp.fictional.test', subjectDomain: null },
       keyAccessGroups: [{ id: `${id}-national`, authority: name, kas: [{ url: `https://kas.${id}.fictional.test/kas`, keyFingerprints: [kasKey] }] }],
     })),
-    labelSyntax: 'xml',
+    labelSyntax,
     algorithms: {},
     keyAccessMode: 'any-of',
     journal: { required: true },
@@ -163,12 +171,12 @@ export function newerProfileVersion(): number {
   return lastVersion;
 }
 
-// Imports a newer version of the mission's profile, within the validity
-// given, through the portal's Missions page, as an administrator, and gives
-// that version.
-export async function importNorthwindMission(page: Page, validity: Validity = OPEN_VALIDITY): Promise<number> {
+// Imports a newer version of the mission's profile, with the terms given,
+// through the portal's Missions page, as an administrator, and gives that
+// version.
+export async function importNorthwindMission(page: Page, terms: ProfileTerms = {}): Promise<number> {
   const version = newerProfileVersion();
-  const profile = await signedMissionProfile(version, validity);
+  const profile = await signedMissionProfile(version, terms);
   await page.goto('/admin/missions');
   await page.getByLabel('Mission profile', { exact: true }).setInputFiles(profile);
   await page.getByRole('button', { name: 'Import' }).click();

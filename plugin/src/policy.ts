@@ -161,9 +161,8 @@ export interface LabelStep {
 
 // The step that follows the choices or, without any, the first one.
 export async function fetchLabelStep({ policy, mission, role, current }: LabelQuestion, choices: NamedChoices | null): Promise<LabelStep> {
-  const place = mission === null ? '' : `?mission=${encodeURIComponent(mission)}`;
   const step = await postJson(
-    `${RELAY}/policies/${encodeURIComponent(policy)}/labels/steps${place}`,
+    `${RELAY}/policies/${encodeURIComponent(policy)}/labels/steps${placeQuery(mission)}`,
     { role, current, choices },
     'The policy service gave no label choices',
   );
@@ -189,19 +188,56 @@ function isLabelStep(value: unknown): value is LabelStep {
   );
 }
 
-// ADatP-4774 XML of a label, created now for the calling user.
-export async function fetchAdatp4774(policy: string, code: string): Promise<string> {
-  const body = await postJson(`${RELAY}/policies/${encodeURIComponent(policy)}/labels/adatp4774`, { code }, `The policy service refused label ${code}`);
-  if (typeof body !== 'object' || body === null || !('xml' in body) || typeof body.xml !== 'string') {
-    throw new Error('Unexpected ADatP-4774 answer');
-  }
-  return body.xml;
+// The statement of a label assertion: a label, as text, and what names the
+// syntax it is in.
+export interface LabelStatement {
+  format: string;
+  schema: string;
+  value: string;
 }
 
-// The label that an ADatP-4774 label designates, under the policy it names;
-// null when the policy service finds no valid label in it.
-export async function fetchLabelOfAdatp4774(xml: string): Promise<LabelView | null> {
-  const response = await post(`${RELAY}/labels/parse`, { xml });
+// An ADatP-4774 label created now for the calling user: in clear, in XML, and
+// the statement that binds it to an envelope, with the same originator and
+// dates.
+export interface Adatp4774Label {
+  xml: string;
+  statement: LabelStatement;
+}
+
+// The label of a code, for a portion of a document of a mission's space, or
+// of one outside any mission when it is null: the policy service chooses the
+// syntax of the statement, the one that the mission's profile names (ADR 0028).
+export async function fetchAdatp4774(policy: string, code: string, mission: string | null): Promise<Adatp4774Label> {
+  const url = `${RELAY}/policies/${encodeURIComponent(policy)}/labels/adatp4774${placeQuery(mission)}`;
+  const body = await postJson(url, { code }, `The policy service refused label ${code}`);
+  const xml = field(body, 'xml');
+  const statement = labelStatementOf(field(body, 'statement'));
+  if (typeof xml !== 'string' || statement === null) {
+    throw new Error('Unexpected ADatP-4774 answer');
+  }
+  return { xml, statement };
+}
+
+// The three members of a statement, and nothing else: the label authority
+// refuses to sign any other.
+function labelStatementOf(statement: unknown): LabelStatement | null {
+  const format = field(statement, 'format');
+  const schema = field(statement, 'schema');
+  const value = field(statement, 'value');
+  return typeof format === 'string' && typeof schema === 'string' && typeof value === 'string' ? { format, schema, value } : null;
+}
+
+// How a request names the place of a document: the space of a mission, or
+// outside any mission when it is null.
+function placeQuery(mission: string | null): string {
+  return mission === null ? '' : `?mission=${encodeURIComponent(mission)}`;
+}
+
+// The label that the text of an ADatP-4774 label designates, in XML or in
+// JSON, under the policy it names; null when the policy service finds no
+// valid label in it. The service takes a text in either syntax as `xml`.
+export async function fetchLabelOfAdatp4774(text: string): Promise<LabelView | null> {
+  const response = await post(`${RELAY}/labels/parse`, { xml: text });
   if (response.status === 400 || response.status === 422) {
     return null;
   }
@@ -254,9 +290,9 @@ function attributeListOf(body: unknown): string[] {
 
 // The policy service as the reading of portions asks it about their labels.
 export interface PolicyService {
-  // The label an ADatP-4774 label designates, null when it designates no
-  // valid label.
-  readLabel(xml: string): Promise<LabelView | null>;
+  // The label that the text of an ADatP-4774 label designates, in XML or in
+  // JSON, null when it designates no valid label.
+  readLabel(text: string): Promise<LabelView | null>;
   // The attribute values an envelope sealed for a label carries, null when
   // its code designates no valid label.
   attributesOf(code: string): Promise<string[] | null>;
@@ -274,7 +310,7 @@ export interface LabelAssertionFields {
   type: string;
   scope: string;
   appliesToState: string;
-  statement: { format: string; schema: string; value: string };
+  statement: LabelStatement;
 }
 
 // The label authority's ES256 signature, R || S, of the binding of a label

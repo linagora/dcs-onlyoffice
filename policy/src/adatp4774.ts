@@ -1,10 +1,17 @@
 import type { Element } from '@xmldom/xmldom';
-import type { DesignatedLabel, LabelCodec, LabelKind, LabelMetadata } from './label-codec.ts';
+import { type DesignatedLabel, formatDateTime, type LabelCodec, type LabelMetadata, type Originator, ORIGINATOR_ID_TYPES, readDates } from './label-codec.ts';
 import { requireTagSet, type Label, type LabelRequest } from './labels.ts';
 import type { SecurityPolicy } from './spif/model.ts';
 import { childElements, childrenNamed, escapeXml, parseXml } from './xml.ts';
 
-const LABEL_NAMESPACE = 'urn:nato:stanag:4774:confidentialitymetadatalabel:1:0';
+// The namespace of ADatP-4774's elements, which the statement of a label
+// assertion gives as its schema, whatever syntax its label is in.
+export const LABEL_NAMESPACE = 'urn:nato:stanag:4774:confidentialitymetadatalabel:1:0';
+
+// The two kinds of confidentiality label: the originator's, which nothing
+// ever overwrites, and an alternative label under another policy, which
+// ADatP-4774.4 generates from it (ADatP-4774.1 §4.2).
+export type LabelKind = 'originator' | 'alternative';
 
 // The element that each kind of label is written as.
 const LABEL_ELEMENTS: Readonly<Record<LabelKind, string>> = {
@@ -18,10 +25,25 @@ const LABEL_ELEMENTS: Readonly<Record<LabelKind, string>> = {
 // (docs/specification/protected-portions-in-ooxml.md, section 3.2).
 export const xmlLabelCodec: LabelCodec = {
   statement: { schema: LABEL_NAMESPACE, format: 'xml-structured', formerFormats: ['xml'] },
-  write: writeLabel,
-  read: readLabel,
-  canonicalForm: (xml) => xml,
+  write: (policy, label, metadata) => writeLabel('originator', policy, label, metadata),
+  read: (xml) => readLabel('originator', xml),
+  signatureRefusal: (xml) =>
+    holdsIgnoredInformation(xml) ? 'The label must hold no privacy mark, and no element of another namespace in its confidentiality information' : null,
 };
+
+// An alternative label is never bound to an envelope or a sealed copy: only
+// the binding of an Office file holds some (ADR 0026), so that only this
+// syntax has them. It has the type of the originator's (ADatP-4774.4 §2.2):
+// its originator is whoever generated it, its creation date when, and its
+// review date that of the originator label it comes from.
+export function writeAlternativeLabel(policy: SecurityPolicy, label: Label, metadata: LabelMetadata): string {
+  return writeLabel('alternative', policy, label, metadata);
+}
+
+// Reverse of writeAlternativeLabel, null for XML that is no alternative label.
+export function readAlternativeLabel(xml: string): DesignatedLabel | null {
+  return readLabel('alternative', xml);
+}
 
 // The binding of an Office file is a Custom XML part (ADatP-4778.2 §4.6),
 // whatever syntax bound labels are written in. The three functions below work
@@ -102,24 +124,27 @@ function readLabel(kind: LabelKind, xml: string): DesignatedLabel | null {
     categories.push({ tagSet, values: values.filter((value): value is string => value !== null) });
   }
   const policyUri = policyIdentifier.getAttribute('URI');
-  const originator = onlyChild(parsed.root, 'OriginatorID');
-  const creationDateTime = parseDateTime(textOf(onlyChild(parsed.root, 'CreationDateTime')));
-  const reviewDateTime = parseDateTime(parsed.root.getAttribute('ReviewDateTime'));
   return {
     policy,
     policyUri: policyUri === '' ? null : policyUri,
     request: { classification, categories },
-    originatorEmail: originator?.getAttribute('IDType') === 'rfc822Name' ? textOf(originator) : null,
-    dates: creationDateTime === null || reviewDateTime === null ? null : { creationDateTime, reviewDateTime },
-    ignoredInformation: childElements(information).some((element) => element.namespaceURI !== LABEL_NAMESPACE || element.localName === 'PrivacyMark'),
+    originator: readOriginator(onlyChild(parsed.root, 'OriginatorID')),
+    dates: readDates(textOf(onlyChild(parsed.root, 'CreationDateTime')), parsed.root.getAttribute('ReviewDateTime')),
   };
 }
 
-// A date and time as the label writes it, null when it gives none, or one
-// that reads as no date.
-function parseDateTime(text: string | null): Date | null {
-  const date = text === null || text === '' ? null : new Date(text);
-  return date === null || Number.isNaN(date.getTime()) ? null : date;
+// Whether a label's confidentiality information holds what readLabel ignores
+// in it: a privacy mark, or an element of another namespace.
+function holdsIgnoredInformation(xml: string): boolean {
+  const parsed = parseXml(xml);
+  const information = parsed.ok ? childrenNamed(parsed.root, LABEL_NAMESPACE, 'ConfidentialityInformation') : [];
+  return information.flatMap(childElements).some((element) => element.namespaceURI !== LABEL_NAMESPACE || element.localName === 'PrivacyMark');
+}
+
+function readOriginator(element: Element | null): Originator | null {
+  const idType = ORIGINATOR_ID_TYPES.find((candidate) => element?.getAttribute('IDType') === candidate);
+  const name = textOf(element);
+  return idType === undefined || name === null ? null : { idType, name };
 }
 
 const INFORMATION_ELEMENTS: readonly string[] = ['PolicyIdentifier', 'Classification', 'PrivacyMark', 'Category'];
@@ -146,8 +171,4 @@ function onlyChild(parent: Element, localName: string): Element | null {
 function textOf(element: Element | null): string | null {
   const text = element?.textContent?.trim() ?? '';
   return text === '' ? null : text;
-}
-
-function formatDateTime(date: Date): string {
-  return date.toISOString().replace(/\.\d{3}Z$/, 'Z');
 }

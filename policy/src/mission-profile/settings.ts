@@ -1,4 +1,5 @@
 import { type AlgorithmSetting, algorithmSettingOf } from '../algorithms.ts';
+import { LABEL_SYNTAXES, type LabelSyntax } from '../bound-labels.ts';
 import type { LabelRequest } from '../labels.ts';
 import { ProfileError } from './errors.ts';
 
@@ -83,8 +84,6 @@ export interface ParticipantSettings {
   keyAccessGroups: KeyAccessGroup[];
 }
 
-export type LabelSyntax = 'xml' | 'json';
-
 export type KeyAccessMode = 'any-of' | 'all-of';
 
 export interface ProfileSettings {
@@ -93,6 +92,7 @@ export interface ProfileSettings {
   issuers: IdentityIssuer[];
   securityOfficers: SecurityOfficer[];
   participants: ParticipantSettings[];
+  // The syntax of the labels that the mission's envelopes bind.
   labelSyntax: LabelSyntax;
   // As the policy service's algorithm setting gives them.
   algorithms: AlgorithmSetting;
@@ -157,7 +157,7 @@ function readFields(value: unknown): ProfileSettings {
       return { issuer: url(given, where, 'issuer', ['https:']), subject: text(given, where, 'subject') };
     }),
     participants: nonEmpty(list(member(value, 'settings', 'participants'), 'participants'), 'participants').map((participant, index) => readParticipant(participant, `participants[${index}]`)),
-    labelSyntax: oneOf(record(value, 'settings'), 'settings', 'labelSyntax', ['xml', 'json']),
+    labelSyntax: oneOf(record(value, 'settings'), 'settings', 'labelSyntax', LABEL_SYNTAXES),
     algorithms: readAlgorithms(member(value, 'settings', 'algorithms')),
     keyAccessMode: oneOf(record(value, 'settings'), 'settings', 'keyAccessMode', ['any-of', 'all-of']),
     journal: { required: boolean(record(member(value, 'settings', 'journal'), 'journal'), 'journal', 'required') },
