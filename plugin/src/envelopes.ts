@@ -12,7 +12,7 @@ import { field } from './json.ts';
 import { describeError } from './log.ts';
 import { messages } from './messages.ts';
 import type { PluginInfo } from './onlyoffice.ts';
-import { base64urlBytes, fetchLabelAssertionKeys, signLabelAssertion } from './policy.ts';
+import { base64urlBytes, fetchLabelAssertionKeys, type LabelStatement, signLabelAssertion } from './policy.ts';
 import { withTimeout } from './time.ts';
 
 type Interceptor = NonNullable<OpenTDFOptions['interceptors']>[number];
@@ -28,10 +28,10 @@ type EnvelopeAssertion = NonNullable<Manifest['assertions']>[number];
 // leaves the label unverified.
 export type LabelBinding = 'label-authority' | 'envelope-key' | 'unverified';
 
-// The label bound to an opened envelope: its ADatP-4774 XML, and how it was
-// bound.
+// The label bound to an opened envelope: its text, in XML or in JSON, which
+// the policy service reads, and how it was bound.
 export interface BoundLabel {
-  xml: string;
+  text: string;
   binding: LabelBinding;
 }
 
@@ -53,10 +53,11 @@ export type OpenedSealedCopy =
 
 export type SealedEnvelope = { status: 'sealed'; envelope: Uint8Array } | { status: 'failed'; reason: string };
 
-// A portion label as its envelope carries it: its ADatP-4774 XML, and the
-// attribute values from which the KAS decides who may read the portion.
+// A portion label as its envelope carries it: the statement that binds it,
+// and the attribute values from which the KAS decides who may read the
+// portion.
 export interface EnvelopeLabel {
-  xml: string;
+  statement: LabelStatement;
   attributes: string[];
 }
 
@@ -190,8 +191,7 @@ export class EnvelopeClient implements EnvelopeOpener, SealedCopyOpener {
       type: 'handling',
       scope: 'tdo',
       appliesToState: 'unencrypted',
-      // A format the OpenTDF manifest schema lists for an XML statement.
-      statement: { format: 'xml-structured', schema: LABEL_NAMESPACE, value: label.xml },
+      statement: label.statement,
     };
     // The SDK signs the binding with this key, which stands for the label
     // authority's: the policy service signs in its place.
@@ -294,7 +294,7 @@ export class EnvelopeClient implements EnvelopeOpener, SealedCopyOpener {
       return { status: 'failed', reason: kind.damaged, retry: false };
     }
     const bound = labelAssertionOf(manifest, kind.assertionId);
-    return { status: 'opened', content: opened, attributes, boundLabel: bound === null ? null : { xml: bound.statement.value, binding } };
+    return { status: 'opened', content: opened, attributes, boundLabel: bound === null ? null : { text: bound.statement.value, binding } };
   }
 
   // The label authority's key that verifies the ES256 binding of a label

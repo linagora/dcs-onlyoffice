@@ -246,12 +246,15 @@ export interface PortionChange {
 }
 
 // What writes a portion into a document: the client that seals its text into
-// an envelope, the document's editor, and the document's id, which the
-// placeholder's link names.
+// an envelope, the document's editor, the document's id, which the
+// placeholder's link names, and the mission whose space the document is in,
+// null outside any mission, whose profile names the syntax of the label bound
+// to the envelope.
 export interface PortionWriter {
   envelopes: EnvelopeClient;
   editor: EditorType;
   documentId: string;
+  mission: string | null;
 }
 
 // The text is sealed before anything reaches the document: a text that cannot
@@ -420,13 +423,13 @@ type SealedPortion =
 
 // Seals a portion's text under its label, and computes the document label
 // that the portion's label gives the document.
-async function sealPortion(label: LabelView, text: string, others: OtherLabels, { envelopes, editor }: PortionWriter): Promise<SealedPortion> {
-  const [labelXml, attributes, documentLabel] = await Promise.all([
-    fetchAdatp4774(label.policy, label.code),
+async function sealPortion(label: LabelView, text: string, others: OtherLabels, { envelopes, editor, mission }: PortionWriter): Promise<SealedPortion> {
+  const [{ xml: labelXml, statement }, attributes, documentLabel] = await Promise.all([
+    fetchAdatp4774(label.policy, label.code, mission),
     fetchLabelAttributes(label.policy, label.code),
     documentLabelIn(editor, { policy: label.policy, baseLabelCode: others.baseLabelCode, portionLabelCodes: [...others.portionLabelCodes, label.code] }),
   ]);
-  const sealed = await envelopes.seal(text, { xml: labelXml, attributes });
+  const sealed = await envelopes.seal(text, { statement, attributes });
   return sealed.status === 'failed' ? { status: 'not-encrypted', reason: sealed.reason } : { status: 'sealed', labelXml, envelope: sealed.envelope, documentLabel };
 }
 

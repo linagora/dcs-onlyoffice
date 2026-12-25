@@ -33,7 +33,7 @@ export class SealedCopyReader {
 
   constructor(opener: SealedCopyOpener, policyService: PolicyService) {
     this.#opener = opener;
-    this.#labels = new PolicyAnswers((xml) => policyService.readLabel(xml));
+    this.#labels = new PolicyAnswers((text) => policyService.readLabel(text));
     this.#attributes = new PolicyAnswers((code) => policyService.attributesOf(code));
   }
 
@@ -51,7 +51,7 @@ export class SealedCopyReader {
   }
 
   async #checked({ file, attributes, boundLabel }: Opened): Promise<SealedCopyReading> {
-    const label = await this.#labels.of(boundLabel.xml);
+    const label = await this.#labels.of(boundLabel.text);
     if (label === null) {
       return { status: 'failed', reason: messages.copyLabelUnreadable, retry: false };
     }
