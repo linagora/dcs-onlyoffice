@@ -651,7 +651,8 @@ export async function buildPolicyServer(options: PolicyServerOptions): Promise<F
 
   // The label that an originator label designates, under the policy it names,
   // such as the label bound to an envelope, which the panel compares with the
-  // label in clear.
+  // label in clear. It may be in any syntax of a bound label: `xml` is the
+  // name that the panels opened before there was a second one send it under.
   app.post<{ Querystring: LanguageQuery }>('/labels/parse', async (request, reply) => {
     const xml = readTextField(request.body, 'xml');
     const designated = xml === null ? null : readBoundLabel(xml);
@@ -952,16 +953,18 @@ export async function buildPolicyServer(options: PolicyServerOptions): Promise<F
     registerLabelAssertions(app, {
       signer: bindingSignature.boundLabelSigner,
       vouchedCertificates: vouchedBoundLabelCertificates,
-      refusalOf: async (request, designated) => {
+      refusalOf: async (request, codec, text) => {
+        const designated = codec.read(text);
         const found = designated === null ? null : designatedLabel(designated);
         if (designated === null || found === null || !found.ok) {
           return { status: 422, error: 'The statement must be an ADatP-4774 originator label of a valid label' };
         }
-        if (designated.ignoredInformation) {
-          return { status: 422, error: 'The label must hold no privacy mark, and no element of another namespace in its confidentiality information' };
+        const unsigned = codec.signatureRefusal(text, found.policy, found.label);
+        if (unsigned !== null) {
+          return { status: 422, error: unsigned };
         }
         const email = callerEmail(request);
-        if (email === null || designated.originatorEmail !== email) {
+        if (email === null || designated.originator?.idType !== 'rfc822Name' || designated.originator.name !== email) {
           return { status: 403, error: 'The label must name the caller as its originator' };
         }
         return accessDecision(found.policy, await callerClearance(request, found.policy), found.label)

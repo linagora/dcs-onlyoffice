@@ -1,8 +1,9 @@
 import { createHash, X509Certificate } from 'node:crypto';
 import type { KeySigner } from '@dcs/pkcs11';
 import type { FastifyInstance, FastifyRequest } from 'fastify';
+import { jsonLabelCodec } from './adatp4774-json.ts';
 import { xmlLabelCodec } from './adatp4774.ts';
-import { hasExactly, readField, readTextField } from './guards.ts';
+import { hasExactly, parsedJson, readField, readTextField } from './guards.ts';
 import type { DesignatedLabel, LabelCodec } from './label-codec.ts';
 import { isP256Key } from './signature-trust.ts';
 
@@ -20,10 +21,9 @@ export interface LabelAssertionOptions {
   // the deployment's trust keeps, in their order, each while its
   // certification path holds and its certificate status is known.
   vouchedCertificates: () => Promise<readonly X509Certificate[]>;
-  // Why the caller may not have the label of a statement bound to an envelope,
-  // null when they may; the label is null when the statement holds no
-  // originator label.
-  refusalOf: (request: FastifyRequest, label: DesignatedLabel | null) => Promise<AssertionRefusal | null>;
+  // Why the caller may not have a label, written in the codec's syntax, bound
+  // to an envelope; null when they may.
+  refusalOf: (request: FastifyRequest, codec: LabelCodec, label: string) => Promise<AssertionRefusal | null>;
 }
 
 // The id of the assertion that binds a portion's label to its envelope.
@@ -42,7 +42,7 @@ export interface SignatureRequest {
 
 // The syntaxes that a bound label may be written in: the label authority signs
 // labels in each of them, and readBoundLabel reads each.
-const BOUND_LABEL_CODECS: readonly LabelCodec[] = [xmlLabelCodec];
+const BOUND_LABEL_CODECS: readonly LabelCodec[] = [xmlLabelCodec, jsonLabelCodec];
 
 // The header the OpenTDF SDK writes for an ES256 assertion binding. Any other
 // header, one naming a key above all, is refused: the reader checks the
@@ -78,7 +78,7 @@ export function registerLabelAssertions(app: FastifyInstance, options: LabelAsse
         error: `Expected { assertion: { id: "portion-label", type: "handling", scope: "tdo", appliesToState: "unencrypted", statement: ${BOUND_LABEL_CODECS.map(describedStatement).join(' or ')} }, signingInput }`,
       });
     }
-    const refusal = signingInputRefusal(PORTION_LABEL_ASSERTION_ID, body) ?? (await options.refusalOf(request, body.codec.read(body.label)));
+    const refusal = signingInputRefusal(PORTION_LABEL_ASSERTION_ID, body) ?? (await options.refusalOf(request, body.codec, body.label));
     if (refusal !== null) {
       return reply.code(refusal.status).send({ error: refusal.error });
     }
@@ -165,12 +165,11 @@ export function signingInputRefusal(assertionId: string, request: SignatureReque
 
 // The SHA-256 of the assertion in its JCS form (RFC 8785), as the SDK hashes
 // it before signing: its members ordered by name, its strings as JSON writes
-// them. The binding itself is left out. The label enters it in its canonical
-// form: the SDK hashes a label in any other as it stands, to another hash.
+// them, the label among them. The binding itself is left out.
 function labelAssertionHash(assertionId: string, { codec, format, label }: SignatureRequest): string {
   const canonical =
     `{"appliesToState":"unencrypted","id":${JSON.stringify(assertionId)},"scope":"tdo",` +
-    `"statement":{"format":${JSON.stringify(format)},"schema":${JSON.stringify(codec.statement.schema)},"value":${JSON.stringify(codec.canonicalForm(label))}},"type":"handling"}`;
+    `"statement":{"format":${JSON.stringify(format)},"schema":${JSON.stringify(codec.statement.schema)},"value":${JSON.stringify(label)}},"type":"handling"}`;
   return createHash('sha256').update(canonical, 'utf8').digest('hex');
 }
 
@@ -201,12 +200,4 @@ export function decodedBase64url(segment: string): string | null {
 function canonicalBase64(text: string): Buffer | null {
   const bytes = Buffer.from(text, 'base64');
   return bytes.toString('base64') === text ? bytes : null;
-}
-
-export function parsedJson(json: string): unknown {
-  try {
-    return JSON.parse(json);
-  } catch {
-    return null;
-  }
 }

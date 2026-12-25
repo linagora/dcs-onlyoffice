@@ -3,8 +3,8 @@ import type { FastifyInstance, FastifyRequest } from 'fastify';
 import type JSZip from 'jszip';
 import { xmlLabelCodec } from './adatp4774.ts';
 import type { BindingTrust, ServedDocument } from './binding-signature.ts';
-import { hasExactly, readField, readTextField } from './guards.ts';
-import { decodedBase64url, es256Signature, es256Signer, parsedJson, signingInputRefusal } from './label-assertion.ts';
+import { hasExactly, parsedJson, readField, readTextField } from './guards.ts';
+import { decodedBase64url, es256Signature, es256Signer, signingInputRefusal } from './label-assertion.ts';
 import { bindingLabelXml, bindingVerdict, packageOf, readPackageLabels, servedDocumentOf } from './package-signing.ts';
 import { labelInformationPartOf } from './sensitivity-label.ts';
 

@@ -23,10 +23,19 @@ const SPECIAL_FRANCE = 'DEMO-FR:2/1.1';
 const ALICE = { id: 'alice', name: 'Alice Martin', email: 'alice.martin@dcs.test' };
 const BOB = { id: 'bob', name: 'Bob Walker', email: 'bob.walker@dcs.test' };
 
-// The label assertion the panel puts in an envelope, in the statement format
-// it writes, xml-structured, or in xml, which panels wrote before.
-function labelAssertion(labelXml: string, format: 'xml-structured' | 'xml' = 'xml-structured'): Assertion {
-  return { id: 'portion-label', type: 'handling', scope: 'tdo', appliesToState: 'unencrypted', statement: { format, schema: LABEL_SCHEMA, value: labelXml } };
+// The label of SPECIAL FRANCE that Alice originates, in the JSON syntax of
+// ADatP-4774.7, written by hand in its canonical form (RFC 8785): without
+// white space, the members of each object in the order of their names.
+const SPECIAL_FRANCE_JSON =
+  '{"ocl":{"catl":[{"name":"Special Handling","type":"R","uri":"urn:oid:2.25.166231019600111174217682845337071458325.1","vals":["SPECIAL FRANCE"]}],' +
+  `"cls":"DIFFUSION RESTREINTE","dcr":"2026-09-28T09:00:00Z","drv":"2031-09-28T00:00:00Z","orig":{"id":"${ALICE.email}","type":"rfc822"},` +
+  '"pol":"DEMO-FR","puri":"urn:oid:2.25.166231019600111174217682845337071458325"}}';
+
+// The label assertion the panel puts in an envelope, in a statement format it
+// writes, xml-structured or json-structured, or in xml, which panels wrote
+// before.
+function labelAssertion(label: string, format: 'xml-structured' | 'json-structured' | 'xml' = 'xml-structured'): Assertion {
+  return { id: 'portion-label', type: 'handling', scope: 'tdo', appliesToState: 'unencrypted', statement: { format, schema: LABEL_SCHEMA, value: label } };
 }
 
 // The binding settings of a policy service besides the key that signs bound
@@ -138,6 +147,20 @@ describe('the signature of portion label assertions', () => {
     }
   });
 
+  it('signs the binding of a label in JSON, which its readers read as the label it designates', async () => {
+    const assertion = labelAssertion(SPECIAL_FRANCE_JSON, 'json-structured');
+    const signingInput = signingInputOf(assertion);
+
+    const signed = await askSignature(ALICE, { assertion, signingInput });
+    const read = await server.inject({ method: 'POST', url: '/labels/parse', headers: asClient, payload: { xml: SPECIAL_FRANCE_JSON } });
+
+    assert.equal(signed.statusCode, 200);
+    const signature = Buffer.from(signed.json<{ signature: string }>().signature, 'base64url');
+    assert.ok(verify('sha256', Buffer.from(signingInput), { key: certificate, dsaEncoding: 'ieee-p1363' }, signature));
+    assert.equal(read.statusCode, 200);
+    assert.equal(read.json<{ label: { code: string } }>().label.code, SPECIAL_FRANCE);
+  });
+
   it("gives the public key of the binding key's certificate, alone without previous signing certificates", async () => {
     const response = await server.inject({ method: 'GET', url: '/labels/assertion-keys', headers: asClient });
 
@@ -186,7 +209,6 @@ describe('the signature of portion label assertions', () => {
       { ...assertion, id: 'other-label' },
       { ...assertion, appliesToState: 'encrypted' },
       { ...assertion, statement: { ...assertion.statement, format: 'json' } },
-      { ...assertion, statement: { ...assertion.statement, format: 'json-structured' } },
       { ...assertion, statement: { ...assertion.statement, format: 'string' } },
       { ...assertion, binding: { method: 'jws', signature: '' } },
     ];
@@ -197,12 +219,18 @@ describe('the signature of portion label assertions', () => {
     }
   });
 
-  it('refuses a statement that is no valid originator label', async () => {
-    const assertion = labelAssertion('<label>DIFFUSION RESTREINTE</label>');
+  it('refuses a statement that is no valid originator label in the syntax its format names', async () => {
+    const assertions = [
+      labelAssertion('<label>DIFFUSION RESTREINTE</label>'),
+      labelAssertion('{"label":"DIFFUSION RESTREINTE"}', 'json-structured'),
+      labelAssertion(SPECIAL_FRANCE_JSON, 'xml-structured'),
+      labelAssertion(await labelXmlFor(ALICE, SPECIAL_FRANCE), 'json-structured'),
+    ];
 
-    const response = await askSignature(ALICE, { assertion, signingInput: signingInputOf(assertion) });
-
-    assert.equal(response.statusCode, 422);
+    for (const assertion of assertions) {
+      const response = await askSignature(ALICE, { assertion, signingInput: signingInputOf(assertion) });
+      assert.equal(response.statusCode, 422, JSON.stringify(assertion.statement));
+    }
   });
 
   // ADatP-4774 lets a label carry them, and the policy service reads a label
@@ -221,6 +249,31 @@ describe('the signature of portion label assertions', () => {
       assert.equal(response.statusCode, 422, after);
     }
   });
+
+  // ADatP-4778.1, chapter 5, binds JSON in its canonical form (RFC 8785), and
+  // the policy service reads a label in any other, or that holds more, but the
+  // label authority binds nothing in it that it does not read.
+  const otherForms: [string, (json: string) => string][] = [
+    ['white space', (json) => json.replace('"cls":', '"cls": ')],
+    ['its members in another order', (json) => json.replace(/("cls":"[^"]*"),("dcr":"[^"]*")/, '$2,$1')],
+    ['a member given twice', (json) => json.replace('"cls":', '"cls":"NON PROTÉGÉ","cls":')],
+    ['a character written as an escape', (json) => json.replace('SPECIAL', '\\u0053PECIAL')],
+    ['a privacy mark', (json) => json.replace('"pol":', '"pm":"FICTIONAL PRIVACY MARK","pol":')],
+    ['a member of its own', (json) => json.replace(/\}\}$/, ',"x-nat":"Fictional handling"}}')],
+    ['an alternative label beside it', (json) => json.replace('{"ocl":', '{"acl":{"cls":"RESTRICTED","dcr":"2026-09-28T09:00:00Z","pol":"DEMO-ALLIANCE"},"ocl":')],
+    ['a category said to be informative', (json) => json.replace('"type":"R"', '"type":"I"')],
+    ["another tag set's identifier", (json) => json.replace(/(urn:oid:[0-9.]*)\.1"/, '$1.2"')],
+  ];
+  for (const [form, changed] of otherForms) {
+    it(`refuses a label in JSON with ${form}`, async () => {
+      const assertion = labelAssertion(changed(SPECIAL_FRANCE_JSON), 'json-structured');
+      assert.notEqual(assertion.statement.value, SPECIAL_FRANCE_JSON);
+
+      const response = await askSignature(ALICE, { assertion, signingInput: signingInputOf(assertion) });
+
+      assert.equal(response.statusCode, 422);
+    });
+  }
 
   it('refuses a label that names someone else as its originator, or a caller without a name', async () => {
     const assertion = labelAssertion(await labelXmlFor(BOB, DIFFUSION_RESTREINTE));
