@@ -18,7 +18,7 @@ import {
 } from '../tests/support/documents.ts';
 import { DOCX_TYPE, labelOfXml, pageMarkingTexts } from '../tests/support/docx.ts';
 import {
-  boundLabelXml,
+  boundLabelText,
   DOCUMENT_LABEL_ASSERTION_ID,
   envelopeManifestOf,
   envelopeWithLabelBoundByAuthority,
@@ -413,7 +413,7 @@ async function playSealedCopyPart({ alice, bob }: DemoPeople, options: DemoOptio
 
     // The document label in the copy's manifest is the one the stored file's
     // own binding holds, and reads as the document label's marking.
-    const labelXml = await boundLabelXml(copy);
+    const labelXml = await boundLabelText(copy);
     const label = labelOfXml(labelXml);
     expect(label).not.toBeNull();
     expect(label).toEqual((await storedDocx(alice, raised.documentId)).bindings[0]?.label);

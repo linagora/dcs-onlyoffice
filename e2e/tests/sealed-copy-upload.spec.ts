@@ -2,9 +2,9 @@ import { readFile } from 'node:fs/promises';
 import type { Page } from '@playwright/test';
 import { DEMO_ACCOUNTS, signedInPage } from './support/accounts.ts';
 import { documentLogEntries, portalLog, portalLogEntries } from './support/deployment.ts';
-import { browserFetch, openedDocumentId, openNewDocument } from './support/documents.ts';
+import { browserFetch, exportedCopy, openedDocumentId, openNewDocument } from './support/documents.ts';
 import { DOCX_TYPE } from './support/docx.ts';
-import { boundLabelXml, DOCUMENT_LABEL_ASSERTION_ID, envelopeNamingKas, envelopeWithLabelBoundByOwnKey } from './support/envelopes.ts';
+import { boundLabelText, DOCUMENT_LABEL_ASSERTION_ID, envelopeNamingKas, envelopeWithLabelBoundByOwnKey } from './support/envelopes.ts';
 import { expect, test } from './support/fixtures.ts';
 import { journalRow } from './support/journal.ts';
 import { field, stringField } from './support/json.ts';
@@ -40,13 +40,6 @@ const REWRAP_PATH = '/api/opentdf/kas.AccessService/Rewrap';
 // portal, and never saved by an editing session afterwards.
 async function uploadedReport(page: Page, base: string): Promise<string> {
   return uploadedDocumentId(page, { name: REPORT_NAME, mimeType: DOCX_TYPE, buffer: await readFile(TEMPLATE) }, base);
-}
-
-// The sealed copy that the portal exports of a document.
-async function exportedCopy(page: Page, documentId: string): Promise<Buffer> {
-  const response = await browserFetch(page, `/documents/${documentId}/export`);
-  expect(response.status).toBe(200);
-  return response.body;
 }
 
 // The ADatP-4774 XML of a label, as the policy service gives it through the
@@ -188,7 +181,7 @@ test('a copy whose label the label authority did not sign uploads, once the pers
   const documentId = await uploadedReport(page, CODES.specialFrance);
   const copy = await exportedCopy(page, documentId);
   // The label is the copy's own: only its binding is another's.
-  const unsigned = await copyBoundByOwnKey(copy, await boundLabelXml(copy));
+  const unsigned = await copyBoundByOwnKey(copy, await boundLabelText(copy));
   const since = new Date();
   const filesSent = watchRequests(page, ...FILE_PATHS);
 
@@ -249,7 +242,7 @@ test('a copy that names another KAS than the platform is refused before any key 
 // able to edit the copy could have written (DSPX-1561).
 test('a copy whose label is bound with a key that the binding names is refused as damaged', async ({ page }) => {
   const copy = await exportedCopy(page, await uploadedReport(page, CODES.diffusionRestreinte));
-  const damaged = await copyBoundByOwnKey(copy, await boundLabelXml(copy), 'naming the key');
+  const damaged = await copyBoundByOwnKey(copy, await boundLabelText(copy), 'naming the key');
   const keyRequests = watchRequests(page, REWRAP_PATH);
   const filesSent = watchRequests(page, ...FILE_PATHS);
 
