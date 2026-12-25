@@ -17,7 +17,7 @@ async function hold(page: Page): Promise<void> {
 // person's browser, named after their login, in this test's folder of
 // test-results/demo: alice.webm for the French officer, bob.webm for the
 // allied officer, and chloe.webm for the person outside the mission, which
-// starts when they come in, at the last step. A step that fails fails the
+// starts when they come in, at step 28. A step that fails fails the
 // replay, and the videos stop there. The portion texts carry no marker,
 // which would show in the videos. The scenario reads the editor's English
 // texts: the editors and the portion pages open in English, whatever the

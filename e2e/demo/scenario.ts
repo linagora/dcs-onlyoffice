@@ -111,7 +111,7 @@ const SECOND_CELLS = 'F7:I8';
 // gives DIFFUSION RESTREINTE.
 const WITH_MORE_RESTRICTIVE_PORTIONS_CENTRE = `&C&"-,Bold"&KE8590C${WITH_MORE_RESTRICTIVE_PORTIONS}`;
 
-// The two people of the demo until its last step: the French officer, an
+// The two people of the demo until step 28: the French officer, an
 // administrator cleared for every label of the demo policy outside missions
 // that releases to NATO, and the allied officer, cleared for the same but
 // SPECIAL FRANCE; both signed in, in browsers of their own. Both hold the
@@ -131,7 +131,7 @@ export interface DemoOptions {
   // A portion's fictional text.
   text: (words: string) => MarkedText;
   // Signs in the person outside the mission, in a browser of their own, once
-  // the last step needs them.
+  // step 28 needs them.
   signInOutsider: () => Promise<Page>;
 }
 
@@ -388,46 +388,19 @@ async function expectForgedLabelRefused(alice: Page, documentId: string): Promis
 
 // Step 23, back in the text document of the first steps, which holds the
 // paragraph raised to SPECIAL FRANCE alone since step 6: the French officer
-// exports a sealed copy of it from the document list. Anyone who holds the copy
-// reads its document label in its manifest, in clear, and the label authority
-// signed that label's binding to the copy: the keys that check the signature
-// come from the policy service, through the portal's relay as the labelling
-// panel gets them, and nothing from the stack's own settings, deploy/.env's
-// certificate included, so that the replay runs on a hosted stack too. The
-// allied officer, whose clearance allows the document label, uploads the copy;
-// the paragraph stays in its own envelope inside it, which OpenTDF keeps shut
-// to him.
+// exports a sealed copy of it from the document list. The allied officer, whose
+// clearance allows the document label, uploads the copy; the paragraph stays in
+// its own envelope inside it, which OpenTDF keeps shut to him.
 async function playSealedCopyPart({ alice, bob }: DemoPeople, options: DemoOptions, raised: RaisedPortion): Promise<void> {
   await test.step('23. The French officer exports a sealed copy of the text document, which carries its label in clear and signed, and the allied officer uploads it, its SPECIAL FRANCE paragraph still shut to him', async () => {
-    await alice.goto('/');
-    const exportLink = alice.locator(`a[href="/documents/${raised.documentId}/export"]`);
-    await expect(exportLink).toBeVisible();
-    await exportLink.scrollIntoViewIfNeeded();
-    const fileName = await alice.locator(documentLink(raised.documentId)).innerText();
-    await options.capture(alice, '23-sealed-copy-export');
-    const [download] = await Promise.all([alice.waitForEvent('download'), exportLink.click()]);
-    // The copy is named after the document, with .tdf appended.
-    expect(download.suggestedFilename()).toBe(`${fileName}.tdf`);
-    const copy = await readFile(await download.path());
-    const encodedCopy = copy.toString('base64');
-
+    const copy = await exportSealedCopy(alice, options, raised.documentId, '23-sealed-copy-export');
     // The document label in the copy's manifest is the one the stored file's
     // own binding holds, and reads as the document label's marking.
-    const labelXml = await boundLabelText(copy);
-    const label = labelOfXml(labelXml);
+    const label = labelOfXml(copy.label);
     expect(label).not.toBeNull();
     expect(label).toEqual((await storedDocx(alice, raised.documentId)).bindings[0]?.label);
-    const marking = await markingOfLabel(alice, labelXml);
-    expect(marking.text).toBe(WITH_MORE_RESTRICTIVE_PORTIONS);
-    // The label authority signed its binding to the copy: one of the keys it
-    // publishes made the signature, over the assertion as the copy holds it.
-    expect(await labelBindingByKeys(encodedCopy, await labelAuthorityKeys(alice), DOCUMENT_LABEL_ASSERTION_ID)).toEqual({
-      header: { alg: 'ES256' },
-      signedWith: true,
-      coversAssertion: true,
-    });
-    const { dataAttributes } = await envelopeManifestOf(encodedCopy);
-    await showSealedCopy(alice, { fileName: download.suggestedFilename(), marking, labelXml, attributes: dataAttributes });
+    expect(copy.marking.text).toBe(WITH_MORE_RESTRICTIVE_PORTIONS);
+    await showSealedCopy(alice, copy);
     await options.capture(alice, '23-sealed-copy-label');
 
     // The copy goes to the allied officer, who chooses it on the upload form,
@@ -435,7 +408,7 @@ async function playSealedCopyPart({ alice, bob }: DemoPeople, options: DemoOptio
     // the key that his clearance gets from OpenTDF, and the portal reads the
     // base label of the file inside, which the form shows; at the upload, it
     // receives that file.
-    const form = await fillUploadForm(bob, sealedCopyFile(copy, fileName), 'carried');
+    const form = await fillUploadForm(bob, sealedCopyFile(copy.file, copy.documentName), 'carried');
     await expect(form.getByTestId('carried-label')).toHaveText(DIFFUSION_RESTREINTE);
     await options.capture(bob, '23-sealed-copy-upload');
     await uploadButton(form).click();
@@ -447,14 +420,59 @@ async function playSealedCopyPart({ alice, bob }: DemoPeople, options: DemoOptio
   });
 }
 
+// A sealed copy that the French officer exported, and what its manifest holds
+// in clear.
+interface ExportedCopy {
+  file: Buffer;
+  fileName: string;
+  // The name of the document it is a copy of.
+  documentName: string;
+  // Its document label, as the text its manifest holds, in XML or in JSON, and
+  // the marking of that label.
+  label: string;
+  marking: { text: string; color: string | null };
+  // The attribute values that OpenTDF decides on.
+  attributes: string[];
+}
+
+// The French officer exports a sealed copy of a document from the document
+// list, which `picture` shows. Anyone who holds the copy reads its document
+// label in its manifest, in clear, and the label authority signed that label's
+// binding to the copy: the keys that check the signature come from the policy
+// service, through the portal's relay as the labelling panel gets them, and
+// nothing from the stack's own settings, deploy/.env's certificate included,
+// so that the replay runs on a hosted stack too.
+async function exportSealedCopy(alice: Page, options: DemoOptions, documentId: string, picture: string): Promise<ExportedCopy> {
+  await alice.goto('/');
+  const exportLink = alice.locator(`a[href="/documents/${documentId}/export"]`);
+  await expect(exportLink).toBeVisible();
+  await exportLink.scrollIntoViewIfNeeded();
+  const documentName = await alice.locator(documentLink(documentId)).innerText();
+  await options.capture(alice, picture);
+  const [download] = await Promise.all([alice.waitForEvent('download'), exportLink.click()]);
+  // The copy is named after the document, with .tdf appended.
+  const fileName = download.suggestedFilename();
+  expect(fileName).toBe(`${documentName}.tdf`);
+  const file = await readFile(await download.path());
+
+  // One of the keys that the label authority publishes made the binding's
+  // signature, over the assertion as the copy holds it.
+  const encodedCopy = file.toString('base64');
+  expect(await labelBindingByKeys(encodedCopy, await labelAuthorityKeys(alice), DOCUMENT_LABEL_ASSERTION_ID)).toEqual({
+    header: { alg: 'ES256' },
+    signedWith: true,
+    coversAssertion: true,
+  });
+  const label = await boundLabelText(file);
+  const { dataAttributes } = await envelopeManifestOf(encodedCopy);
+  return { file, fileName, documentName, label, marking: await markingOfLabel(alice, label), attributes: dataAttributes };
+}
+
 // What anyone who holds a sealed copy reads in its manifest, whether or not
 // they can open it, on a page of the scenario's own, in the place of the
 // portal's: the portal shows nothing of the kind, and none is built for the
 // demo. The scenario has checked what it says of the label and of its binding.
-async function showSealedCopy(
-  page: Page,
-  copy: { fileName: string; marking: { text: string; color: string | null }; labelXml: string; attributes: string[] },
-): Promise<void> {
+async function showSealedCopy(page: Page, copy: ExportedCopy): Promise<void> {
   // Only a colour that the SPIF writes as #RRGGBB goes into the style.
   const color = copy.marking.color !== null && /^#[0-9A-Fa-f]{6}$/.test(copy.marking.color) ? copy.marking.color : '#1f2933';
   const attributes = copy.attributes.map((attribute) => `<li>${escapeHtml(attribute)}</li>`).join('');
@@ -478,7 +496,7 @@ async function showSealedCopy(
   <p>What anyone who holds this file reads in its manifest, whether or not they can open it.</p>
   <h2>Document label</h2>
   <p class="marking">${escapeHtml(copy.marking.text)}</p>
-  <pre>${escapeHtml(copy.labelXml)}</pre>
+  <pre>${escapeHtml(copy.label)}</pre>
   <h2>Attribute values that OpenTDF decides on</h2>
   <ul>${attributes}</ul>
   <h2>Binding</h2>
@@ -553,13 +571,15 @@ async function playCopyInClearPart({ alice }: DemoPeople, options: DemoOptions, 
   });
 }
 
-// Steps 25 to 28, in the space of a mission under the demo policy, whose
+// Steps 25 to 29, in the space of a mission under the demo policy, whose
 // context value both officers' clearances hold (ADR 0022): its document opens
 // to its members alone, and a portion in the national context to the
 // nationals among them. The stack imports no mission by itself: the French
 // officer, an administrator, imports the profile, signed by a mission
 // authority and endorsed by an endorsing authority that the stack's demo
-// authorities certify.
+// authorities certify. The profile also names the syntax of the labels bound
+// in the mission's envelopes and sealed copies (ADR 0028): XML until step 29,
+// which leaves JSON in force until the next replay's step 25.
 async function playMissionPart({ alice, bob }: DemoPeople, options: DemoOptions): Promise<void> {
   const alicePanel = pluginPanel(alice);
   const joint = options.text('Fictional paragraph: both contingents reach the field headquarters on day 1.');
@@ -628,6 +648,27 @@ async function playMissionPart({ alice, bob }: DemoPeople, options: DemoOptions)
       await expect(chloe.getByText(NORTHWIND_26)).toBeVisible();
     }
     await options.capture(chloe, '28-outside-mission-refused');
+  });
+
+  await test.step("29. The French officer imports a version of the mission's profile that names JSON, and the sealed copy she exports of its document carries its label in JSON, signed", async () => {
+    await importNorthwindMission(alice, { labelSyntax: 'json' });
+    const labelSyntax = alice.getByRole('region', { name: `Mission ${NORTHWIND_MISSION}` }).getByRole('row', { name: 'LabelSyntax json' });
+    await expect(labelSyntax).toBeVisible();
+    await labelSyntax.scrollIntoViewIfNeeded();
+    await options.capture(alice, '29-mission-profile');
+
+    const copy = await exportSealedCopy(alice, options, documentId, '29-sealed-copy-export');
+    // The label is the one that the stored file's own binding holds, which
+    // stays in XML.
+    const stored = (await storedDocx(alice, documentId)).bindings[0]?.label ?? null;
+    expect(stored).toMatchObject({ policy: 'DEMO-FR', classification: 'DIFFUSION RESTREINTE' });
+    const label: unknown = JSON.parse(copy.label);
+    expect(label).toMatchObject({
+      ocl: { pol: stored?.policy, cls: stored?.classification, catl: stored?.categories.map(({ tagName, values }) => ({ name: tagName, vals: values })) },
+    });
+    expect(copy.marking.text).toBe(`${NORTHWIND_26} – ${PHRASES.moreRestrictivePortions}`);
+    await showSealedCopy(alice, copy);
+    await options.capture(alice, '29-sealed-copy-label');
   });
 }
 
