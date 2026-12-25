@@ -1,5 +1,5 @@
 import { DOMImplementation, DOMParser, type Element, XMLSerializer } from '@xmldom/xmldom';
-import { serializeOriginatorLabel } from '../adatp4774.ts';
+import { xmlLabelCodec } from '../adatp4774.ts';
 import { validateLabel } from '../labels.ts';
 import type { SecurityPolicy } from '../spif/model.ts';
 import { ProfileError } from './errors.ts';
@@ -20,7 +20,7 @@ export function assembleProfile(settings: ProfileSettings, anchors: ReadonlyMap<
   if (!validation.valid) {
     throw new ProfileError(`The profile's label is not a label of ${national.name}: ${validation.errors.join('; ')}`);
   }
-  const labelXml = serializeOriginatorLabel(national, validation.label, {
+  const labelXml = xmlLabelCodec.write('originator', national, validation.label, {
     creationDateTime: now,
     reviewDateTime: new Date(settings.mission.validity.notAfter),
     originator: null,

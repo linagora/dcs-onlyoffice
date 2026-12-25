@@ -2,7 +2,7 @@ import { SignerUnavailable } from '@dcs/pkcs11';
 import type { Element } from '@xmldom/xmldom';
 import type { FastifyInstance, FastifyRequest } from 'fastify';
 import type JSZip from 'jszip';
-import { LABEL_NAMESPACE } from './adatp4774.ts';
+import { labelElementsIn } from './adatp4774.ts';
 import { BINDING_NAMESPACE, bindablePartsOf, serializeDocumentBinding, tablePartsOf } from './adatp4778.ts';
 import type { SigningAlgorithms } from './algorithms.ts';
 import { holdsSecret } from './bearer.ts';
@@ -359,7 +359,7 @@ export function packageBody(request: FastifyRequest, secret: string): { ok: true
 // The document label a binding holds, as the ADatP-4774 originator label
 // element it wrote; null when it holds none.
 export function bindingLabelXml(binding: PackageBinding): string | null {
-  return binding.root.getElementsByTagNameNS(LABEL_NAMESPACE, 'originatorConfidentialityLabel')[0]?.toString() ?? null;
+  return labelElementsIn(binding.root, 'originator')[0]?.toString() ?? null;
 }
 
 // What a package's binding signature says under the trust configured: valid,

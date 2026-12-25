@@ -1,7 +1,7 @@
 import type { KeySigner } from '@dcs/pkcs11';
 import type { FastifyInstance, FastifyRequest } from 'fastify';
 import type JSZip from 'jszip';
-import { LABEL_NAMESPACE } from './adatp4774.ts';
+import { xmlLabelCodec } from './adatp4774.ts';
 import type { BindingTrust, ServedDocument } from './binding-signature.ts';
 import { hasExactly, readField, readTextField } from './guards.ts';
 import { decodedBase64url, es256Signature, es256Signer, parsedJson, signingInputRefusal } from './label-assertion.ts';
@@ -89,7 +89,7 @@ export function registerSealedCopies(app: FastifyInstance, options: SealedCopyOp
     if (!isDocumentLabelAssertion(signing.assertion, verified.label.xml)) {
       return reply.code(422).send({ error: 'The assertion is not the document label assertion of the stored file' });
     }
-    const refusal = signingInputRefusal(DOCUMENT_LABEL_ASSERTION_ID, { format: 'xml-structured', labelXml: verified.label.xml, signingInput: signing.signingInput });
+    const refusal = signingInputRefusal(DOCUMENT_LABEL_ASSERTION_ID, { codec: xmlLabelCodec, format: xmlLabelCodec.statement.format, label: verified.label.xml, signingInput: signing.signingInput });
     if (refusal !== null) {
       return reply.code(refusal.status).send({ error: refusal.error });
     }
@@ -187,8 +187,8 @@ function isDocumentLabelAssertion(assertion: unknown, labelXml: string): boolean
     readField(assertion, 'type') === 'handling' &&
     readField(assertion, 'scope') === 'tdo' &&
     readField(assertion, 'appliesToState') === 'unencrypted' &&
-    readField(statement, 'format') === 'xml-structured' &&
-    readField(statement, 'schema') === LABEL_NAMESPACE &&
+    readField(statement, 'format') === xmlLabelCodec.statement.format &&
+    readField(statement, 'schema') === xmlLabelCodec.statement.schema &&
     readField(statement, 'value') === labelXml
   );
 }

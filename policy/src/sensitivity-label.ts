@@ -1,7 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { XMLSerializer } from '@xmldom/xmldom';
 import type JSZip from 'jszip';
-import { escapeXml } from './adatp4774.ts';
 import {
   appendRelationship,
   CONTENT_TYPES_PART,
@@ -13,7 +12,7 @@ import {
   undeclareContentType,
   xmlPartOf,
 } from './opc.ts';
-import { childElements, childrenNamed, parseXml } from './xml.ts';
+import { childElements, childrenNamed, escapeXml, parseXml } from './xml.ts';
 
 // A sensitivity label of a Microsoft 365 tenant: its id, and its unique name
 // in the tenant, which is not its display name.
