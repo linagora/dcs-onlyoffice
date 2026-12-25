@@ -3,11 +3,12 @@ import { readFile } from 'node:fs/promises';
 import JSZip from 'jszip';
 import { DEMO_ACCOUNTS, signedInPage } from './support/accounts.ts';
 import { CHLOE, CHLOE_TERMS, saveTerms, today, tomorrow } from './support/clearances.ts';
-import { asJournalRole, deploymentSetting, storeDocument } from './support/deployment.ts';
+import { asJournalRole, deploymentSetting, journalVerification, storeDocument } from './support/deployment.ts';
 import { browserFetch, editorDisconnection, openDocument, openNewDocument } from './support/documents.ts';
 import { DOCX_TYPE } from './support/docx.ts';
 import { expect, test } from './support/fixtures.ts';
 import { journalFields, journalRow } from './support/journal.ts';
+import { field } from './support/json.ts';
 import { setBaseLabel } from './support/labels.ts';
 import { markedText } from './support/marker.ts';
 import { pluginFrame, removePortion } from './support/plugin.ts';
@@ -64,18 +65,34 @@ test('an administrator reads in the journal a base label changed in the panel, w
   await administrator.context().close();
 });
 
-test("the role with which the portal keeps the journal reads entries, but can neither change, delete nor backdate them", async () => {
+test("the role with which the portal keeps the journal reads entries, but can neither change, delete, backdate nor chain them", async () => {
   expect(asJournalRole('SELECT count(*) >= 0 FROM journal.entries')).toEqual({ ok: true, output: 't' });
-  for (const sql of [
-    "UPDATE journal.entries SET message = 'Rewritten'",
-    'DELETE FROM journal.entries',
-    'TRUNCATE journal.entries',
-    `INSERT INTO journal.entries (recorded_at, category, message, people, fields) VALUES ('2000-01-01', 'label', 'Backdated', '[]', '{}')`,
-  ]) {
+  for (const [sql, table] of [
+    ["UPDATE journal.entries SET message = 'Rewritten'", 'entries'],
+    ['DELETE FROM journal.entries', 'entries'],
+    ['TRUNCATE journal.entries', 'entries'],
+    [`INSERT INTO journal.entries (recorded_at, category, message, people, fields) VALUES ('2000-01-01', 'label', 'Backdated', '[]', '{}')`, 'entries'],
+    [`INSERT INTO journal.entries (category, message, people, fields, digest) VALUES ('label', 'Chained', '[]', '{}', '\\x00')`, 'entries'],
+    ['UPDATE journal.chain SET latest_entry = 0', 'chain'],
+  ] as const) {
     const result = asJournalRole(sql);
     expect(result.ok).toBe(false);
-    expect(result.output).toContain('permission denied for table entries');
+    expect(result.output).toContain(`permission denied for table ${table}`);
   }
+});
+
+test("the verifier finds the stack's journal intact, up to an entry that the portal just recorded", async ({ page, browser }) => {
+  const documentId = await openNewDocument(page, 'exercise-northwind.docx');
+  await setBaseLabel(page, DIFFUSION_RESTREINTE);
+  const administrator = await signedInPage(browser, DEMO_ACCOUNTS.alice);
+  const row = await journalRow(administrator, { document: documentId }, 'Base label changed in the panel');
+  const number = Number(await row.getByRole('cell').first().innerText());
+
+  const verification = journalVerification();
+
+  expect(verification).toEqual({ entriesBeforeChain: expect.any(Number), intactUpTo: expect.any(String), fault: null });
+  expect(Number(field(verification, 'intactUpTo'))).toBeGreaterThanOrEqual(number);
+  await administrator.context().close();
 });
 
 test('an editing session that a raised base label ended goes into the journal, with the person it excluded', async ({ page, browser }) => {

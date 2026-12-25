@@ -1,4 +1,5 @@
 import path from 'node:path';
+import { type JournalDatabaseSettings, journalDatabaseFrom } from '@dcs/journal';
 import { portalKeyLabelsFrom, tokenSettingsFrom } from '@dcs/pkcs11';
 import {
   type ClaimNames,
@@ -10,7 +11,6 @@ import {
   URI_CLAIM_NAMES,
 } from './auth/oidc.ts';
 import { EDITOR_LANGUAGES, type EditorLanguage, isEditorLanguage } from './editor-config.ts';
-import type { JournalDatabaseSettings } from './journal.ts';
 
 export interface PortalConfig {
   domain: string;
@@ -98,16 +98,6 @@ export function loadConfig(env: NodeJS.ProcessEnv): PortalConfig {
 // Where the portal stores documents; the report of a KAS key reads it too.
 export function documentsDirectoryFrom(env: NodeJS.ProcessEnv): string {
   return env.DOCUMENTS_DIR ?? '/data/documents';
-}
-
-export function journalDatabaseFrom(env: NodeJS.ProcessEnv): JournalDatabaseSettings {
-  return {
-    host: env.JOURNAL_DB_HOST ?? 'postgres',
-    port: Number(env.JOURNAL_DB_PORT ?? '5432'),
-    database: env.JOURNAL_DB_NAME ?? 'opentdf',
-    user: env.JOURNAL_DB_USER ?? 'dcs_journal',
-    password: requireEnv(env, 'JOURNAL_DB_PASSWORD'),
-  };
 }
 
 function readEditorLanguage(env: NodeJS.ProcessEnv): EditorLanguage {

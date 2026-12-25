@@ -2,12 +2,12 @@ import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import path from 'node:path';
 import { after, afterEach, before, beforeEach, describe, it } from 'node:test';
+import { type ThrowawayDatabase, throwawayDatabase } from '@dcs/journal/testing';
 import type { Clearance, DirectoryEntry } from '../src/directory/clearance.ts';
 import { type ClearanceDerivation, clearanceDerivation } from '../src/directory/derived-clearance.ts';
 import { PostgresClearanceStore } from '../src/directory/store.ts';
 import { loadPolicies } from '../src/spif/reader.ts';
 import { folderWithEquivalences } from './equivalence-policies.ts';
-import { type ThrowawayDatabase, throwawayDatabase } from './postgres.ts';
 
 const ISSUER = 'https://idp.dcs.test/';
 const OTHER_ISSUER = 'https://idp.north.fictional.test/';

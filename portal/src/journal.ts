@@ -1,9 +1,11 @@
+import type { JournalDatabaseSettings } from '@dcs/journal';
 import type { FastifyBaseLogger } from 'fastify';
 import pg from 'pg';
 import type { UserIdentity } from './auth/sessions.ts';
 
-// What an entry records, as administrators filter the journal.
-export const JOURNAL_CATEGORIES = ['label', 'upload', 'save', 'clearance', 'session', 'stored-file', 'export', 'mission', 'release'] as const;
+// What an entry records, as administrators filter the journal. The database
+// setup writes the one entry of the journal itself, which starts its chain.
+export const JOURNAL_CATEGORIES = ['label', 'upload', 'save', 'clearance', 'session', 'stored-file', 'export', 'mission', 'release', 'journal'] as const;
 export type JournalCategory = (typeof JOURNAL_CATEGORIES)[number];
 
 // What a person was to an entry: who acted, who took part in an editing
@@ -46,7 +48,7 @@ export interface StoredJournalEntry {
 }
 
 // Which entries a page of the journal shows: null leaves a filter out.
-// `before` is the identifier of the last entry of the newer page.
+// `before` is the number of the last entry of the newer page.
 export interface JournalFilters {
   document: string | null;
   person: string | null;
@@ -56,23 +58,15 @@ export interface JournalFilters {
   before: string | null;
 }
 
-// A page of entries, newest first, and the identifier to give as `before` for
-// the older ones; null when there are none.
+// A page of entries, newest first, and the number to give as `before` for the
+// older ones; null when there are none.
 export interface JournalPage {
   entries: StoredJournalEntry[];
   older: string | null;
 }
 
-export interface JournalDatabaseSettings {
-  host: string;
-  port: number;
-  database: string;
-  user: string;
-  password: string;
-}
-
-// The role may add these columns only: the database gives an entry its
-// identifier and its time.
+// The role may add these columns only: the database gives an entry its number,
+// its time and its digests (ADR 0027).
 const INSERT = `
 INSERT INTO journal.entries (category, message, document_id, people, fields)
 VALUES ($1, $2, $3, $4, $5)`;

@@ -5,6 +5,7 @@ import { writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { createInterface } from 'node:readline';
 import { after, before, describe, it } from 'node:test';
+import { throwawayDatabase } from '@dcs/journal/testing';
 import type { FastifyInstance } from 'fastify';
 import type { MissionProfileOptions } from '../src/mission-profile/registry.ts';
 import { type Authority, authority, freshAround, issued, NOW, revocationList, type Signer } from './certificates.ts';
@@ -22,7 +23,6 @@ import {
   missionsOf,
   type ProfileTerms,
 } from './missions.ts';
-import { throwawayDatabase } from './postgres.ts';
 import { signedSpifWithXmlsec } from './xmlsec.ts';
 
 // The policies that a mission profile designates, which the service checks

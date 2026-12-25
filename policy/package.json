@@ -25,6 +25,7 @@
     "xml-crypto": "6.3.2"
   },
   "devDependencies": {
+    "@dcs/journal": "workspace:*",
     "@types/node": "^22.0.0",
     "@types/pg": "8.23.1",
     "jose": "6.2.12",

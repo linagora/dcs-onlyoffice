@@ -2,6 +2,7 @@ packages:
   - portal
   - policy
   - pkcs11
+  - journal
   - plugin
   - e2e
   - deploy/demo
