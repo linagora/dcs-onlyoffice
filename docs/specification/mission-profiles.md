@@ -94,7 +94,7 @@ The `Profile` element MUST carry the attribute `Id` with the value `profile`, an
 
 ### 3.6 Label syntax, algorithms, key access, journal and authentication
 
-- `LabelSyntax`, `xml` or `json`: the syntax labels are emitted in.
+- `LabelSyntax`, `xml` or `json`: the syntax of the labels bound to the envelopes and the sealed copies that the mission's documents are given, that of ADatP-4774 or of ADatP-4774.7 ([Protected Portions in OOXML](protected-portions-in-ooxml.md), Sections 3.2 and 3.5). Readers read both, and labels inside a file stay in XML.
 - `Algorithms/BindingSignatures`: `SignWith`, with the `signature` and `digest` algorithms that sign document label bindings, and `Accept`, the `Signature` and `Digest` algorithms a verifier accepts, by the names of ADatP-4778.2 Edition A Version 2's tables.
 - `KeyAccessMode`, `any-of` or `all-of`.
 - `Journal`, whose `required` says whether an action whose journal entry cannot be stored is refused.
