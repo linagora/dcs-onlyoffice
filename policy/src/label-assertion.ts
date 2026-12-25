@@ -78,7 +78,7 @@ export function registerLabelAssertions(app: FastifyInstance, options: LabelAsse
         error: `Expected { assertion: { id: "portion-label", type: "handling", scope: "tdo", appliesToState: "unencrypted", statement: ${BOUND_LABEL_CODECS.map(describedStatement).join(' or ')} }, signingInput }`,
       });
     }
-    const refusal = signingInputRefusal(PORTION_LABEL_ASSERTION_ID, body) ?? (await options.refusalOf(request, body.codec.read('originator', body.label)));
+    const refusal = signingInputRefusal(PORTION_LABEL_ASSERTION_ID, body) ?? (await options.refusalOf(request, body.codec.read(body.label)));
     if (refusal !== null) {
       return reply.code(refusal.status).send({ error: refusal.error });
     }
@@ -90,7 +90,7 @@ export function registerLabelAssertions(app: FastifyInstance, options: LabelAsse
 // null for a text that is an originator label in none of them.
 export function readBoundLabel(text: string): DesignatedLabel | null {
   for (const codec of BOUND_LABEL_CODECS) {
-    const label = codec.read('originator', text);
+    const label = codec.read(text);
     if (label !== null) {
       return label;
     }

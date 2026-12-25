@@ -106,7 +106,7 @@ export function profileLabelOf(xml: string): DesignatedLabel | null {
   const { profile } = profileDocument(xml);
   const [label] = childrenNamed(profile, PROFILE_NAMESPACE, 'Label');
   const [originatorLabel] = label === undefined ? [] : childElements(label);
-  return originatorLabel === undefined ? null : xmlLabelCodec.read('originator', new XMLSerializer().serializeToString(originatorLabel));
+  return originatorLabel === undefined ? null : xmlLabelCodec.read(new XMLSerializer().serializeToString(originatorLabel));
 }
 
 // Why the profile's own label is not a valid label of the governing policy,

@@ -1,10 +1,15 @@
 import type { Element } from '@xmldom/xmldom';
-import type { DesignatedLabel, LabelCodec, LabelKind, LabelMetadata } from './label-codec.ts';
+import type { DesignatedLabel, LabelCodec, LabelMetadata } from './label-codec.ts';
 import { requireTagSet, type Label, type LabelRequest } from './labels.ts';
 import type { SecurityPolicy } from './spif/model.ts';
 import { childElements, childrenNamed, escapeXml, parseXml } from './xml.ts';
 
 const LABEL_NAMESPACE = 'urn:nato:stanag:4774:confidentialitymetadatalabel:1:0';
+
+// The two kinds of confidentiality label: the originator's, which nothing
+// ever overwrites, and an alternative label under another policy, which
+// ADatP-4774.4 generates from it (ADatP-4774.1 §4.2).
+export type LabelKind = 'originator' | 'alternative';
 
 // The element that each kind of label is written as.
 const LABEL_ELEMENTS: Readonly<Record<LabelKind, string>> = {
@@ -18,10 +23,24 @@ const LABEL_ELEMENTS: Readonly<Record<LabelKind, string>> = {
 // (docs/specification/protected-portions-in-ooxml.md, section 3.2).
 export const xmlLabelCodec: LabelCodec = {
   statement: { schema: LABEL_NAMESPACE, format: 'xml-structured', formerFormats: ['xml'] },
-  write: writeLabel,
-  read: readLabel,
+  write: (policy, label, metadata) => writeLabel('originator', policy, label, metadata),
+  read: (xml) => readLabel('originator', xml),
   canonicalForm: (xml) => xml,
 };
+
+// An alternative label is never bound to an envelope or a sealed copy: only
+// the binding of an Office file holds some (ADR 0026), so that only this
+// syntax has them. It has the type of the originator's (ADatP-4774.4 §2.2):
+// its originator is whoever generated it, its creation date when, and its
+// review date that of the originator label it comes from.
+export function writeAlternativeLabel(policy: SecurityPolicy, label: Label, metadata: LabelMetadata): string {
+  return writeLabel('alternative', policy, label, metadata);
+}
+
+// Reverse of writeAlternativeLabel, null for XML that is no alternative label.
+export function readAlternativeLabel(xml: string): DesignatedLabel | null {
+  return readLabel('alternative', xml);
+}
 
 // The binding of an Office file is a Custom XML part (ADatP-4778.2 §4.6),
 // whatever syntax bound labels are written in. The three functions below work

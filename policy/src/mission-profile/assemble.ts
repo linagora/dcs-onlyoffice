@@ -20,7 +20,7 @@ export function assembleProfile(settings: ProfileSettings, anchors: ReadonlyMap<
   if (!validation.valid) {
     throw new ProfileError(`The profile's label is not a label of ${national.name}: ${validation.errors.join('; ')}`);
   }
-  const labelXml = xmlLabelCodec.write('originator', national, validation.label, {
+  const labelXml = xmlLabelCodec.write(national, validation.label, {
     creationDateTime: now,
     reviewDateTime: new Date(settings.mission.validity.notAfter),
     originator: null,

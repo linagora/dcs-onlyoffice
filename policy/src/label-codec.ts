@@ -2,16 +2,8 @@ import type { Label, LabelRequest } from './labels.ts';
 import type { SecurityPolicy } from './spif/model.ts';
 
 // Confidentiality labels as the service handles them, whatever syntax they
-// are written in, and the codec of a syntax, which writes a label as text and
-// reads one back.
-
-// The two kinds of confidentiality label: the originator's, which nothing
-// ever overwrites, and an alternative label under another policy, which
-// ADatP-4774.4 generates from it (ADatP-4774.1 §4.2). An alternative label
-// has the type of the originator's (ADatP-4774.4 §2.2): its originator is
-// whoever generated it, its creation date when, and its review date that of
-// the originator label it comes from.
-export type LabelKind = 'originator' | 'alternative';
+// are written in, and the codec of a syntax, which writes an originator label
+// as text and reads one back.
 
 // When a label was created, and when it is to be reviewed.
 export interface LabelDates {
@@ -53,10 +45,10 @@ export interface LabelCodec {
   // syntax: by its schema, and by the format the platform writes, or one that
   // panels opened before it still write until reloaded.
   statement: { schema: string; format: string; formerFormats: readonly string[] };
-  write(kind: LabelKind, policy: SecurityPolicy, label: Label, metadata: LabelMetadata): string;
+  write(policy: SecurityPolicy, label: Label, metadata: LabelMetadata): string;
   // Reverse of write, for a label read from a file or an envelope; null for a
-  // text that is no label of that kind in this syntax.
-  read(kind: LabelKind, text: string): DesignatedLabel | null;
+  // text that is no originator label in this syntax.
+  read(text: string): DesignatedLabel | null;
   // The one form in which the label authority signs a bound label of this
   // syntax: the hash of its label assertion covers it. The XML signature of an
   // Office file's binding has a canonicalisation of its own.
