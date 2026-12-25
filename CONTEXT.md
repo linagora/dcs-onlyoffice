@@ -131,6 +131,10 @@ _Avoid_: revision, history
 The portion label as the envelope carries it, bound to the envelope by the label authority's signature; envelopes sealed before the label authority signed bindings carry an HMAC under the envelope's own key instead. A sealed copy carries the document label in the same way. Readers are warned of a binding that the label authority did not sign, such as an HMAC or a signature with a key of someone's own. For a reader who can open the envelope, it prevails over the label in clear, which anyone able to edit the file could change, provided it gives the envelope attributes: otherwise the portion is refused. A sealed copy whose bound label does not give its attributes is refused too, and the file inside must carry that label as its own document label.
 _Avoid_: assertion label, inner label
 
+**Label syntax**:
+The syntax a bound label is written in: XML, or JSON in a mission whose profile names it. It changes nothing of what the label says, nor of who may open what it is bound to, and every reader reads both. Labels inside an Office file, those in clear beside its portions included, are always in XML.
+_Avoid_: label format, label encoding
+
 **Label authority**:
 The policy service, as the signer of labels' bindings: a document label's binding to the package parts, and to each sealed copy of the document; and each bound label's binding to its envelope, which it signs for an originator who names themselves in the label and whose clearance allows it.
 _Avoid_: label signer, trusted labeller, authority (alone, which names a certificate authority)
