@@ -178,13 +178,17 @@ export async function earlierEditorEvents(page: Page): Promise<string[]> {
   return Array.isArray(events) ? events.map(String) : [];
 }
 
-// ONLYOFFICE's editor sometimes runs one of its own modules before the base
-// class that module extends is ready, and then never becomes ready. The error
-// comes from the Document Server's web apps, for instance "Cannot read
-// properties of undefined (reading 'extend')" or "Common.UI.Window.extend is
-// not a function"; loading the page again gets past it, as it would for a user.
+// ONLYOFFICE's editor sometimes runs one of its own modules before another
+// that it uses is ready, and then never becomes ready. The message depends on
+// what is missing, for instance "Cannot read properties of undefined (reading
+// 'extend')" or "Common.Utils.applicationPixelRatio is not a function", so the
+// stack tells: RequireJS, in the Document Server's web apps, runs each module
+// from its execCb. Loading the page again gets past it, as it would for a user.
+// ONLYOFFICE has the report,
+// https://github.com/ONLYOFFICE/DocumentServer/issues/3822.
 function isModuleLoadingError(error: Error): boolean {
-  return /\bextend\b/.test(error.message) && (error.stack ?? '').includes('/web-apps/');
+  const stack = error.stack ?? '';
+  return stack.includes('/web-apps/') && stack.includes('execCb');
 }
 
 // Pages whose editor failed to load since their last navigation.
